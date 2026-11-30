@@ -3541,9 +3541,11 @@
   ;; buffer shown then; a release on a screen showing another buffer must
   ;; not pair with it. Its posn gives a drag's start all but the position,
   ;; which the anchor keeps.
+  ;; Its version is the buffer's once the press's command has run, so a
+  ;; release can tell the press's own edits from any other.
   (define-record-type mouse-press
     (sealed #t)
-    (fields view showing anchor posn))
+    (fields view showing anchor posn (mutable version)))
 
   ;; Nongenerative, so an event made before this module reloads still
   ;; holds a posn its accessors take.
@@ -3716,16 +3718,21 @@
              (if (eq? p 'stale) (stale-click) (run! (list key (posn))))]
             [(equal? action "down")
              (if (eq? p 'stale)
-                 (begin (when v (eq-hashtable-set! presses c (make-mouse-press v showing 'stale #f))) (stale-click))
-                 (let ([at (posn)])
-                   (eq-hashtable-set! presses c (make-mouse-press v showing (and p (buffers:anchor b p)) at))
-                   (run! (list key at))))]
+                 (begin (when v (eq-hashtable-set! presses c (make-mouse-press v showing 'stale #f #f))) (stale-click))
+                 (let* ([at (posn)] [pressed (make-mouse-press v showing (and p (buffers:anchor b p)) at #f)])
+                   (eq-hashtable-set! presses c pressed)
+                   (run! (list key at))
+                   (mouse-press-version-set! pressed (buffers:version b))))]
             [else
              (eq-hashtable-delete! presses c)
              (cond
                [(and press (eq? (mouse-press-anchor press) 'stale)) (void)]
+               ;; The press's own command may have changed what it
+               ;; pressed, as a tab's press collapses its container.
                [(equal? action "click")
-                (if (eq? p 'stale) (stale-click) (run! (list key (posn))))]
+                (cond
+                  [(not (eq? p 'stale)) (run! (list key (posn)))]
+                  [(not (and press b (eqv? (mouse-press-version press) (buffers:version b)))) (stale-click)])]
                [(and press b)
                 (let* ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
                   (run! (list key

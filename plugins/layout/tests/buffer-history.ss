@@ -115,6 +115,14 @@
       (check-equal? (list v) (layout:views))
       (check (eq? v (layout:selected-view))))))
 
+(test "q undoes a display that placed a part at a side, though it is its level's only part beside the user's windows, as C-x 0 could delete it"
+  (let-values ([(notes v) (start-notes!)])
+    (let ([explorer (layout:display-buffer (named "*explorer*") (layout-split:display-at-side (layout:direction left) 50 '(columns 20)))])
+      (layout:select! explorer)
+      (commands:run layout:quit-view)
+      (check-equal? (list v) (layout:views))
+      (check (eq? v (layout:selected-view))))))
+
 (test "q never deletes a locked part"
   (let-values ([(notes v) (start-notes!)])
     (let ([echo (layout-test/parts:place-echo! (named "*Echo*"))])

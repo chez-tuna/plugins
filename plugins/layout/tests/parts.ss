@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document) (commands)
+(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document) (commands) (options)
         (layout-test parts) (layout-test boxes))
 
 (define notes (buffers:make "notes" "one\ntwo\nthree\n"))
@@ -85,6 +85,15 @@
     (check-equal? "mail" (layout:part-title (node-at 1)))
     (layout:select! a)
     (check-equal? "notes" (layout:part-title (node-at 1)))))
+
+(test "a view atom with no title takes layout:view-title read in its view, as its buffer sets it, before the buffer's name"
+  (let* ([panel (buffers:make (buffers:free-name " *panel*") "files\n")] [v (fresh panel)] [a (fresh notes)])
+    (buffers:with-buffer panel (options:set-local! layout:view-title "Files"))
+    (layout-test/parts:set-parts! (layout-split:container '() (layout-test/parts:atom a) (layout-test/parts:atom v)))
+    (check-equal? "Files" (layout:part-title (layout:view-node v)))
+    (check-equal? "notes" (layout:part-title (layout:view-node a)))
+    (layout:set-part-attribute! (layout:view-node v) 'title "Explorer")
+    (check-equal? "Explorer" (layout:part-title (layout:view-node v)))))
 
 (test "each kind's check refuses an edit that would leave the layout malformed"
   (let ([a (fresh notes)] [b (fresh mail)])

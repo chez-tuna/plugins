@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (views) (buffers) (tables)
+(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (views) (buffers) (document) (tables)
         (layout-split-test parts))
 
 (define atom layout-split-test/parts:atom)
@@ -57,6 +57,27 @@
                     (layout-split:container "*bookmarks*" "*explorer*" (layout:level (layout-split:container "notes.org" "*pi*")) "*outline*")
                     "*echo*" "*minibuffer*"))
                 (shape)))
+
+(define (names-at side)
+  (map (lambda (n) (buffers:name (views:buffer (layout:part-view n)))) (layout-split:parts-at-side side)))
+
+(test "parts-at-side gives the parts placed at a side, by the walk the action makes, the one nearest the screen's edge first"
+  (start!)
+  (place-all! placements)
+  ((layout-split:display-at-side (layout:direction down) 100 'content) (named "*minibuffer*"))
+  ((layout-split:display-at-side (layout:direction left) 50 '(columns 20)) (named "*bookmarks*"))
+  (check-equal? '(("*bookmarks*" "*explorer*") ("*outline*") ("*minibuffer*" "*echo*") ())
+                (map names-at (list (layout:direction left) (layout:direction right) (layout:direction down) (layout:direction up))))
+  (check-equal? '(50 50) (map (lambda (n) (document:node-attribute n 'depth #f)) (layout-split:parts-at-side (layout:direction left))))
+  (check-raises (test-runner:raised-with 'layout-split:parts-at-side "not a direction") (layout-split:parts-at-side 'north)))
+
+(test "a part the user moved stays at its side for parts-at-side, and a split holding a placed part counts as one"
+  (start!)
+  (place-all! placements)
+  (layout:select! (layout:find-view (named "*explorer*")))
+  (layout-split:split-view! (layout:selected-view) (layout-split:direction column))
+  (check-equal? '(1 "*explorer*") (let ([ps (layout-split:parts-at-side (layout:direction left))])
+                                    (list (length ps) (buffers:name (views:buffer (layout:part-view (car ps))))))))
 
 (test "the user's windows are the level the walk reaches through splits; a level made inside tabs is never taken for them"
   (let ([t1 (views:make (named "notes.org"))] [t2 (views:make (named "*pi*"))])

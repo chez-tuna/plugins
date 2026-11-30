@@ -125,3 +125,12 @@
          [row (car (test-user:elements sxml "ui-row"))])
     (check-equal? '((("ui-label") "Name") (("ui-label" "file") "notes.org"))
       (map (lambda (e) (list (ui-test:classes e) (test-user:element-text e))) (test-user:elements row "ui-label")))))
+
+(test "a button whose text an edit removed between its press and its release runs nothing and says the click is stale"
+  (let ([e (buffers:make "*edited*" (buffers:text '() "Run " (go '((n . 6)) "Go") "\n"))] [before pushed])
+    (ui-test:show! e)
+    (ui-test:drawn (view))
+    (test-user:press-button! (view) 5)
+    (buffers:replace! e 1 (- (document:length (buffers:document e)) 1) "Gone\n")
+    (check-equal? '("Stale click: what was clicked is gone") (ui-test:report-messages (lambda () (test-user:release-button! 5))))
+    (check-equal? before pushed)))

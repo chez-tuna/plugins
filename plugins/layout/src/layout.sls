@@ -14,6 +14,9 @@
 (options:define-option history-limit 10 (lambda (v) (and (integer? v) (exact? v) (>= v 0)))
   "How many window changes each level's history keeps to go back through; 0 keeps none.")
 
+(options:define-option view-title #f (lambda (v) (or (not v) (string? v)))
+  "A view's title, read in the view, for the parts whose atom has no title; #f for its buffer's name.")
+
 (module %internals
   (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-level
    open-layout! opened-popups current-index index-atom index-of-id atom-of part-of
@@ -43,19 +46,23 @@
   ;; Entries made by the configuration outlive a reload of this module,
   ;; so the record type stays the same.
   (define-record-type container
-    (nongenerative layout:container/draw/neighbour/child-attributes/collapse/show-focused/adopt/beside)
+    (nongenerative layout:container/draw/neighbour/child-attributes/collapse/shown/reveal/adopt/beside)
     (sealed #t)
-    (fields draw neighbour child-attributes collapse? show-focused? adopt beside))
+    (fields draw neighbour child-attributes collapse? shown reveal adopt beside))
 
   (tables:define-table containers)
 
   (define (container-entry kind) (tables:ref containers kind #f))
 
-  (define (register-container! kind draw neighbour child-attributes collapse? show-focused? adopt beside)
+  (define (register-container! kind draw neighbour child-attributes collapse? shown reveal adopt beside)
     (unless (procedure? draw)
       (assertion-violation 'layout:define-container "not a procedure" draw))
     (unless (or (not neighbour) (procedure? neighbour))
       (assertion-violation 'layout:define-container "not a procedure or #f" neighbour))
+    (unless (or (not shown) (procedure? shown))
+      (assertion-violation 'layout:define-container "not a procedure or #f" shown))
+    (unless (or (not reveal) (procedure? reveal))
+      (assertion-violation 'layout:define-container "not a procedure or #f" reveal))
     (unless (or (not adopt) (procedure? adopt))
       (assertion-violation 'layout:define-container "not a procedure or #f" adopt))
     (unless (or (not beside) (procedure? beside))
@@ -63,7 +70,7 @@
     (let ([keymap (buffers:kind-keymap (buffers:kind kind))])
       (unless (or (not keymap) (tables:table? keymap))
         (assertion-violation 'layout:define-container "not a keymap or #f" keymap)))
-    (tables:set! containers kind (make-container draw neighbour child-attributes collapse? show-focused? adopt beside)))
+    (tables:set! containers kind (make-container draw neighbour child-attributes collapse? shown reveal adopt beside)))
 
   (define (attributes? a)
     (and (list? a) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) a)))
@@ -343,13 +350,28 @@
   (define (shown-children ix node zp)
     (if (and zp (fx= (car zp) (document:node-start node))) (list (cdr zp)) (kids-of ix node)))
 
-  (define (shows-focused? n)
-    (let ([entry (kind-entry n)]) (and entry (container-show-focused? entry))))
+  (define (chooses-shown? n)
+    (let ([entry (kind-entry n)]) (and entry (container-shown entry) #t)))
 
-  (define (focused-or-first ix node shown)
-    (let ([f (focused-child ix node)])
-      (or (and f (find (lambda (c) (fx= (document:node-start c) (document:node-start f))) shown))
-          (car shown))))
+  (define (child-in kids c)
+    (and c (find (lambda (k) (same-node? k c)) kids)))
+
+  ;; Every read of the layout asks the clause, the screen's included, so
+  ;; a failing clause is reported once and the kind shows every child, as
+  ;; it would without the clause, rather than make every read raise.
+  (define failed-shown (make-weak-eq-hashtable))
+
+  (define (shown-of n kids focused)
+    (let ([clause (container-shown (kind-entry n))])
+      (guard (c [(not (or (cancelled? c) (warning? c)))
+                 (unless (hashtable-ref failed-shown clause #f)
+                   (hashtable-set! failed-shown clause #t)
+                   (report c))
+                 kids])
+        (let ([shown (clause n kids (child-in kids focused))])
+          (unless (and (list? shown) (for-all (lambda (c) (memq c kids)) shown))
+            (assertion-violation 'layout:define-container "a shown clause returned what is not a list of the container's children" shown))
+          shown))))
 
   (define (atoms-under ix zp visible?)
     (reverse
@@ -358,7 +380,22 @@
             (cons n acc)
             (let ([shown (shown-children ix n zp)])
               (fold-left (lambda (acc c) (walk c acc)) acc
-                (if (and visible? (pair? shown) (shows-focused? n)) (list (focused-or-first ix n shown)) shown)))))))
+                (if (and visible? (pair? shown) (chooses-shown? n)) (shown-of n shown (focused-child ix n)) shown)))))))
+
+  ;; Each container is asked as though the child holding the atom were
+  ;; its focused one, since a tab behind another is shown once selected;
+  ;; only a container such as a collapsed one hides it.
+  (define (hiding ix a)
+    (let climb ([child a] [acc '()])
+      (let ([n (parent-in ix child)])
+        (cond
+          [(not n) acc]
+          [(and (chooses-shown? n) (not (exists (lambda (c) (same-node? c child)) (shown-of n (kids-of ix n) child))))
+           (climb n (cons (cons n child) acc))]
+          [else (climb n acc)]))))
+
+  (define (hidden-in? ix id)
+    (let ([a (index-atom ix id)]) (and a (pair? (hiding ix a)))))
 
   (define-record-type shown-entry
     (sealed #t)
@@ -438,7 +475,7 @@
 
   (define (reference-candidate? ix id)
     (let ([a (index-atom ix id)])
-      (and a (not (locked-in? ix a)) (not (other-view-in? ix a)))))
+      (and a (not (locked-in? ix a)) (not (other-view-in? ix a)) (null? (hiding ix a)))))
 
   (define (reference-in ix order)
     (let ([atoms (index-atom-list ix)])
@@ -464,12 +501,28 @@
   ;; before its picker ends the preview there, so a previewed buffer
   ;; records none.
   (define (select-id! id)
+    (reveal! id)
     (unless (or (index-atom (popups-index) id) (exists (lambda (a) (eqv? (atom-id a) id)) (shown-atoms)))
       (set-zoom! #f))
     (set-order! (cons id (remv id view-order)))
     (let* ([a (index-atom (current-index) id)] [b (and a (views:buffer (view-of a)))])
       (when (and b (not (buffers:internal-name? (buffers:name b))) (not (views:previewing? (view-of a))))
         (buffers:move-to-front! b))))
+
+  ;; A reveal clause edits the layout, which replaces the parts on the
+  ;; view's path, so each round finds them again; a clause that leaves its
+  ;; child hidden would be asked forever.
+  (define (reveal! id)
+    (let loop ([before #f])
+      (let* ([ix (index-of-id id)] [hiders (hiding ix (index-atom ix id))])
+        (when (pair? hiders)
+          (let ([kind (document:node-kind (caar hiders))] [reveal (container-reveal (kind-entry (caar hiders)))])
+            (unless reveal
+              (assertion-violation 'layout:define-container "a kind that hides the view has no reveal clause" kind))
+            (when (and before (fx>= (length hiders) before))
+              (assertion-violation 'layout:define-container "a reveal clause left its child hidden" kind))
+            (reveal (caar hiders) (cdar hiders))
+            (loop (length hiders)))))))
 
   ;; The previous document's index says which view the user worked in,
   ;; since an edit can remove it or change what it may be. Its successor
@@ -483,7 +536,9 @@
            [r-id (and r (atom-id r))]
            [handed? (and r (not (reference-candidate? ix r-id)))]
            [order (filter live? view-order)]
-           [order (if handed? (hand-over old ix r-id order (and (eqv? r-id selected) (not (live? r-id)))) order)]
+           [order (if handed?
+                      (hand-over old ix r-id order (and (eqv? r-id selected) (or (not (live? r-id)) (hidden-in? ix r-id))))
+                      order)]
            [order (if (or restoring? (null? order)
                           (and (not (live? selected)) (not (and handed? (eqv? r-id selected)))))
                       (with-first (atom-id (reference-in ix order)) order)
@@ -551,17 +606,18 @@
             (loop (enclosing-level old l)
                   (if (or (not found) (and (pair? acc) (same-node? found (car acc)))) acc (cons found acc)))))))
 
-  ;; A container that shows one child goes on showing the one that held
-  ;; the leaving view; otherwise the order would show the tab of a view
-  ;; selected before it, since that tab lost its newest view. An edit may
-  ;; dissolve containers, so a tab is found after it as the child, of
-  ;; each container that shows one, holding every view the tab held.
+  ;; A container whose kind chooses what it shows is asked with the child
+  ;; that held the leaving view as its focused one; otherwise the order
+  ;; would show the tab of a view selected before it, since that tab lost
+  ;; its newest view. An edit may dissolve containers, so a tab is found
+  ;; after it as the child, of each such container, holding every view
+  ;; the tab held.
   (define (pins-across old ix r-id)
     (let loop ([child (index-atom old r-id)] [acc '()])
       (let ([k (parent-in old child)])
         (if (not k)
             acc
-            (loop k (if (shows-focused? k) (pin-held ix (surviving-atoms old ix child) acc) acc))))))
+            (loop k (if (chooses-shown? k) (pin-held ix (surviving-atoms old ix child) acc) acc))))))
 
   (define (pin-held ix held acc)
     (if (null? held)
@@ -570,16 +626,16 @@
           (let ([n (parent-in ix c)])
             (cond
               [(not n) acc]
-              [(and (shows-focused? n) (not (assv (document:node-start n) acc))
+              [(and (chooses-shown? n) (not (assv (document:node-start n) acc))
                     (for-all (lambda (a) (holds-range? a (document:node-start c) (document:node-end c))) held))
                (up n (cons (cons (document:node-start n) c) acc))]
               [else (up n acc)])))))
 
   (define (shown-kids ix n pins holds?)
     (let ([kids (kids-of ix n)])
-      (if (and (pair? kids) (shows-focused? n))
+      (if (and (pair? kids) (chooses-shown? n))
           (let ([pin (assv (document:node-start n) pins)])
-            (list (if (and pin (holds? (cdr pin))) (cdr pin) (focused-or-first ix n kids))))
+            (shown-of n kids (if (and pin (holds? (cdr pin))) (cdr pin) (focused-child ix n))))
           kids)))
 
   ;; What use-other-view weighs, the zoom aside: the zoomed view was
@@ -616,7 +672,7 @@
     (let ([title (document:node-attribute n 'title #f)])
       (cond
         [(string? title) title]
-        [(view-atom? n) (shown-buffer-name n)]
+        [(view-atom? n) (or (views:with-view (view-of n) (view-title)) (shown-buffer-name n))]
         [else
          (let ([c (or (focused-child ix n) (let ([cs (kids-of ix n)]) (and (pair? cs) (car cs))))])
            (if c (title-of ix c) ""))])))
@@ -1608,7 +1664,7 @@
       [(_ id clause ...)
        (identifier? #'id)
        (let loop ([clauses #'(clause ...)] [seen '()] [draw #f] [neighbour #'#f] [keymap #'#f]
-                  [attributes '()] [collapse #'#f] [show-focused #'#f] [adopt #'#f] [beside #'#f])
+                  [attributes '()] [collapse #'#f] [shown #'#f] [reveal #'#f] [adopt #'#f] [beside #'#f])
          (if (null? clauses)
              (begin
                (unless draw
@@ -1618,7 +1674,7 @@
                    (define-values ()
                      (begin
                        (register-container! (buffers:kind-name (buffers:constructor-kind id)) #,draw #,neighbour '#,(datum->syntax #'id attributes)
-                                            #,collapse #,show-focused #,adopt #,beside)
+                                            #,collapse #,shown #,reveal #,adopt #,beside)
                        (values)))))
              (let* ([c (car clauses)]
                     [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
@@ -1630,18 +1686,19 @@
                  (define (flag)
                    (syntax-case c () [(_) #'#t] [_ (invalid c)]))
                  (case name
-                   [(draw) (loop rest seen (expression) neighbour keymap attributes collapse show-focused adopt beside)]
-                   [(neighbour) (loop rest seen draw (expression) keymap attributes collapse show-focused adopt beside)]
-                   [(keymap) (loop rest seen draw neighbour (expression) attributes collapse show-focused adopt beside)]
+                   [(draw) (loop rest seen (expression) neighbour keymap attributes collapse shown reveal adopt beside)]
+                   [(neighbour) (loop rest seen draw (expression) keymap attributes collapse shown reveal adopt beside)]
+                   [(keymap) (loop rest seen draw neighbour (expression) attributes collapse shown reveal adopt beside)]
                    [(child-attributes)
                     (syntax-case c ()
                       [(_ a ...) (for-all identifier? #'(a ...))
-                       (loop rest seen draw neighbour keymap (syntax->datum #'(a ...)) collapse show-focused adopt beside)]
+                       (loop rest seen draw neighbour keymap (syntax->datum #'(a ...)) collapse shown reveal adopt beside)]
                       [_ (invalid c)])]
-                   [(collapse) (loop rest seen draw neighbour keymap attributes (flag) show-focused adopt beside)]
-                   [(show-focused) (loop rest seen draw neighbour keymap attributes collapse (flag) adopt beside)]
-                   [(adopt) (loop rest seen draw neighbour keymap attributes collapse show-focused (expression) beside)]
-                   [(beside) (loop rest seen draw neighbour keymap attributes collapse show-focused adopt (expression))]
+                   [(collapse) (loop rest seen draw neighbour keymap attributes (flag) shown reveal adopt beside)]
+                   [(shown) (loop rest seen draw neighbour keymap attributes collapse (expression) reveal adopt beside)]
+                   [(reveal) (loop rest seen draw neighbour keymap attributes collapse shown (expression) adopt beside)]
+                   [(adopt) (loop rest seen draw neighbour keymap attributes collapse shown reveal (expression) beside)]
+                   [(beside) (loop rest seen draw neighbour keymap attributes collapse shown reveal adopt (expression))]
                    [else (invalid c)])))))]
       [_ (syntax-violation 'layout:define-container "expected (layout:define-container id clause ...)" x)])))
 
@@ -1718,7 +1775,7 @@
 (buffers:define-kind level (content nodes) (consent check-level))
 
 (define-values ()
-  (begin (register-container! (buffers:kind-name (buffers:constructor-kind level)) %draw-level #f '() #f #f #f #f) (values)))
+  (begin (register-container! (buffers:kind-name (buffers:constructor-kind level)) %draw-level #f '() #f #f #f #f #f) (values)))
 
 (define (%draw-popups node shown focused draw-child client)
   (haml (:div.layout-popups (map draw-child shown))))
@@ -1727,7 +1784,7 @@
 (buffers:define-kind popups-root (content nodes) (consent check-popup-parts))
 
 (define-values ()
-  (begin (register-container! (buffers:kind-name (buffers:constructor-kind popups-root)) %draw-popups #f '() #f #f #f #f) (values)))
+  (begin (register-container! (buffers:kind-name (buffers:constructor-kind popups-root)) %draw-popups #f '() #f #f #f #f #f) (values)))
 
 (define buffer (open-layout! (popups-root '())))
 
@@ -2248,10 +2305,6 @@
           (check-removable 'layout:delete-view ix a)
           (remove-part! ix a)))))
 
-(define (%other-unlocked-view? ix a)
-  (exists (lambda (x) (and (not (same-node? x a)) (same-level? ix x a) (not (locked-in? ix x))))
-          (index-atom-list ix)))
-
 (define (%bury! who v)
   (let ([b (views:buffer v)])
     (when b (buffers:move-to-back! b))
@@ -2265,7 +2318,7 @@
          [d (and d (eq? (%display-buffer d) (views:buffer v)) d)])
     (check-unlocked 'layout:quit-view ix a)
     (eq-hashtable-delete! %displays v)
-    (let ([deletable? (or (not (eq? ix (current-index))) (%other-unlocked-view? ix a))] [b (views:buffer v)])
+    (let ([deletable? (not (removal-refusal ix (removed-part ix a)))] [b (views:buffer v)])
       (cond
         [(and d (%display-made? d) deletable?)
          (remove-part! ix a)

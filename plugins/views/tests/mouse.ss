@@ -95,6 +95,24 @@
   (check-equal? '() (reports-during (lambda () (mouse! v '("version" . 4) '("action" . "click") '("at" . 1) '("count" . 0)))))
   (check-equal? '() (take!)))
 
+(commands:define-command (cut-on-press [event (keys:command-event)])
+  "Removes the first characters of the pressed buffer, as a press that changes what it pressed does."
+  (record event)
+  (buffers:replace! b 1 2 ""))
+
+(test "a click's release whose place only its own press's command removed runs nothing and reports nothing; another edit since makes it stale"
+  (keys:bind! keys:global "<down-mouse-1>" cut-on-press)
+  (let ([version (buffers:version b)])
+    (mouse! v '("action" . "down") '("at" . 1) '("count" . 0))
+    (check-equal? '() (reports-during (lambda () (mouse! v `("version" . ,version) '("action" . "click") '("at" . 1) '("count" . 0)))))
+    (check-equal? '(("<down-mouse-1>" 1 #t)) (take!)))
+  (keys:bind! keys:global "<down-mouse-1>" record)
+  (let ([version (buffers:version b)])
+    (mouse! v '("action" . "down") '("at" . 1) '("count" . 0))
+    (buffers:replace! b 1 2 "")
+    (check-equal? stale (reports-during (lambda () (mouse! v `("version" . ,version) '("action" . "click") '("at" . 1) '("count" . 0)))))
+    (check-equal? '(("<down-mouse-1>" 1 #t)) (take!))))
+
 (test "a release takes its press, so a drag with no press before it is stale"
   (mouse! v '("action" . "down") '("at" . 1) '("count" . 0))
   (mouse! v '("action" . "drag") '("at" . 1) '("count" . 2))

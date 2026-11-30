@@ -1,6 +1,6 @@
 (library chez-cdp
   (git "https://github.com/jaybonthius/chez-cdp.git")
-  (commit "e24d82e59f1a727c924c29ebc7c3307b1a261bb1")
+  (commit "07affd4b4a5da5e731584ecc30edd8f0e0dd3d49")
   (library-directories ("src" . "build/obj/src"))
   (build))
 (library chez-json

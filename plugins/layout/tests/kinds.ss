@@ -8,17 +8,17 @@
   (for-each
     (lambda (module message)
       (check-raises (syntax-error? message) (load-module! (list 'layout-test module))))
-    '(kind-without-draw kind-draw-twice kind-unknown-clause kind-collapse-argument kind-show-focused-argument
+    '(kind-without-draw kind-draw-twice kind-unknown-clause kind-collapse-argument kind-shown-argument
       kind-attribute-string kind-adopt-empty kind-name-list)
     '("a draw clause is required" "clause given twice" "invalid clause" "invalid clause" "invalid clause"
       "invalid clause" "invalid clause" "expected (layout:define-container id clause ...)")))
 
-(test "a kind's draw and adopt must be procedures, and its keymap a keymap or #f"
+(test "a kind's draw, adopt, beside, shown and reveal must be procedures, and its keymap a keymap or #f"
   (for-each
     (lambda (module message)
       (check-raises (test-runner:raised-with 'layout:define-container message) (load-module! (list 'layout-test module))))
-    '(kind-draw-symbol kind-keymap-number kind-adopt-symbol kind-beside-symbol)
-    '("not a procedure" "not a keymap or #f" "not a procedure or #f" "not a procedure or #f")))
+    '(kind-draw-symbol kind-keymap-number kind-adopt-symbol kind-beside-symbol kind-shown-symbol kind-reveal-symbol)
+    '("not a procedure" "not a keymap or #f" "not a procedure or #f" "not a procedure or #f" "not a procedure or #f" "not a procedure or #f")))
 
 (test "a container's kind carries its keymap, and a level's none"
   (check-equal? #f (buffers:kind-keymap (buffers:constructor-kind layout:level)))

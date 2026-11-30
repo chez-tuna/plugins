@@ -2,6 +2,7 @@
 
 @layer defaults {
   .tabs {
+    --layout-tabs-edge: 0 var(--tuna-focus-width);
     display: flex;
     flex-direction: column;
     flex: 1 1 0;
@@ -9,10 +10,26 @@
     min-block-size: 0;
   }
 
-  /* The rule under the strip is a shadow, painted below the tabs, so the
-     selected tab's background covers it and the tab opens into its
-     panel. A mouse with no horizontal wheel reaches tabs past the edge
-     by the scroll bar. */
+  .tabs:is([data-strip="left"], [data-strip="right"]) {
+    flex-direction: row;
+  }
+
+  .tabs[data-strip="down"] {
+    --layout-tabs-edge: 0 calc(-1 * var(--tuna-focus-width));
+  }
+
+  .tabs[data-strip="left"] {
+    --layout-tabs-edge: var(--tuna-focus-width) 0;
+  }
+
+  .tabs[data-strip="right"] {
+    --layout-tabs-edge: calc(-1 * var(--tuna-focus-width)) 0;
+  }
+
+  /* The rule between the strip and the panel is a shadow, painted below
+     the tabs, so the selected tab's background covers it and the tab
+     opens into its panel. A mouse with no horizontal wheel reaches tabs
+     past the edge by the scroll bar. */
   .tabs-strip {
     cursor: default;
     display: flex;
@@ -26,6 +43,23 @@
     box-shadow: inset 0 calc(-1 * var(--tuna-border-width)) var(--tuna-border);
   }
 
+  .tabs[data-strip="down"] > .tabs-strip {
+    box-shadow: inset 0 var(--tuna-border-width) var(--tuna-border);
+  }
+
+  .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-strip {
+    flex-direction: column;
+    overflow: hidden auto;
+  }
+
+  .tabs[data-strip="left"] > .tabs-strip {
+    box-shadow: inset calc(-1 * var(--tuna-border-width)) 0 var(--tuna-border);
+  }
+
+  .tabs[data-strip="right"] > .tabs-strip {
+    box-shadow: inset var(--tuna-border-width) 0 var(--tuna-border);
+  }
+
   .tab {
     flex: none;
     display: flex;
@@ -33,6 +67,11 @@
     min-block-size: var(--tuna-control-size);
     border-inline-end: var(--tuna-border-width) solid var(--tuna-border);
     color: var(--layout-tabs-tab-text, var(--tuna-text));
+  }
+
+  .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-strip > .tab {
+    border-inline-end: 0;
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
   }
 
   .layout-tabs-label,
@@ -46,18 +85,29 @@
   }
 
   .layout-tabs-label {
+    flex: 1 1 auto;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
+    align-items: center;
+    gap: var(--tuna-space-2);
     padding-inline-start: var(--layout-tabs-tab-padding, var(--tuna-space-5));
     padding-inline-end: var(--tuna-space-2);
     white-space: nowrap;
   }
 
+  .tabs[data-labels="icon"] .layout-tabs-label {
+    justify-content: center;
+    padding-inline: var(--layout-tabs-tab-padding, var(--tuna-space-3));
+  }
+
   /* The selected tab is semibold, as Emacs's current tab is bold; an
-     invisible semibold copy of the label holds every tab at that width,
+     invisible semibold copy of the title holds every tab at that width,
      so the strip does not shift when the selection moves. */
-  .layout-tabs-label::after {
+  .layout-tabs-title {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .layout-tabs-title::after {
     content: attr(data-label);
     block-size: 0;
     overflow: hidden;
@@ -78,14 +128,34 @@
     font-weight: var(--tuna-font-weight-semibold);
   }
 
+  /* A theme or an icon set draws the glyph for each data-icon in
+     ::before; until one does, the title's first letter stands in. */
+  .layout-tabs-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 1.5em;
+    block-size: 1.5em;
+    color: var(--layout-tabs-icon-color, var(--tuna-text-muted));
+  }
+
+  .layout-tabs-icon::before {
+    content: attr(data-initial);
+  }
+
+  .layout-tabs-label[aria-selected="true"] > .layout-tabs-icon {
+    color: var(--layout-tabs-icon-selected-color, var(--tuna-text));
+  }
+
   .tab:has(> .layout-tabs-label[aria-selected="true"]) {
     background-color: var(--layout-tabs-selected-background, var(--tuna-surface));
     color: var(--layout-tabs-selected-text, var(--tuna-text));
-    box-shadow: inset 0 var(--tuna-focus-width) var(--tuna-border-strong);
+    box-shadow: inset var(--layout-tabs-edge) var(--tuna-border-strong);
   }
 
   .tabs.focus-path > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
-    box-shadow: inset 0 var(--tuna-focus-width) var(--tuna-focus);
+    box-shadow: inset var(--layout-tabs-edge) var(--tuna-focus);
   }
 
   .tabs-panel {
@@ -94,12 +164,33 @@
     min-inline-size: 0;
     min-block-size: 0;
   }
+
+  /* A panel sized along the container's own axis keeps that length, so a
+     container that fits its content is its strip and this panel. */
+  .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-panel[data-size="columns"],
+  .tabs:not([data-strip="left"], [data-strip="right"]) > .tabs-panel[data-size="lines"] {
+    flex: none;
+  }
+
+  .tabs-panel[data-size="columns"] {
+    inline-size: var(--layout-tabs-panel-size, auto);
+  }
+
+  .tabs-panel[data-size="lines"] {
+    block-size: var(--layout-tabs-panel-size, auto);
+  }
 }
 
 @layer preferences {
   /* Forced colours drop shadows, which are all that mark the focused
-     tab. */
+     tab, and the selected tab of a strip of icons, which has no text to
+     make semibold. */
   @media (forced-colors: active) {
+    .tabs[data-labels="icon"] > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
+      outline: var(--tuna-focus-width, 2px) solid CanvasText;
+      outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
+    }
+
     .tabs.focus-path > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
       outline: var(--tuna-focus-width, 2px) solid Highlight;
       outline-offset: calc(-1 * var(--tuna-focus-width, 2px));

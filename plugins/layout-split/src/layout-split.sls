@@ -5,7 +5,7 @@
 
 (module %internals
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
-   holding-split balanced evened transposed check-size check-attributes place! axis-of
+   holding-split balanced evened transposed check-size check-attributes place! axis-of placed-at
    datum-attributes with-attribute fraction? counted? position-of positive-weight)
 
   (define (parts node)
@@ -129,7 +129,7 @@
                (map (lambda (c) (transposed c kind level)) (cddr d)))))
 
   (define (check-size who v)
-    (unless (or (fraction? v) (eq? v 'content) (counted? v 'columns) (counted? v 'lines))
+    (unless (or (fraction? v) (eq? v 'content) (counted-size? v))
       (assertion-violation who "not a fraction, (columns n), (lines n) or content" v)))
 
   (define (check-attributes who a)
@@ -198,6 +198,19 @@
     (let* ([cs (parts node)]
            [at (if (fx< k (length cs)) (document:node-start (list-ref cs k)) (fx- (document:node-end node) 1))])
       (buffers:replace! layout:buffer at at d)))
+
+  (define (placed-at side)
+    (let ([axis (axis-of side)] [before? (memq side '(left up))])
+      (let loop ([x (car (parts (document:token (buffers:document layout:buffer) 0)))] [acc '()])
+        (let ([c (and (split? x) (find leads-to-level? (parts x)))])
+          (if c
+              (let* ([cs (parts x)] [k (position-of c cs)]
+                     [beside (cond
+                               [(not (along? x axis)) '()]
+                               [before? (list-head cs k)]
+                               [else (reverse (list-tail cs (fx+ k 1)))])])
+                (loop c (append acc (filter placed-depth beside))))
+              acc)))))
 
   (define (place-attribute? a) (memq (car a) '(weight size)))
 
@@ -509,6 +522,13 @@
        (unless (buffers:buffer? b)
          (assertion-violation 'layout-split:display-at-side "not a buffer" b))
        (or (layout:find-view b) (place! b side depth size attributes)))]))
+
+(define (counted-size? v) (or (counted? v 'columns) (counted? v 'lines)))
+
+(define (parts-at-side side)
+  (unless (enum-set-member? side (enum-set-universe (layout:directions)))
+    (assertion-violation 'layout-split:parts-at-side "not a direction" side))
+  (placed-at side))
 
 (define (minimum part axis)
   (unless (document:node? part)
