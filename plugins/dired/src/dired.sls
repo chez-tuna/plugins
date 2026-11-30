@@ -10,6 +10,8 @@
 
 (define-enumeration column (mode links owner group size time) %columns)
 
+(define-enumeration folder-creation (never ask always) %folder-creations)
+
 (define (%names-of names) (enum-set->list (enum-set-universe names)))
 
 (define (%one-of names)
@@ -45,6 +47,9 @@
 (options:define-option recursive-copies (recursion top) (%one-of (%recursions))
   "Whether a folder is copied with everything in it: never, top asking for each, or always.")
 
+(options:define-option create-destination-folders (folder-creation never) (%one-of (%folder-creations))
+  "Whether renaming and copying make the missing folder they put files into: never, ask, or always, given with dired:folder-creation.")
+
 (options:define-option other-listing-target? #f boolean?
   "When true and another view shows a listing, renaming and copying start in its folder: the first such view after the selected one, in layout:views order, cyclically.")
 
@@ -54,6 +59,9 @@
 (hooks:define-hook after-read "Called with a listing, current, after each read of its folder.")
 
 (hooks:define-hook mode-hook "Called in each listing when its mode is set.")
+
+(hooks:define-hook omitted
+  "Called with an entry's path and attributes as a listing with dired:omit? true is read; an entry that returns true leaves the entry out of the listing, unless it is marked.")
 
 (tables:define-table keymap "Keys in folder listings.")
 
@@ -67,6 +75,12 @@
   "When true, a listing draws only marks and names."
   (majors mode))
 
+(modes:define-minor-mode omit?
+  "When true, a listing leaves out the entries an entry of dired:omitted returns true for, unless they are marked."
+  (lighter "Omit")
+  (majors mode)
+  (on-change (lambda (on?) (%follow-omit!))))
+
 ;; Kinds are compared by name, which a document keeps after the module
 ;; that defined them unloads.
 (define %listing-kind 'dired:%listing)
@@ -78,6 +92,12 @@
     (if (and (fx> n 0) (char=? (string-ref folder (fx- n 1)) #\/))
         folder
         (string-append folder "/"))))
+
+(define (%without-slash path)
+  (let ([n (string-length path)])
+    (if (and (fx> n 1) (char=? (string-ref path (fx- n 1)) #\/))
+        (substring path 0 (fx- n 1))
+        path)))
 
 (define (%home) (%with-slash (or (getenv "HOME") "/")))
 
@@ -217,7 +237,9 @@
 
 (define (%entry-name entry) (document:node-attribute entry 'key))
 
-(define (%trivial? entry) (member (%entry-name entry) '("." "..")))
+(define (%trivial-name? name) (member name '("." "..")))
+
+(define (%trivial? entry) (%trivial-name? (%entry-name entry)))
 
 (define (%entry-containing doc p)
   (let loop ([node (document:enclosing doc p)])
@@ -271,8 +293,8 @@
                 (cons 'broken broken) (cons 'mark mark))
           (string-append name "\n")))
 
-(define (%header-datum folder-path used available)
-  (apply %header (list (cons 'key 'header) (cons 'used used) (cons 'available available))
+(define (%header-datum folder-path used available hidden)
+  (apply %header (list (cons 'key 'header) (cons 'used used) (cons 'available available) (cons 'hidden hidden))
     (append (%path-links folder-path) (list "\n"))))
 
 (define (%path-links folder-path)
@@ -322,18 +344,46 @@
          (cons c (fold-left (lambda (w e) (fxmax w (string-length (%column-text c (listed-attributes e))))) 0 entries)))
        (%names-of (%columns))))
 
+(define (default-omitted? path attributes)
+  (unless (string? path)
+    (assertion-violation 'dired:default-omitted? "not a string" path))
+  (let ([name (path-last path)])
+    (or (string=? name ".") (string=? name "..")
+        (and (fx>= (string-length name) 1) (char=? (string-ref name 0) #\#))
+        (and (fx>= (string-length name) 2) (string=? (substring name 0 2) ".#")))))
+
+;; A marked entry is kept, as Dired's omitting skips marked lines, so a
+;; mark is never on an entry the user cannot see. With dired:omit? false
+;; the hidden list is #f, not empty, so a change of the option is seen to
+;; need a read even where nothing would be hidden.
+(define (%split-hidden b folder-path entries marks)
+  (buffers:with-buffer b
+    (if (omit?)
+        (let ([omitters (hooks:entries omitted)])
+          (partition (lambda (e)
+                       (and (not (marks (listed-name e)))
+                            (exists (lambda (omitter) (omitter (string-append folder-path (listed-name e)) (listed-attributes e)))
+                                    omitters)))
+                     entries))
+        (values #f entries))))
+
+;; The names left out are kept on the folder, so a listing that hides
+;; entries is still read as matching the disk.
 (define (%folder-datum b folder-path read marks)
-  (let* ([entries (vector->list (folder-read-entries read))]
-         [sorted (append (list-head entries 2) (%sorted b (list-tail entries 2)))])
+  (let*-values ([(entries) (vector->list (folder-read-entries read))]
+                [(hidden shown) (%split-hidden b folder-path entries marks)]
+                [(trivial others) (partition (lambda (e) (%trivial-name? (listed-name e))) shown)])
     (apply %folder (list (cons 'key 'folder) (cons 'path folder-path)
                          (cons 'modified (modification-stamp (folder-read-attributes read)))
-                         (cons 'widths (%widths entries)))
+                         (cons 'widths (%widths entries))
+                         (cons 'omitted (and hidden (map listed-name hidden))))
       (%header-datum folder-path
                      (fold-left (lambda (n e) (+ n (* 512 (file-attributes-blocks (listed-attributes e))))) 0 entries)
-                     (folder-read-space read))
+                     (folder-read-space read)
+                     (if hidden (length hidden) 0))
       (map (lambda (e)
              (%entry-datum folder-path (listed-name e) (listed-attributes e) (listed-broken? e) (marks (listed-name e))))
-           sorted))))
+           (append trivial (%sorted b others))))))
 
 (define (%protect! b)
   (let ([n (document:length (buffers:document b))])
@@ -413,8 +463,12 @@
     (assertion-violation who "not in a task")))
 
 (define (%read-at? listing state)
-  (and (eqv? (state-stamp state) (document:node-attribute (%folder-node (buffers:document listing)) 'modified))
-       (equal? (state-names state) (list-sort string<? (map %entry-name (remp %trivial? (%entries listing)))))))
+  (let ([node (%folder-node (buffers:document listing))])
+    (and (eqv? (state-stamp state) (document:node-attribute node 'modified))
+         (equal? (state-names state)
+                 (list-sort string<?
+                   (append (map %entry-name (remp %trivial? (%entries listing)))
+                           (remp %trivial-name? (or (document:node-attribute node 'omitted) '()))))))))
 
 ;; A folder that is gone is no change, so a listing of it is not read again
 ;; until the user asks.
@@ -476,6 +530,21 @@
         [(member (car fs) acc) (loop (cdr fs) acc)]
         [else (loop (cdr fs) (cons (car fs) acc))]))))
 
+(define (%read-hiding? b)
+  (and (document:node-attribute (%folder-node (buffers:document b)) 'omitted) #t))
+
+;; The listings are chosen when the task runs, so one a command has read
+;; again meanwhile, as dired:jump does, is not read twice.
+(define (%follow-omit!)
+  (spawn-task
+    (lambda (restore)
+      (%refresh-folders!
+        (map folder (filter (lambda (b) (not (eq? (%read-hiding? b) (and (buffers:with-buffer b (omit?)) #t)))) (%listings)))
+        (%no-carried-marks)))))
+
+(define (%hiding? b name)
+  (and (member name (or (document:node-attribute (%folder-node (buffers:document b)) 'omitted) '())) #t))
+
 (define (place-point! view)
   (%check-view 'dired:place-point! view)
   (%check-listing 'dired:place-point! (views:buffer view))
@@ -525,7 +594,12 @@
   (let ([listed (folder buffer)] [file (files:path buffer)])
     (cond
       [listed (%show-at! (visit (%parent-folder listed)) (substring listed 0 (fx- (string-length listed) 1)))]
-      [file (%show-at! (visit (%with-slash (path-parent file))) file)]
+      [file
+       (let ([b (visit (%with-slash (path-parent file)))])
+         (when (%hiding? b (path-last file))
+           (buffers:with-buffer b (options:set-local! omit? #f))
+           (refresh b))
+         (%show-at! b file))]
       [else (%show-listing! (visit (files:directory buffer)))])))
 
 (commands:define-command (up [buffer (buffers:current)])
@@ -893,9 +967,29 @@
     (%show-names-while " *Marked Files*" (map %name paths)
       (lambda () (ask:file-name question start)))))
 
+(define (%folder-target? paths target)
+  (or (pair? (cdr paths)) (file-directory? target) (char=? (string-ref target (fx- (string-length target) 1)) #\/)))
+
+(define (%first-missing path)
+  (let loop ([p path])
+    (let ([parent (path-parent p)])
+      (if (or (string=? parent "") (string=? parent p) (file-exists? parent)) p (loop parent)))))
+
+(define (%destination-made! paths target)
+  (let* ([target (files:expanded-path target (files:directory))]
+         [folder (%without-slash (if (%folder-target? paths target) target (path-parent target)))])
+    (and (not (file-exists? folder))
+         (case (create-destination-folders)
+           [(always) #t]
+           [(ask) (ask:yes-or-no? (format "Create destination folder ~a? " (%with-slash (files:abbreviated-path folder))))]
+           [else #f])
+         (let ([first (%first-missing folder)])
+           (files:make-folder folder)
+           first))))
+
 (define (%targets who paths target)
   (let ([target (files:expanded-path target (files:directory))])
-    (if (or (pair? (cdr paths)) (file-directory? target) (char=? (string-ref target (fx- (string-length target) 1)) #\/))
+    (if (%folder-target? paths target)
         (begin
           (unless (file-directory? target)
             (errorf who "~a is not a folder" (files:abbreviated-path target)))
@@ -926,7 +1020,8 @@
   (%check-paths who paths)
   (unless (string? target)
     (assertion-violation who "not a string" target))
-  (let* ([pairs (%targets who paths target)] [landed '()] [carried (%no-carried-marks)]
+  (let* ([made (%destination-made! paths target)]
+         [pairs (%targets who paths target)] [landed '()] [carried (%no-carried-marks)]
          [summary (%for-each-path! verb done-verb paths
                     (lambda (path)
                       (let ([to (cdr (assoc path pairs))] [mark (or mark (%mark-of path))])
@@ -935,7 +1030,8 @@
                                (when mark (hashtable-set! carried at mark))
                                (set! landed (cons at landed))
                                #t)))))])
-    (%refresh-folders! (append (map %parent-folder paths) (map %parent-folder landed)) carried)
+    (%refresh-folders! (append (if made (list (%resolved-folder made)) '()) (map %parent-folder paths) (map %parent-folder landed))
+                       carried)
     (let ([view (views:current)])
       (when (and view (pair? landed) (views:buffer view)
                  (equal? (folder (views:buffer view)) (%parent-folder (car landed))))
@@ -956,11 +1052,8 @@
   "Makes the folder PATH and any missing folder above it, then puts point on the first folder made."
   (unless (string? path)
     (assertion-violation 'dired:make-folder "not a string" path))
-  (let* ([path (files:expanded-path path (files:directory))]
-         [path (if (char=? (string-ref path (fx- (string-length path) 1)) #\/) (substring path 0 (fx- (string-length path) 1)) path)]
-         [first (let loop ([p path])
-                  (let ([parent (path-parent p)])
-                    (if (or (string=? parent "") (string=? parent p) (file-exists? parent)) p (loop parent))))])
+  (let* ([path (%without-slash (files:expanded-path path (files:directory)))]
+         [first (%first-missing path)])
     (guard (c [(i/o-file-already-exists-error? c)
                (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition 'dired:make-folder)
                                  (make-format-condition) (make-message-condition "Cannot create folder ~a: it exists")
@@ -1003,6 +1096,11 @@
   "Shows or hides every column but marks and names in the listing BUFFER."
   (%check-listing 'dired:toggle-details buffer)
   (buffers:with-buffer buffer (options:set-local! hide-details? (not (hide-details?)))))
+
+(commands:define-command (toggle-omit [buffer (buffers:current)])
+  "Sets dired:omit? in the listing BUFFER to the opposite of its value there, which reads the folder again."
+  (%check-listing 'dired:toggle-omit buffer)
+  (buffers:with-buffer buffer (options:set-local! omit? (not (omit?)))))
 
 (define (size-text size)
   (unless (and (integer? size) (exact? size) (>= size 0))
@@ -1076,7 +1174,8 @@
                  (if (folders-first?) ", folders first" "")))
 
 (define (%draw-header node view)
-  (let ([used (document:node-attribute node 'used)] [available (document:node-attribute node 'available)])
+  (let ([used (document:node-attribute node 'used)] [available (document:node-attribute node 'available)]
+        [hidden (document:node-attribute node 'hidden)])
     (haml (:div.dired-header
             (:div ([data-face "dired.header"]) (views:draw-children view node))
             (:div.dired-summary
@@ -1084,6 +1183,8 @@
                 (:span "total used in directory " (size-text used)))
               (when (and (not (hide-details?)) (free-space?) available)
                 (:span " available " (size-text available)))
+              (when (fx> hidden 0)
+                (:span.dired-hidden (format "~a hidden" (%count-text hidden))))
               (:span.dired-sort (%sort-text)))))))
 
 (define (%name-face entry a)
@@ -1141,7 +1242,7 @@
                                (cddr child)))]
                      [else
                       (let ([a (cadr child)])
-                        (%header-datum new-folder (cdr (assq 'used a)) (cdr (assq 'available a))))]))
+                        (%header-datum new-folder (cdr (assq 'used a)) (cdr (assq 'available a)) (cdr (assq 'hidden a))))]))
                  (cddr datum))))))
     (%protect! b)
     (when old
@@ -1187,6 +1288,7 @@
 (hooks:add! files:directory-finders folder)
 (hooks:add! files:after-rename %follow-rename)
 (hooks:add! buffers:killed %forget-killed)
+(hooks:add! omitted default-omitted?)
 (tables:set! web:stylesheets 'dired "dired/dired.css")
 (on-unload stop-waiting!)
 (keys:bind! keys:global "C-x d" open)
@@ -1225,6 +1327,7 @@
 (keys:bind! keymap "w" copy-names-as-kill)
 (keys:bind! keymap "s" sort-by)
 (keys:bind! keymap "(" toggle-details)
+(keys:bind! keymap "C-x M-o" toggle-omit)
 (keys:bind! name-keymap "<mouse-1>" mouse-find-file)
 (keys:bind! name-keymap "<mouse-2>" mouse-find-file)
 (keys:bind! name-keymap "<down-mouse-1>" keys:ignore)

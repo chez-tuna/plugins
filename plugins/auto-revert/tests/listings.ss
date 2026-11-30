@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (document) (buffers) (views) (dired) (files) (auto-revert)
+(import (tuna) (test) (test-runner) (test-user) (options) (document) (buffers) (views) (dired) (files) (file-watch) (auto-revert)
         (files-test) (file-watch-test) (auto-revert-test) (dired-test))
 
 (define (home name) (file-watch-test:home name))
@@ -37,4 +37,23 @@
   (delete-file (home "src/c.txt"))
   (test-runner:wait-until (lambda () (equal? '("  ." "  .." "* a.txt" "  b.txt") (dired-test:lines listing))))
   (check-equal? "b.txt" (point-name))
+  (options:unset! auto-revert:non-file-buffers?))
+
+(define watched '())
+
+(advice-add! file-watch:watch!
+  (lambda (watch! path handler)
+    (set! watched (cons path watched))
+    (watch! path handler)))
+
+(test "with it #t first, a listing opened afterwards is watched at its own folder, and refreshes when an entry is made there"
+  (options:set! auto-revert:non-file-buffers? #t)
+  (file-watch-test:folder! "later")
+  (file-watch-test:write! "later/a.txt" "a\n")
+  (set! watched '())
+  (let ([later (dired:visit (home "later"))])
+    (check-equal? (list (dired:folder later)) watched)
+    (check-equal? '("  ." "  .." "  a.txt") (dired-test:lines later))
+    (file-watch-test:write! "later/b.txt" "b\n")
+    (test-runner:wait-until (lambda () (equal? '("  ." "  .." "  a.txt" "  b.txt") (dired-test:lines later)))))
   (options:unset! auto-revert:non-file-buffers?))

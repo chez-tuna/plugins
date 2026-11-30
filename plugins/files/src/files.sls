@@ -140,6 +140,18 @@
 (options:define-option delete-by-moving-to-trash? #f boolean?
   "When true, commands that delete files for the user move them to the trash with files:move-to-trash.")
 
+(define (%joined parts separator)
+  (if (null? parts)
+      ""
+      (fold-left (lambda (s part) (string-append s separator part)) (car parts) (cdr parts))))
+
+(define (%angle-brackets base folders)
+  (string-append base "<" (%joined folders "/") ">"))
+
+(options:define-option buffer-name-style %angle-brackets procedure?
+  "The name of a file's buffer when another file's buffer would share it: a procedure of the file's name and the names of the folders that tell it apart, outermost first and \"\" first when they reach the root, that returns a string."
+  (lambda (style) (rename-groups!)))
+
 (define (%visit? v)
   (define (count? n) (and (fixnum? n) (fx>= n 0)))
   (and (vector? v) (fx= (vector-length v) 7)
@@ -212,7 +224,7 @@
   (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash
    entry-left-alone entry-left-alone-set!
    entry-live? visited-buffers buffer-at open-buffer! remember-read! take-read!
-   move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed!
+   move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
    take-back! open-pending! save-visits! stop-waiting! mark-temporary! end-temporary! temporary-buffer?)
 
   (define main-thread (get-thread-id))
@@ -307,18 +319,30 @@
         [(char=? (car chars) #\/) (loop (cdr chars) '() (close))]
         [else (loop (cdr chars) (cons (car chars) part) parts)])))
 
-  (define (name-at path k)
+  (define (styled-name base folders)
+    (let ([name ((buffer-name-style) base folders)])
+      (unless (and (string? name) (fx> (string-length name) 0))
+        (assertion-violation 'files:buffer-name-style "not a name" name))
+      name))
+
+  (define (name-at path parts k)
     (let ([base (let ([last (path-last path)])
                   (if (buffers:internal-name? last) (string-append "|" last) last))])
       (if (fx= k 0)
           base
-          (let* ([folder (path-parent path)] [parts (folder-names folder)] [n (length parts)])
-            (string-append base "<"
-              (if (fx> k n)
-                  folder
-                  (fold-left (lambda (s part) (if (string=? s "") part (string-append s "/" part)))
-                             "" (list-tail parts (fx- n k))))
-              ">")))))
+          (let ([n (length parts)])
+            (styled-name base (if (fx>= k n) (cons "" parts) (list-tail parts (fx- n k))))))))
+
+  ;; As uniquify-strip-common-suffix, on by default in Emacs: folders that
+  ;; end every path alike tell none apart, so files in parallel trees,
+  ;; such as two checkouts, are named by the folders where the trees part.
+  (define (without-common-ends folder-lists)
+    (let loop ([reversed (map reverse folder-lists)])
+      (if (and (pair? (cdr reversed))
+               (for-all pair? reversed)
+               (for-all (lambda (r) (string=? (car r) (caar reversed))) (cdr reversed)))
+          (loop (map cdr reversed))
+          (map reverse reversed))))
 
   (define (distinct? names)
     (let ([seen (make-hashtable string-hash string=?)])
@@ -335,9 +359,10 @@
         name))
 
   (define (group-names paths taken?)
-    (let ([top (fx+ 1 (apply fxmax 0 (map (lambda (p) (length (folder-names (path-parent p)))) paths)))])
+    (let* ([folder-lists (without-common-ends (map (lambda (p) (folder-names (path-parent p))) paths))]
+           [top (fx+ 1 (apply fxmax 0 (map length folder-lists)))])
       (let loop ([k (if (null? (cdr paths)) 0 1)])
-        (let ([names (map (lambda (p) (name-at p k)) paths)])
+        (let ([names (map (lambda (p parts) (name-at p parts k)) paths folder-lists)])
           (cond
             [(and (distinct? names) (not (exists taken? names))) names]
             [(fx>= k top) (map (lambda (name) (free-name name taken?)) names)]
@@ -373,6 +398,27 @@
     (let ([members (group base)])
       (unless (null? members)
         (rename-members! members (group-names (map entry-path members) (taken-by-others members))))))
+
+  ;; Every group's names are found before any is renamed, so a style that
+  ;; raises for one group leaves every name as it was. Each group is named
+  ;; against the names the groups before it will take, not the ones their
+  ;; buffers hold now, since they are renamed first.
+  (define (rename-groups!)
+    (let loop ([bases (fold-left (lambda (bases e) (let ([base (path-last (entry-path e))]) (if (member base bases) bases (cons base bases))))
+                                 '() visited)]
+               [planned '()] [earlier '()] [renames '()])
+      (if (null? bases)
+          (without-cancels
+            (lambda ()
+              (for-each (lambda (r) (rename-members! (car r) (cdr r))) (reverse renames))))
+          (let* ([members (group (car bases))]
+                 [mine (map entry-buffer members)]
+                 [taken? (lambda (name)
+                           (or (member name planned)
+                               (let ([b (buffers:find name)])
+                                 (and b (not (memq b mine)) (not (memq b earlier))))))]
+                 [names (if (null? members) '() (group-names (map entry-path members) taken?))])
+            (loop (cdr bases) (append names planned) (append mine earlier) (cons (cons members names) renames))))))
 
   (define (name-for! path)
     (let* ([members (group (path-last path))]
