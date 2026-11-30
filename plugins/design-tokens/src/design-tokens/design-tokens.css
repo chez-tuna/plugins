@@ -266,20 +266,7 @@
     --tuna-font-fira-sans: "Fira Sans", var(--tuna-font-humanist);
     --tuna-font-fira-code: "Fira Code", var(--tuna-font-monospace-code);
 
-    --tuna-font-size-1: 0.75rem;
-    --tuna-font-size-2: 0.875rem;
-    --tuna-font-size-3: 1rem;
-    --tuna-font-size-4: 1.125rem;
-    --tuna-font-size-5: 1.25rem;
-    --tuna-font-size-6: 1.5rem;
-    --tuna-font-size-7: 1.875rem;
-    --tuna-font-size-8: 2.25rem;
-    --tuna-font-size-9: 3rem;
-    --tuna-font-size-10: 3.75rem;
-    --tuna-font-size-fluid-1: clamp(0.75rem, 2cqi, 1rem);
-    --tuna-font-size-fluid-2: clamp(1rem, 4cqi, 1.5rem);
-    --tuna-font-size-fluid-3: clamp(1.5rem, 6cqi, 2.5rem);
-    --tuna-font-size-fluid-4: clamp(2rem, 9cqi, 3.5rem);
+    --tuna-text-scale: 1;
     --tuna-font-weight-thin: 100;
     --tuna-font-weight-extralight: 200;
     --tuna-font-weight-light: 300;
@@ -684,8 +671,6 @@
     --tuna-changed-surface: var(--tuna-amber-3);
     --tuna-font-ui: var(--tuna-font-fira-sans);
     --tuna-font-code: var(--tuna-font-fira-code);
-    --tuna-font-size-ui: var(--tuna-font-size-2);
-    --tuna-font-size-code: var(--tuna-font-size-3);
     --tuna-line-height-code: var(--tuna-line-height-3);
     --tuna-control-radius: var(--tuna-radius-2);
     --tuna-panel-radius: var(--tuna-radius-4);
@@ -699,6 +684,29 @@
     --tuna-control-size: clamp(1.875rem, 1.839286rem + 0.178571vw, 2rem);
     --tuna-duration: var(--tuna-duration-3);
     --tuna-ease: var(--tuna-ease-out-5);
+  }
+
+  /* A var() in a custom property is resolved where it is declared, so a
+     size declared only here would not follow a scaled element's own
+     --tuna-text-scale; each element marked data-text-scale declares the
+     sizes again. */
+  :root, [data-text-scale] {
+    --tuna-font-size-1: calc(0.75rem * var(--tuna-text-scale));
+    --tuna-font-size-2: calc(0.875rem * var(--tuna-text-scale));
+    --tuna-font-size-3: calc(1rem * var(--tuna-text-scale));
+    --tuna-font-size-4: calc(1.125rem * var(--tuna-text-scale));
+    --tuna-font-size-5: calc(1.25rem * var(--tuna-text-scale));
+    --tuna-font-size-6: calc(1.5rem * var(--tuna-text-scale));
+    --tuna-font-size-7: calc(1.875rem * var(--tuna-text-scale));
+    --tuna-font-size-8: calc(2.25rem * var(--tuna-text-scale));
+    --tuna-font-size-9: calc(3rem * var(--tuna-text-scale));
+    --tuna-font-size-10: calc(3.75rem * var(--tuna-text-scale));
+    --tuna-font-size-fluid-1: calc(clamp(0.75rem, 2cqi, 1rem) * var(--tuna-text-scale));
+    --tuna-font-size-fluid-2: calc(clamp(1rem, 4cqi, 1.5rem) * var(--tuna-text-scale));
+    --tuna-font-size-fluid-3: calc(clamp(1.5rem, 6cqi, 2.5rem) * var(--tuna-text-scale));
+    --tuna-font-size-fluid-4: calc(clamp(2rem, 9cqi, 3.5rem) * var(--tuna-text-scale));
+    --tuna-font-size-ui: var(--tuna-font-size-2);
+    --tuna-font-size-code: var(--tuna-font-size-3);
   }
 
   /* A custom property cannot hold a keyframe rule, so each one ships

@@ -2,8 +2,8 @@
 
 (define token design-tokens-test/token-file:token)
 
-(test "the token file declares 555 custom properties: 500 primitives, 194 of them colours, and 55 semantic tokens"
-  (check-equal? '(555 500 194 55)
+(test "the token file declares 556 custom properties: 501 primitives, 194 of them colours, and 55 semantic tokens"
+  (check-equal? '(556 501 194 55)
     (list (length design-tokens-test/token-file:tokens) (length design-tokens-test/token-file:primitives) (length design-tokens-test/token-file:colour-primitives) (length design-tokens-test/token-file:semantic-names)))
   (check (for-all design-tokens-test/token-file:declared? (map (lambda (n) (string-append "--tuna-" n)) design-tokens-test/token-file:semantic-names))))
 
@@ -52,7 +52,7 @@
     (token "shadow-2")))
 
 (test "fluid sizes and conditional radii follow the view, not the window"
-  (check-equal? '("clamp(1.5rem, 6cqi, 2.5rem)" "clamp(0px, calc(100cqi - 100%) * 1e5, var(--tuna-radius-6))")
+  (check-equal? '("calc(clamp(1.5rem, 6cqi, 2.5rem) * var(--tuna-text-scale))" "clamp(0px, calc(100cqi - 100%) * 1e5, var(--tuna-radius-6))")
     (map token '("font-size-fluid-3" "radius-conditional-6"))))
 
 (test "every colour is inside sRGB, so no browser clips it and changes its contrast"
@@ -100,3 +100,20 @@
 
 (test "light and dark come from each device's setting"
   (check (exists (lambda (r) (equal? "light dark" (design-tokens-test/css:declaration r "color-scheme"))) (design-tokens-test/css:rules design-tokens-test/token-file:text))))
+
+(define type-scale-names
+  (append (map (lambda (n) (format "font-size-~a" (+ n 1))) (iota 10))
+          (map (lambda (n) (format "font-size-fluid-~a" (+ n 1))) (iota 4))
+          '("font-size-ui" "font-size-code")))
+
+(test "the font-size tokens are declared on :root and again on any element marked data-text-scale, each primitive times --tuna-text-scale, 1 by default"
+  (let ([r (find (lambda (r) (and (string=? "defaults" (design-tokens-test/css:rule-layer r))
+                                  (design-tokens-test/css:declaration r "--tuna-font-size-3")))
+                 (design-tokens-test/css:rules design-tokens-test/token-file:text))])
+    (check-equal? ":root, [data-text-scale]" (design-tokens-test/css:rule-selector r))
+    (check-equal? (map (lambda (n) (string-append "--tuna-" n)) type-scale-names)
+                  (map car (design-tokens-test/css:rule-declarations r)))
+    (check-equal? '("calc(0.75rem * var(--tuna-text-scale))" "calc(clamp(1.5rem, 6cqi, 2.5rem) * var(--tuna-text-scale))"
+                    "var(--tuna-font-size-2)" "var(--tuna-font-size-3)")
+                  (map token '("font-size-1" "font-size-fluid-3" "font-size-ui" "font-size-code")))
+    (check-equal? "1" (token "text-scale"))))

@@ -23,6 +23,12 @@
   "Whether a line longer than the view wraps onto several screen lines.")
 (options:define-option tab-width 8 (lambda (v) (and (fixnum? v) (fx> v 0)))
   "The distance between tab stops, in columns: the width a tab is drawn and counted, read in the buffer, or in a view with a value of its own.")
+(options:define-option text-scale 0 fixnum?
+  "How many steps of views:text-scale-step a view's text is larger than the code size, smaller when negative; read in the view, so a buffer's local value scales each of its views.")
+(options:define-option text-scale-step 1.2 (lambda (v) (and (real? v) (finite? v) (> v 0)))
+  "The factor by which each step of views:text-scale multiplies the size of a view's text.")
+(options:define-option text-scale-limits '(-8 . 8) (lambda (v) (and (pair? v) (fixnum? (car v)) (fixnum? (cdr v)) (fx<= (car v) 0 (cdr v))))
+  "The fewest and the most steps, as a pair, that the text-scale commands take a buffer's scale to.")
 (options:define-option cursor-visible #t boolean?
   "Whether a view draws its cursors.")
 (options:define-option hand-scroll-moves-point #t boolean?
@@ -69,6 +75,12 @@
 (hooks:define-hook fold-opened
   "Called with a view, and the start and end of a fold it opened so that a position in it could be seen, with the view's buffer current: a cursor inside the fold when the view was drawn, or views:reveal!. Inner folds come first.")
 
+(hooks:define-hook text-scale-adjusted
+  "Called with a buffer, current, after views:text-scale-increase, views:text-scale-decrease or views:text-scale-reset changed its scale; not when they changed a view's own scale.")
+
+(tables:define-table text-scale-keymap
+  "Keys that go on scaling the buffer's text after C-x C-+, C-x C-=, C-x C-- or C-x C-0.")
+
 (hooks:define-hook drawn-ranges-changed
   "Called with a view and a buffer, current, when the view's drawn ranges of the buffer differ from what they were after the previous screens.")
 
@@ -82,7 +94,7 @@
    cursor-record? cursor-record-view cursor-record-goal cursor-record-goal-set!
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
    bounds-of live-folds folds-holding open-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
-   set-view-option! remove-view-option! state-entry view-record-states view-record-states-set!
+   set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    scroll-to-place! draw-view current-context context-view context-client in-line? make-context children-html drawing?
    atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch scroll-report mouse-item posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
@@ -1068,6 +1080,14 @@
         (view-record-options-set! v (remp (lambda (e) (equal? (view-option-owner e) owner)) (view-record-options v))))
       views)
     (mark-dirty!))
+
+  (define (own-option? v option)
+    (exists (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))
+
+  ;; Kept as the owner that set it, so it goes when that owner unloads.
+  (define (replace-own-option! who v option value)
+    (let ([e (car (memp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))])
+      (set-view-option! who v option value (view-option-owner e))))
 
   (define (remove-view-option! v option)
     (view-record-options-set! v (remp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))
@@ -2273,6 +2293,9 @@
                       [data-tail (tail)]
                       [data-lines lines]
                       [data-chars chars]
+                      [data-text-scale (not (fx= (text-scale) 0))]
+                      [style (and (not (fx= (text-scale) 0))
+                                  (format "--views-text-scale: ~a" (number-text (inexact (expt (text-scale-step) (text-scale))))))]
                       [class (and (not (wrap-lines)) "nowrap")])
             (bars-html)
             (when (fx> ws lo) (spacer-html "above" doc lo ws))
@@ -4191,6 +4214,55 @@
   "Scrolls the current view back by its height less views:page-overlap rows, as the browser of the client whose key ran it shows it; by LINES lines, the prefix argument, forward when negative; with -, forward by a page."
   (%scroll 'views:scroll-down lines #f #f))
 
+(define (set-text-scale! buffer steps)
+  (check-live-buffer 'views:set-text-scale! buffer)
+  (unless (or (not steps) (fixnum? steps))
+    (assertion-violation 'views:set-text-scale! "not a number of steps or #f" steps))
+  ;; Local values rank by owner, so the value is always views' own: one
+  ;; set as another plugin, as a restored scale is, could rank above what
+  ;; the commands set and hide it.
+  (call-as-owner %self
+    (lambda ()
+      (buffers:with-buffer buffer
+        (if steps (options:set-local! text-scale steps) (options:unset-local! text-scale))))))
+
+(define (%check-steps who steps)
+  (unless (and (integer? steps) (exact? steps))
+    (assertion-violation who "not a whole number of steps" steps)))
+
+(define (%stepped-text-scale who steps)
+  (let ([n (+ (text-scale) steps)] [limits (text-scale-limits)])
+    (unless (<= (car limits) n (cdr limits))
+      (error who (if (> steps 0) "cannot increase the font size any further" "cannot decrease the font size any further")))
+    n))
+
+;; A view's own value hides the buffer's in that view, so a step there
+;; changes the view's own value, the one the user sees.
+(define (%adjust-text-scale! who steps)
+  (let* ([v (command-view who)] [b (buffer v)])
+    (cond
+      [(own-option? v text-scale)
+       (if (= steps 0)
+           (remove-view-option! v text-scale)
+           (replace-own-option! who v text-scale (%stepped-text-scale who steps)))]
+      [else
+       (set-text-scale! b (and (not (= steps 0)) (%stepped-text-scale who steps)))
+       (buffers:with-buffer b (text-scale-adjusted b))])))
+
+(commands:define-command (text-scale-increase [steps (commands:prefix-number)])
+  "Makes the current buffer's text STEPS steps of views:text-scale-step larger, the prefix argument, or smaller when STEPS is negative; with 0, takes the buffer's own scale back. In a view with a scale of its own, changes that view's instead. With the repeat plugin, +, = and - then go on, and 0 takes it back."
+  (%check-steps 'views:text-scale-increase steps)
+  (%adjust-text-scale! 'views:text-scale-increase steps))
+
+(commands:define-command (text-scale-decrease [steps (commands:prefix-number)])
+  "Makes the current buffer's text STEPS steps of views:text-scale-step smaller, the prefix argument, or larger when STEPS is negative; with 0, takes the buffer's own scale back. In a view with a scale of its own, changes that view's instead. With the repeat plugin, +, = and - then go on, and 0 takes it back."
+  (%check-steps 'views:text-scale-decrease steps)
+  (%adjust-text-scale! 'views:text-scale-decrease (- steps)))
+
+(commands:define-command (text-scale-reset)
+  "Takes the current buffer's own text scale back, so its text is drawn at the scale views:text-scale has outside it; in a view with a scale of its own, takes that view's back instead."
+  (%adjust-text-scale! 'views:text-scale-reset 0))
+
 (define (following? view)
   (check-view 'views:following? view)
   (or (view-record-moved? view) (follows-point? view)))
@@ -4622,6 +4694,14 @@
 (keys:bind! keys:global "M-r" move-to-window-line-top-bottom)
 (keys:bind! keys:global "C-x <" scroll-left)
 (keys:bind! keys:global "C-x >" scroll-right)
+(keys:bind! keys:global "C-x C-+" text-scale-increase)
+(keys:bind! keys:global "C-x C-=" text-scale-increase)
+(keys:bind! keys:global "C-x C--" text-scale-decrease)
+(keys:bind! keys:global "C-x C-0" text-scale-reset)
+(for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-increase)) '("+" "=" "C-+" "C-="))
+(for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-decrease)) '("-" "C--"))
+(for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-reset)) '("0" "C-0"))
+(tables:set! keys:repeat-keymaps text-scale-keymap)
 (for-each
   (lambda (keymap command)
     (keys:bind! keymap "<down-mouse-1>" command)

@@ -5,9 +5,14 @@
 
 (define %rules (design-tokens-test/css:rules text))
 
+(define (%selectors r) (map design-tokens-test/css:trim (design-tokens-test/css:split (design-tokens-test/css:rule-selector r) #\,)))
+
+;; The type tokens are declared again on every scaled element, so their
+;; rule names :root among other selectors.
 (define (%root-in layer?)
-  (let ([r (find (lambda (r) (and (layer? (design-tokens-test/css:rule-layer r)) (string=? ":root" (design-tokens-test/css:rule-selector r)))) %rules)])
-    (filter (lambda (d) (design-tokens-test/css:prefix? "--" (car d))) (design-tokens-test/css:rule-declarations r))))
+  (apply append
+    (map (lambda (r) (filter (lambda (d) (design-tokens-test/css:prefix? "--" (car d))) (design-tokens-test/css:rule-declarations r)))
+         (filter (lambda (r) (and (layer? (design-tokens-test/css:rule-layer r)) (member ":root" (%selectors r)))) %rules))))
 
 (define tokens (%root-in (lambda (layer) (string=? layer "defaults"))))
 

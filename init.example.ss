@@ -50,6 +50,7 @@
 (use-plugin jump-history)
 (use-plugin recent-views)
 (use-plugin save-place)
+(use-plugin persist-text-scale)
 
 (use-plugin lossage)
 (use-plugin help)

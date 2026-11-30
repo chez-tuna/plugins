@@ -39,6 +39,13 @@
     white-space: pre;
   }
 
+  /* A style attribute carries only views' own property, and the font-size
+     tokens design-tokens declares again on a scaled view read the scale
+     as --tuna-text-scale. */
+  .view[data-text-scale] {
+    --tuna-text-scale: var(--views-text-scale, 1);
+  }
+
   /* A sticky box keeps its place at the start of the scrolling box, so
      the bars drawn from it stay over the view as it scrolls, moved by
      the browser with no script; the page places them from it. */
