@@ -1,11 +1,23 @@
 #!tuna
-(import (buffers) (document) (modes) (views) (options) (tables))
+(import (buffers) (document) (modes) (views) (commands) (hooks) (options) (tables))
 
 (tables:define-table indenters
-  "Maps a major mode to its indenter, a procedure of a buffer and the start of a line's text that returns the column for that text, or #f to leave the line as it is.")
+  "Maps a major mode to its indenter, a procedure of a buffer and the start of a line's text that returns the column for that text, the columns it may take in ascending order, the last written, or #f to leave the line as it is.")
+
+(tables:define-table region-indenters
+  "Maps a major mode to the indenter that indentation:lines! asks in place of the mode's indenter, a procedure as an indenter is.")
 
 (options:define-option use-tabs? #f boolean?
   "Whether indentation is written with tabs as far as they reach, then spaces; read in the buffer's scope.")
+
+(options:define-option step 4 (lambda (v) (and (fixnum? v) (fx> v 0)))
+  "The columns one level of indentation takes, read by indenters and the commands that move lines by a level; read in the buffer's scope.")
+
+(options:define-option guess-step? #t boolean?
+  "Whether a buffer taking a major mode with an entry in indentation:step-guessers sets indentation:step locally to the step the entry reads from its text.")
+
+(tables:define-table step-guessers
+  "Maps a major mode to a procedure of a buffer that returns the step its text is indented by, or #f.")
 
 (define-condition-type &indenter-error &assertion %make-indenter-error indenter-error?)
 
@@ -39,8 +51,8 @@
         (make-string (fxmax 0 (fx- to from)) #\space))))
 
 (module %internals
-  (check-main-thread check-buffer check-position indenter-of text-start indentation-end line-end? fallback-column
-   indent-line! non-empty-line-above)
+  (check-main-thread check-buffer check-position indenter-of region-indenter-of line-text-start indentation-end line-end?
+   fallback-column indent-line! non-empty-line-above)
 
   (define main-thread (get-thread-id))
 
@@ -63,9 +75,19 @@
         [(tables:ref indenters (car modes) #f)]
         [else (loop (cdr modes))])))
 
+  ;; A mode's own indenter beats a region indenter it would inherit, since
+  ;; that one is written for its ancestor's indenter.
+  (define (region-indenter-of mode)
+    (let loop ([modes (modes:ancestry mode)])
+      (cond
+        [(null? modes) #f]
+        [(tables:ref region-indenters (car modes) #f)]
+        [(tables:ref indenters (car modes) #f)]
+        [else (loop (cdr modes))])))
+
   ;; A line starts before the openings of nodes that begin on it, as a
   ;; file buffer's first line starts before its root node.
-  (define (text-start doc line)
+  (define (line-text-start doc line)
     (let ([n (document:length doc)])
       (let loop ([p (document:line-start doc line)])
         (let ([t (and (fx< p n) (document:token doc p))])
@@ -85,7 +107,7 @@
       (let loop ([line (fx- line 1)])
         (if (fx< line 1)
             0
-            (let ([e (indentation-end doc (text-start doc line))])
+            (let ([e (indentation-end doc (line-text-start doc line))])
               (if (line-end? doc e)
                   (loop (fx- line 1))
                   (document:column doc e (%tab-width buffer))))))))
@@ -94,7 +116,7 @@
     (let loop ([line (fx- line 1)])
       (cond
         [(fx< line 1) #f]
-        [(line-end? doc (text-start doc line)) (loop (fx- line 1))]
+        [(line-end? doc (line-text-start doc line)) (loop (fx- line 1))]
         [else line])))
 
   (define (indent-line! buffer start column place)
@@ -129,38 +151,88 @@
     (assertion-violation 'indentation:indenter "not a mode" mode))
   (indenter-of mode))
 
-(define (%raise-indenter-error message irritants . inner)
-  (raise (apply condition (%make-indenter-error) (make-who-condition 'indentation:line!)
+(define (%raise-indenter-error who message irritants . inner)
+  (raise (apply condition (%make-indenter-error) (make-who-condition who)
            (make-message-condition message) (make-irritants-condition irritants) inner)))
 
-(define (%column-of buffer start)
-  (let* ([mode (modes:major-mode buffer)] [found (indenter-of mode)])
+(define (%column? v) (and (fixnum? v) (fx>= v 0)))
+
+(define (%levels? v)
+  (and (pair? v) (list? v) (for-all %column? v)
+       (let loop ([v v]) (or (null? (cdr v)) (and (fx< (car v) (cadr v)) (loop (cdr v)))))))
+
+(define (%found who buffer start found-of)
+  (let* ([mode (modes:major-mode buffer)] [found (found-of mode)])
     (if found
         (let ([column (guard (c [(and (condition? c) (not (cancelled? c)))
-                                 (%raise-indenter-error
+                                 (%raise-indenter-error who
                                    (format "the indenter of ~s raised: ~a" mode
                                      (call-with-string-output-port (lambda (p) (display-condition c p))))
                                    (list found) c)]
                                 [(not (cancelled? c))
-                                 (%raise-indenter-error (format "the indenter of ~s raised: ~s" mode c) (list found))])
+                                 (%raise-indenter-error who (format "the indenter of ~s raised: ~s" mode c) (list found))])
                         (found buffer start))])
-          (unless (or (not column) (and (fixnum? column) (fx>= column 0)))
-            (%raise-indenter-error "the indenter returned neither a column nor #f" (list found column)))
+          (unless (or (not column) (%column? column) (%levels? column))
+            (%raise-indenter-error who "the indenter returned neither a column, an ascending list of columns nor #f"
+              (list found column)))
           column)
         (fallback-column buffer (document:line (buffers:document buffer) start)))))
 
-(define (%indent! buffer position place)
+(define (%indent! who buffer position place found-of)
   (let* ([doc (buffers:document buffer)]
-         [start (text-start doc (document:line doc position))]
-         [column (%column-of buffer start)])
-    (when column
-      (indent-line! buffer start column place))))
+         [start (line-text-start doc (document:line doc position))]
+         [found (%found who buffer start found-of)])
+    (when found
+      (indent-line! buffer start (if (pair? found) (car (last-pair found)) found) place))))
 
 (define (line! buffer position)
   (check-main-thread 'indentation:line!)
   (check-buffer 'indentation:line! buffer)
   (check-position 'indentation:line! buffer position)
-  (%indent! buffer position (lambda (p text) text)))
+  (%indent! 'indentation:line! buffer position (lambda (p text) text) indenter-of))
+
+(define (%levels who buffer position)
+  (let* ([doc (buffers:document buffer)] [found (%found who buffer (line-text-start doc (document:line doc position)) indenter-of)])
+    (cond
+      [(not found) '()]
+      [(pair? found) found]
+      [else (list found)])))
+
+(define (levels buffer position)
+  (check-main-thread 'indentation:levels)
+  (check-buffer 'indentation:levels buffer)
+  (check-position 'indentation:levels buffer position)
+  (%levels 'indentation:levels buffer position))
+
+;; As Emacs's python-indent--previous-level, the levels wrap, so stepping
+;; back from the shallowest reaches every level again.
+(define (previous-level buffer position)
+  (check-main-thread 'indentation:previous-level)
+  (check-buffer 'indentation:previous-level buffer)
+  (check-position 'indentation:previous-level buffer position)
+  (let ([columns (%levels 'indentation:previous-level buffer position)])
+    (and (pair? columns)
+         (let* ([doc (buffers:document buffer)]
+                [column (document:column doc (indentation-end doc (line-text-start doc (document:line doc position)))
+                          (%tab-width buffer))]
+                [below (filter (lambda (level) (fx< level column)) columns)])
+           (car (last-pair (if (null? below) columns below)))))))
+
+(define (text-start doc line)
+  (unless (document? doc)
+    (assertion-violation 'indentation:text-start "not a document" doc))
+  (unless (and (fixnum? line) (fx<= 1 line (document:line doc (document:length doc))))
+    (assertion-violation 'indentation:text-start "not a line of the document" line))
+  (line-text-start doc line))
+
+(define (line-to! buffer position column)
+  (check-main-thread 'indentation:line-to!)
+  (check-buffer 'indentation:line-to! buffer)
+  (check-position 'indentation:line-to! buffer position)
+  (unless (and (fixnum? column) (fx>= column 0))
+    (assertion-violation 'indentation:line-to! "not a column" column))
+  (let ([doc (buffers:document buffer)])
+    (indent-line! buffer (line-text-start doc (document:line doc position)) column (lambda (p text) text))))
 
 ;; Empty lines stay empty, as Emacs's indent-region leaves them, so
 ;; indenting a range adds no trailing blanks. Each cursor keeps its place,
@@ -180,9 +252,9 @@
             [first (document:line doc (fxmin start end))]
             [last (document:line doc (fxmax start end))])
        (do ([line first (fx+ line 1)]) ((fx> line last))
-         (let ([s (text-start (buffers:document buffer) line)])
+         (let ([s (line-text-start (buffers:document buffer) line)])
            (unless (line-end? (buffers:document buffer) s)
-             (%indent! buffer s fxmin)))))]))
+             (%indent! 'indentation:lines! buffer s fxmin region-indenter-of)))))]))
 
 (define (column buffer position)
   (check-buffer 'indentation:column buffer)
@@ -205,10 +277,31 @@
          [above (non-empty-line-above doc (document:line doc position))])
     (and above
          (let* ([at (document:column-position doc above goal width)]
-                [at (if (and (fx> at (text-start doc above)) (fx> (document:column doc at width) goal)) (fx- at 1) at)]
+                [at (if (and (fx> at (line-text-start doc above)) (fx> (document:column doc at width) goal)) (fx- at 1) at)]
                 [word-end (if (blank? (document:token doc at))
                               at
                               (let loop ([p at]) (if (or (line-end? doc p) (blank? (document:token doc p))) p (loop (fx+ p 1)))))]
                 [point (blanks-end doc word-end (document:length doc))])
            (and (not (line-end? doc point))
                 (document:column doc point width))))))
+
+(commands:define-command (guess-step [buffer (buffers:current)])
+  "Sets indentation:step locally in BUFFER to the step the entry of its major mode in indentation:step-guessers reads from its text; leaves it when the mode has none or the entry finds none."
+  (check-buffer 'indentation:guess-step buffer)
+  (let ([guesser (let loop ([modes (modes:ancestry (modes:major-mode buffer))])
+                   (cond
+                     [(null? modes) #f]
+                     [(tables:ref step-guessers (car modes) #f)]
+                     [else (loop (cdr modes))]))])
+    (when guesser
+      (let ([guessed (guesser buffer)])
+        (unless (or (not guessed) (and (fixnum? guessed) (fx> guessed 0)))
+          (assertion-violation 'indentation:guess-step "the guesser returned neither a step nor #f" guesser guessed))
+        (when guessed
+          (buffers:with-buffer buffer (options:set-local! step guessed)))))))
+
+(define (%guess-step-of buffer)
+  (when (buffers:with-buffer buffer (guess-step?))
+    (guess-step buffer)))
+
+(hooks:add! modes:major-mode-changed %guess-step-of)

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (python) (prog) (languages) (modes) (auto-mode) (syntax) (buffers) (layout) (keys) (tables) (editing))
+(import (tuna) (test) (test-user) (python) (prog) (languages) (modes) (auto-mode) (syntax) (buffers) (layout) (tables) (editing))
 
 (test "python:mode derives from prog:mode, with its keymap, hook and lighter Python, and edits the language python"
   (check-equal? (list python:mode prog:mode) (modes:ancestry python:mode))
@@ -6,9 +6,6 @@
   (check (eq? python:mode-hook (tables:ref modes:hooks python:mode #f)))
   (check-equal? "Python" (modes:lighter python:mode))
   (check-equal? "python" (languages:of python:mode)))
-
-(test "python:keymap is empty"
-  (check-equal? '() (keys:bindings python:keymap)))
 
 (test "the plugin chooses the mode for .py, .pyi and .pyw files, SConstruct and SConscript"
   (let ([b (buffers:make "n" "")])

@@ -66,10 +66,17 @@
     (views:drop! v)
     (views:drop! w)))
 
-(test "an indenter that raises, or returns neither a column nor #f, raises an indenter-error naming it; a bad argument raises another condition"
+(test "an indenter that raises, or returns neither a column, an ascending list of columns nor #f, raises an indenter-error naming it; a bad argument raises another condition"
   (let ([b (nested "x")])
     (tables:set! indentation:indenters indentation-test/nesting:mode (lambda (buffer position) "two"))
-    (check-raises (raised? 'indentation:line! "the indenter returned neither a column nor #f") (indentation:line! b 1))
+    (check-raises (raised? 'indentation:line! "the indenter returned neither a column, an ascending list of columns nor #f")
+      (indentation:line! b 1))
+    (for-each
+      (lambda (wrong)
+        (tables:set! indentation:indenters indentation-test/nesting:mode (lambda (buffer position) wrong))
+        (check-raises indentation:indenter-error? (indentation:line! b 1)))
+      (list '() '(4 2) '(2 2) '(0 x) '(-1 3)))
+    (tables:set! indentation:indenters indentation-test/nesting:mode (lambda (buffer position) "two"))
     (check-raises indentation:indenter-error? (indentation:line! b 1))
     (tables:set! indentation:indenters indentation-test/nesting:mode (lambda (buffer position) (error 'nesting-indenter "no rule")))
     (check-raises (raised? 'indentation:line! "the indenter of indentation-test/nesting:mode raised: Exception in nesting-indenter: no rule")
@@ -144,3 +151,141 @@
   (let ([b (buffers:make (buffers:free-name "relative") "  ab cd\n\n  xxxxx\n")])
     (check-equal? '(2 5 5 #f) (map (lambda (p) (indentation:relative-column b p)) '(10 12 13 16)))
     (check-equal? #f (indentation:relative-column b 1))))
+
+(test "step is 4 by default and only a positive fixnum; a buffer reads its own local value"
+  (check-equal? 4 (indentation:step))
+  (check-raises serious-condition? (options:set! indentation:step 0))
+  (check-raises serious-condition? (options:set! indentation:step 2.5))
+  (let ([b (buffers:make (buffers:free-name "stepped") "")])
+    (buffers:with-buffer b (options:set-local! indentation:step 2))
+    (check-equal? '(2 4) (list (buffers:with-buffer b (indentation:step)) (indentation:step)))))
+
+(test "guess-step? is true by default and a boolean"
+  (check-equal? #t (indentation:guess-step?))
+  (check-raises serious-condition? (options:set! indentation:guess-step? 'yes)))
+
+(test "line-to! writes a line's indentation to a column, tabs as use-tabs? says; cursors in the indentation end after it"
+  (let* ([b (nested "(a\n      b c")] [v (views:make b)] [w (views:make b)])
+    (views:set-point! v 6)
+    (views:set-point! w 12)
+    (indentation:line-to! b 12 3)
+    (check-equal? '("(a\n   b c" 7 9) (list (text b) (views:point v) (views:point w)))
+    (buffers:with-buffer b
+      (options:set-local! views:tab-width 4)
+      (options:set-local! indentation:use-tabs? #t))
+    (indentation:line-to! b 4 5)
+    (check-equal? "(a\n\t b c" (text b))
+    (check-raises (raised? 'indentation:line-to! "not a column") (indentation:line-to! b 4 -1))
+    (check-raises (raised? 'indentation:line-to! "not a position in the buffer") (indentation:line-to! b 99 1))
+    (views:drop! v)
+    (views:drop! w)))
+
+;; A winder's after also runs at each pause of the test's task; these
+;; tests press no key, so their task does not pause inside one.
+(define (with-entry table key value thunk)
+  (let ([before (tables:ref table key #f)])
+    (dynamic-wind
+      (lambda () (tables:set! table key value))
+      thunk
+      (lambda () (if before (tables:set! table key before) (tables:remove! table key))))))
+
+(define (with-setting option value thunk)
+  (dynamic-wind (lambda () (options:set! option value)) thunk (lambda () (options:unset! option))))
+
+(test "lines! asks a mode's region indenter in place of its indenter, along the mode's ancestry; line! asks the indenter"
+  (with-entry indentation:region-indenters indentation-test/nesting:mode
+    (lambda (buffer position) (and (eqv? (document:token (buffers:document buffer) (fx+ position 1)) #\b) 5))
+    (lambda ()
+      (let ([b (nested "(a\n b\n c")])
+        (indentation:lines! b)
+        (check-equal? "(a\n     b\n c" (text b))
+        (let ([d (buffers:make (buffers:free-name "derived") "(a\n b\n c")])
+          (modes:set-major-mode derived d)
+          (indentation:lines! d)
+          (check-equal? "(a\n     b\n c" (text d)))
+        (indentation:line! b 12)
+        (check-equal? "(a\n     b\n  c" (text b))))))
+
+(test "a mode's own indenter beats a region indenter of a mode it derives from"
+  (with-entry indentation:region-indenters indentation-test/nesting:mode (lambda (buffer position) 7)
+    (lambda ()
+      (with-entry indentation:indenters derived (lambda (buffer position) 3)
+        (lambda ()
+          (let ([d (buffers:make (buffers:free-name "derived") "(a\n b")])
+            (modes:set-major-mode derived d)
+            (indentation:lines! d)
+            (check-equal? "   (a\n   b" (text d))))))))
+
+(define (with-levels levels text proc)
+  (with-entry indentation:indenters derived (lambda (buffer position) levels)
+    (lambda ()
+      (let ([b (buffers:make (buffers:free-name "levelled") text)])
+        (modes:set-major-mode derived b)
+        (proc b)))))
+
+(test "an indenter may return its levels, shallowest first: line! and lines! write the deepest, and levels returns them all"
+  (with-levels '(0 2 5) "(a\nb\nc"
+    (lambda (b)
+      (check-equal? '(0 2 5) (indentation:levels b 4))
+      (indentation:line! b 4)
+      (check-equal? "(a\n     b\nc" (text b))
+      (indentation:lines! b)
+      (check-equal? "     (a\n     b\n     c" (text b)))))
+
+(test "levels gives a one-column indenter's column as a list, an indenter's #f as no levels, and with no indenter the fallback column"
+  (check-equal? '(2) (indentation:levels (nested "(a\nb") 4))
+  (with-levels #f "(a\nb" (lambda (b) (check-equal? '() (indentation:levels b 4))))
+  (check-equal? '(2) (indentation:levels (buffers:make (buffers:free-name "plain") "  a\nb") 5))
+  (check-raises (raised? 'indentation:levels "not a buffer") (indentation:levels 'b 1)))
+
+(test "previous-level gives the deepest level left of the line's text, else the deepest; #f with no levels"
+  (with-levels '(0 2 5) "(a\n   b\n  c\nd"
+    (lambda (b) (check-equal? '(2 0 5) (map (lambda (p) (indentation:previous-level b p)) '(4 9 13)))))
+  (with-levels #f "(a\nb" (lambda (b) (check-equal? #f (indentation:previous-level b 4))))
+  (check-raises (raised? 'indentation:previous-level "not a buffer") (indentation:previous-level 'b 1)))
+
+(test "text-start gives the position after the openings of nodes that begin on a line, which an indenter is given"
+  (let ([doc (buffers:document (buffers:make (buffers:free-name "starts") "ab\n  c"))])
+    (check-equal? '(1 4) (list (indentation:text-start doc 1) (indentation:text-start doc 2)))
+    (check-raises (raised? 'indentation:text-start "not a line of the document") (indentation:text-start doc 3))))
+
+(define (mode-step)
+  (let ([b (buffers:make (buffers:free-name "guessed") "x")])
+    (modes:set-major-mode derived b)
+    (buffers:with-buffer b (indentation:step))))
+
+(test "a mode's entry in step-guessers sets the step locally when a buffer takes the mode, while guess-step? is true; it beats the setting"
+  (with-setting indentation:step 2
+    (lambda ()
+      (with-entry indentation:step-guessers derived (lambda (buffer) 3)
+        (lambda ()
+          (check-equal? 3 (mode-step))
+          (with-setting indentation:guess-step? #f
+            (lambda ()
+              (let ([b (buffers:make (buffers:free-name "unguessed") "x")])
+                (modes:set-major-mode derived b)
+                (check-equal? 2 (buffers:with-buffer b (indentation:step)))
+                (indentation:guess-step b)
+                (check-equal? 3 (buffers:with-buffer b (indentation:step))))))))
+      (with-entry indentation:step-guessers derived (lambda (buffer) #f)
+        (lambda () (check-equal? 2 (mode-step)))))))
+
+(test "a guesser that returns neither a step nor #f raises"
+  (with-entry indentation:step-guessers derived (lambda (buffer) 'many)
+    (lambda ()
+      (with-setting indentation:guess-step? #f
+        (lambda ()
+          (let ([b (buffers:make (buffers:free-name "wrong") "x")])
+            (modes:set-major-mode derived b)
+            (check-raises (raised? 'indentation:guess-step "the guesser returned neither a step nor #f")
+              (indentation:guess-step b))))))))
+
+(test "an indenter's failure is reported under the procedure called"
+  (with-levels "many" "(a\nb"
+    (lambda (b)
+      (for-each
+        (lambda (who call)
+          (check-raises (lambda (c) (and (indentation:indenter-error? c) (eq? who (condition-who c)))) (call)))
+        '(indentation:line! indentation:lines! indentation:levels indentation:previous-level)
+        (list (lambda () (indentation:line! b 4)) (lambda () (indentation:lines! b)) (lambda () (indentation:levels b 4))
+              (lambda () (indentation:previous-level b 4)))))))

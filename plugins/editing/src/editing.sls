@@ -8,6 +8,9 @@
 (options:define-option delete-active-region #t boolean?
   "When true, delete-forward-char and delete-backward-char with a count of 1 delete an active, non-empty region, as delete-selection does.")
 
+(options:define-option delete-backward-dedents? #f boolean?
+  "When true, delete-backward-char at a cursor at the end of its line's indentation, past the line's start and outside strings and comments, moves the line to its previous level, unless N is 1 and the cursor has a region; read in the buffer's scope, so a mode whose indentation carries meaning sets it in its hook.")
+
 (options:define-option backward-kill-word-stops-at-whitespace? #f boolean?
   "When true, backward-kill-word with a count of 1 after spaces, tabs or line breaks deletes only them, without putting them on the kill ring.")
 
@@ -19,11 +22,11 @@
   "Whether newline, indenting as electric-indent says, indents the line it ends. A mode whose indentation carries meaning, such as Python's, sets it to #f locally.")
 
 (module %internals
-  (check-main-thread check-count check-nonnegative-count check-view content-bounds stop-bounds each-cursor
+  (check-main-thread check-count check-count-or-false check-nonnegative-count check-view content-bounds stop-bounds each-cursor
    place-kept! move-kept! merge-met! edge-error stops-from code-points-back chars end-of-line first-stop clear-marks!
    set-cursor-marks! forget-temporary! exchange-marks! word-characters-in words-from word-motion
    within-isolating delete-fitted! ranges-kill edge-at?
-   line-motion-continues? note-line-motion! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-ends! after-kill?
+   line-motion-continues? note-line-motion! tab-repeated? note-tab-completed! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-ends! after-kill?
    remember-kill! yank-kills! yanked-in? replace-yank! selected-ranges replaced-ranges range-bounds pure-text note-change! clear-changed-marks!
    nonempty-region? shift-selected keep-changed-marks! place! place-temporary! select-between! drag-keymap start-drag! drag-in
    drag-anchor-position drag-mode mouse-range
@@ -38,6 +41,10 @@
   (define (check-count who n)
     (unless (and (integer? n) (exact? n))
       (assertion-violation who "not an exact integer" n)))
+
+  (define (check-count-or-false who n)
+    (unless (or (not n) (and (integer? n) (exact? n)))
+      (assertion-violation who "not an exact integer or #f" n)))
 
   (define (check-nonnegative-count who n)
     (unless (and (integer? n) (exact? n) (>= n 0))
@@ -187,6 +194,14 @@
 
   (define (line-motion-continues?)
     (let ([last (commands:last-command)]) (and last (eq? last line-motion-command))))
+
+  ;; A TAB whose entry of tab-functions acted is not one the next TAB
+  ;; repeats, as Emacs's completion makes itself the command that ran.
+  (define tab-completed? #f)
+
+  (define (note-tab-completed! completed?) (set! tab-completed? completed?))
+
+  (define (tab-repeated? tab) (and (eq? (commands:last-command) tab) (not tab-completed?)))
 
   (define chars (document:unit characters))
 
@@ -838,12 +853,13 @@
   (insert-at-cursors! (views:command-view 'editing:open-line) (make-string n #\newline) #f
     (lambda (start end) start)))
 
-(define (%delete-chars who view n region?)
+(define (%delete-chars who view n region? instead?)
   (let ([b (views:buffer view)] [primary (car (views:cursors view))] [stuck? #f])
     (replace-region-or! view region?
       (lambda (c p)
         (let ([q (if (< n 0) (code-points-back view p (- n)) (stops-from view p n))])
           (cond
+            [(instead? c p)]
             [(not (fx= q p))
              (let ([at (delete-fitted! b (fxmin p q) (fxmax p q))])
                (forget-temporary! c)
@@ -854,26 +870,40 @@
 (define (%deletes-region? n)
   (or (delete-selection) (and (delete-active-region) (= n 1))))
 
+(define (%dedentable? b p)
+  (let ([doc (buffers:document b)])
+    (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+      (let-values ([(s text e) (%line-indentation-range b doc (document:line doc p) hi)])
+        (and (fx> p s) (fx= p text)
+             (not (and (syntax:lexer (modes:major-mode b)) (syntax:string-or-comment-at b p))))))))
+
+(define (%dedent-at! b p)
+  (let ([level (and (%dedentable? b p) (indentation:previous-level b p))])
+    (and level (begin (indentation:line-to! b p level) #t))))
+
 (commands:define-command (delete-backward-char [n (commands:prefix-number)])
-  "Deletes the N code points before each cursor, so a mark typed on a grapheme cluster goes alone, or with N of 1 each cursor's region while editing:delete-active-region is true."
+  "Deletes the N code points before each cursor, so a mark typed on a grapheme cluster goes alone, or with N of 1 each cursor's region while editing:delete-active-region is true. Where editing:delete-backward-dedents? is true, dedents instead at each cursor it says."
   (check-count 'editing:delete-backward-char n)
-  (let ([view (views:command-view 'editing:delete-backward-char)])
+  (let* ([view (views:command-view 'editing:delete-backward-char)] [b (views:buffer view)]
+         [dedents? (buffers:with-buffer b (delete-backward-dedents?))])
     (undo:amalgamate!)
-    (%delete-chars 'editing:delete-backward-char view (- n) (%deletes-region? n))))
+    (%delete-chars 'editing:delete-backward-char view (- n) (%deletes-region? n)
+      (lambda (c p)
+        (and dedents? (not (and (= n 1) (nonempty-region? p (views:cursor-mark c)))) (%dedent-at! b p))))))
 
 (commands:define-command (delete-forward-char [n (commands:prefix-number)])
   "Deletes the N grapheme clusters after each cursor, or with N of 1 each cursor's region while editing:delete-active-region is true."
   (check-count 'editing:delete-forward-char n)
   (let ([view (views:command-view 'editing:delete-forward-char)])
     (undo:amalgamate!)
-    (%delete-chars 'editing:delete-forward-char view n (%deletes-region? n))))
+    (%delete-chars 'editing:delete-forward-char view n (%deletes-region? n) (lambda (c p) #f))))
 
 (commands:define-command (delete-char [n (commands:prefix-number)])
   "Deletes the N grapheme clusters after each cursor."
   (check-count 'editing:delete-char n)
   (let ([view (views:command-view 'editing:delete-char)])
     (undo:amalgamate!)
-    (%delete-chars 'editing:delete-char view n (delete-selection))))
+    (%delete-chars 'editing:delete-char view n (delete-selection) (lambda (c p) #f))))
 
 (commands:define-command (paste text)
   "Puts TEXT on the kill ring and yanks it."
@@ -1059,8 +1089,7 @@
 ;; No mark is set where point was, as Emacs pushes one: a mark here is
 ;; an active region, which typing would replace under delete-selection.
 (define (%to-edge who n end?)
-  (unless (or (not n) (and (integer? n) (exact? n)))
-    (assertion-violation who "not an exact integer or #f" n))
+  (check-count-or-false who n)
   (let* ([view (views:command-view who)] [left (views:point view)])
     (for-each (lambda (c) (views:remove-cursor! view c)) (cdr (views:cursors view)))
     (move-cursors! who view 0
@@ -1198,8 +1227,7 @@
 
 (commands:define-command (kill-line [n (and (commands:prefix-argument) (commands:prefix-number))])
   "Kills to the end of the line, or the line break when only spaces and tabs are left; with N, kills N lines."
-  (unless (or (not n) (and (integer? n) (exact? n)))
-    (assertion-violation 'editing:kill-line "not an exact integer or #f" n))
+  (check-count-or-false 'editing:kill-line n)
   (let* ([view (views:command-view 'editing:kill-line)]
          [doc (buffers:document (views:buffer view))])
     (let-values ([(lo hi) (content-bounds view doc)])
@@ -1473,19 +1501,30 @@
 (hooks:define-hook tab-functions
   "Its entries take no arguments, complete or expand the text at point, and return true when they did. While editing:tab-always-indent is complete, TAB that changed nothing calls them in order until one returns true.")
 
-;; A line of blanks is left, as Emacs's indent-rigidly leaves it.
-(define (%shift-lines! b first last delta)
+;; A line held by several cursors moves once. Indentation edits change no
+;; line's number, so MOVED, a command's set of the lines it moved, holds
+;; line numbers.
+(define (%shift-lines! b first last delta moved)
   (let loop ([line last])
     (when (fx>= line first)
-      (let ([doc (buffers:document b)])
-        (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
-          (let-values ([(s text e) (%line-indentation-range b doc line hi)])
-            (when (fx< text e)
-              (let ([column (fxmax 0 (fx+ (indentation:column b text) delta))])
-                (buffers:replace! b s text (indentation:blanks b 0 column)))))))
+      (unless (hashtable-contains? moved line)
+        (hashtable-set! moved line #t)
+        (let ([doc (buffers:document b)])
+          (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+            (let-values ([(s text e) (%line-indentation-range b doc line hi)])
+              (when (fx< text e)
+                (let ([column (fxmax 0 (fx+ (indentation:column b text) delta))])
+                  (buffers:replace! b s text (indentation:blanks b 0 column))))))))
       (loop (fx- line 1)))))
 
-(define (%indent-with-sexp! b point)
+(define (%to-previous-level! b point moved)
+  (let ([line (document:line (buffers:document b) point)])
+    (unless (hashtable-contains? moved line)
+      (hashtable-set! moved line #t)
+      (let ([level (indentation:previous-level b point)])
+        (when level (indentation:line-to! b point level))))))
+
+(define (%indent-with-sexp! b point moved cycle?)
   (let* ([line (document:line (buffers:document b) point)]
          [text-of-line (lambda ()
                          (let* ([doc (buffers:document b)]
@@ -1496,10 +1535,10 @@
          [before (indentation:column b text)]
          [end (and (syntax:lexer (modes:major-mode b)) (syntax:sexp-after b text))]
          [end-anchor (and end (buffers:anchor b end))])
-    (indentation:line! b point)
+    (if cycle? (%to-previous-level! b point moved) (indentation:line! b point))
     (let* ([doc (buffers:document b)] [delta (fx- (indentation:column b (text-of-line)) before)])
       (when (and end-anchor (not (fx= delta 0)))
-        (%shift-lines! b (fx+ line 1) (document:line doc (buffers:anchor-position end-anchor)) delta)))))
+        (%shift-lines! b (fx+ line 1) (document:line doc (buffers:anchor-position end-anchor)) delta moved)))))
 
 ;; As Emacs's tab-to-tab-stop, the blanks before the cursor go and the
 ;; cursor's text starts at the tab stop after the column it had.
@@ -1557,11 +1596,12 @@
                                    (syntax:character-class punctuation))])))]))
 
 (commands:define-command (indent-for-tab-command [prefix (commands:prefix-argument)])
-  "Indents the line of each cursor of the current view, or, at a cursor with a region, each line the region holds; with C-u, also moves the lines of the sexp after the line's text by as much. In a mode with no indenter, inserts blanks at each cursor up to the next indent point of the line above, or the next tab stop. Inserts tabs as editing:insert-tab does instead where editing:tab-always-indent is #f and the cursor is past its line's indentation or TAB follows TAB. Where editing:tab-always-indent is complete and nothing changed, calls editing:tab-functions as editing:tab-first-completion says."
+  "Indents the line of each cursor of the current view, or, at a cursor with a region, each line the region holds; with C-u, also moves the lines of the sexp after the line's text by as much. Run right after itself where editing:tab-always-indent is not #f, moves each line to its previous level, so repeated TAB cycles through the levels the mode's indenter gives. In a mode with no indenter, inserts blanks at each cursor up to the next indent point of the line above, or the next tab stop. Inserts tabs as editing:insert-tab does instead where editing:tab-always-indent is #f and the cursor is past its line's indentation or TAB follows TAB. Where editing:tab-always-indent is complete and nothing changed, calls editing:tab-functions as editing:tab-first-completion says."
   (let* ([view (views:command-view 'editing:indent-for-tab-command)] [b (views:buffer view)]
          [indenter? (indentation:indenter (modes:major-mode b))]
          [always (buffers:with-buffer b (tab-always-indent))]
-         [repeated? (eq? (commands:last-command) indent-for-tab-command)]
+         [repeated? (tab-repeated? indent-for-tab-command)]
+         [moved (make-eqv-hashtable)]
          [region? (exists (lambda (c) (nonempty-region? (views:cursor-point c) (views:cursor-mark c))) (views:cursors view))]
          [version (buffers:version b)] [points (map views:cursor-point (views:cursors view))])
     (each-cursor view
@@ -1570,13 +1610,15 @@
           [(nonempty-region? point mark) (%indent-region-lines! b point mark)]
           [(and (not always) (or repeated? (%after-indentation? b point)))
            (%insert-tabs! view c point (commands:prefix-number))]
-          [prefix (%indent-with-sexp! b point)]
+          [prefix (%indent-with-sexp! b point moved (and indenter? repeated?))]
+          [(and indenter? repeated?) (%to-previous-level! b point moved)]
           [indenter? (indentation:line! b point)]
           [else (%indent-relative! view c point)])))
+    (note-tab-completed! #f)
     (when (and (eq? always 'complete) (not region?) (fx= version (buffers:version b))
                (equal? points (map views:cursor-point (views:cursors view)))
                (or repeated? (%first-tab-calls-functions? b (views:point view) (buffers:with-buffer b (tab-first-completion)))))
-      (buffers:with-buffer b (exists (lambda (entry) (entry)) (hooks:entries tab-functions))))))
+      (note-tab-completed! (and (buffers:with-buffer b (exists (lambda (entry) (entry)) (hooks:entries tab-functions))) #t)))))
 
 (commands:define-command (insert-tab [n (commands:prefix-number)])
   "Inserts N tabs at each cursor where indentation:use-tabs? is true, else blanks up to the Nth tab stop after the cursor's column, as Emacs's insert-tab; for N of 0 or less, nothing."
@@ -1619,21 +1661,32 @@
 (tables:define-table indent-rigidly-keymap
   "Keys that move the region's lines one column at a time after C-x TAB.")
 
+(tables:define-table shift-keymap
+  "Keys that move the lines a step again after editing:shift-right or editing:shift-left, a repeating keymap.")
+
+(define (shift-lines! view n)
+  (unless (views:view? view)
+    (assertion-violation 'editing:shift-lines! "not a view" view))
+  (unless (and (integer? n) (exact? n))
+    (assertion-violation 'editing:shift-lines! "not an exact integer" n))
+  (check-main-thread 'editing:shift-lines!)
+  (let ([b (views:buffer (check-view 'editing:shift-lines! view))] [selected (shift-selected view)]
+        [moved (make-eqv-hashtable)])
+    (each-cursor view
+      (lambda (c point mark)
+        (let ([doc (buffers:document b)])
+          (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+            (let-values ([(first last) (%region-lines b doc point mark hi)])
+              (%shift-lines! b first last n moved))))))
+    (keep-changed-marks! view selected)))
+
 (commands:define-command (indent-rigidly [n (and (commands:prefix-argument) (commands:prefix-number))])
   "Moves the text of each cursor's lines N columns right, or left for a negative N; with N #f, moves nothing and makes <left> and <right> move them a column at a time until another key."
-  (unless (or (not n) (and (integer? n) (exact? n)))
-    (assertion-violation 'editing:indent-rigidly "not an exact integer or #f" n))
-  (let* ([view (views:command-view 'editing:indent-rigidly)] [b (views:buffer view)] [selected (shift-selected view)])
+  (check-count-or-false 'editing:indent-rigidly n)
+  (let ([view (views:command-view 'editing:indent-rigidly)])
     (check-regions 'editing:indent-rigidly view)
     (if n
-        (begin
-          (each-cursor view
-            (lambda (c point mark)
-              (let ([doc (buffers:document b)])
-                (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
-                  (let-values ([(first last) (%region-lines b doc point mark hi)])
-                    (%shift-lines! b first last n))))))
-          (keep-changed-marks! view selected))
+        (shift-lines! view n)
         (keys:push-keymap! (web:current-client) indent-rigidly-keymap
           (lambda (found command) (eq? found indent-rigidly-keymap))))))
 
@@ -1644,6 +1697,35 @@
 (commands:define-command (indent-rigidly-right)
   "Moves each cursor's lines one column right."
   (indent-rigidly 1))
+
+(commands:define-command (shift-right [n (and (commands:prefix-argument) (commands:prefix-number))])
+  "Moves each cursor's lines, its region's or else its own, N columns right with editing:shift-lines!, by default indentation:step, and keeps each region."
+  (check-count-or-false 'editing:shift-right n)
+  (let ([view (views:command-view 'editing:shift-right)])
+    (shift-lines! view (or n (buffers:with-buffer (views:buffer view) (indentation:step))))))
+
+(commands:define-command (shift-left [n (and (commands:prefix-argument) (commands:prefix-number))])
+  "Moves each cursor's lines, its region's or else its own, N columns left with editing:shift-lines!, by default indentation:step, and keeps each region; with N not above 0, nothing. Refuses when a line that holds more than blanks is indented less than N."
+  (check-count-or-false 'editing:shift-left n)
+  (let* ([view (views:command-view 'editing:shift-left)] [b (views:buffer view)]
+         [n (or n (buffers:with-buffer b (indentation:step)))])
+    (when (> n 0)
+      (let ([doc (buffers:document b)])
+        (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+          (for-each
+            (lambda (c)
+              (let-values ([(first last) (%region-lines b doc (views:cursor-point c) (views:cursor-mark c) hi)])
+                (do ([line first (fx+ line 1)]) ((fx> line last))
+                  (let-values ([(s text e) (%line-indentation-range b doc line hi)])
+                    (when (and (fx< text e) (fx< (indentation:column b text) n))
+                      (error 'editing:shift-left "can't shift all lines enough"))))))
+            (views:cursors view))))
+      (shift-lines! view (- n)))))
+
+(commands:define-command (dedent-line)
+  "Moves the line of each cursor at the end of its line's indentation, past the line's start and outside strings and comments, to its previous level, as indentation:previous-level gives it; other cursors stay."
+  (let* ([view (views:command-view 'editing:dedent-line)] [b (views:buffer view)])
+    (each-cursor view (lambda (c point mark) (%dedent-at! b point)))))
 
 (commands:define-command (newline-and-indent)
   "At each cursor, deletes the blanks before it, breaks the line and indents the new line."
@@ -2227,6 +2309,9 @@
 (keys:bind! keys:global "C-j" electric-newline-and-maybe-indent)
 (keys:bind! indent-rigidly-keymap "<left>" indent-rigidly-left)
 (keys:bind! indent-rigidly-keymap "<right>" indent-rigidly-right)
+(keys:bind! shift-keymap "<" shift-left)
+(keys:bind! shift-keymap ">" shift-right)
+(tables:set! keys:repeat-keymaps shift-keymap)
 (keys:bind! keys:global "C-o" open-line)
 (keys:bind! keys:global "C-q" quoted-insert)
 (keys:bind! keys:global "DEL" delete-backward-char)
@@ -2293,4 +2378,4 @@
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list kill-region kill-ring-save upcase-region downcase-region capitalize-region sort-lines duplicate-dwim
                 move-line-down move-line-up delete-trailing-whitespace delete-backward-char delete-forward-char
-                indent-for-tab-command indent-region indent-rigidly))
+                indent-for-tab-command indent-region indent-rigidly shift-right shift-left))

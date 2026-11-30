@@ -244,3 +244,18 @@
   (let* ([b (show! "(define (f x)\n  (g x)\x2038;")] [version (buffers:version b)])
     (test-user:press! "TAB")
     (check-equal? (list version #f) (list (buffers:version b) (buffers:modified? b)))))
+
+(test "a Scheme buffer's step is 2, and a body is indented one step and a distinguished argument two"
+  (let ([b (show! "(lambda (x)\x2038;")])
+    (check-equal? 2 (buffers:with-buffer b (indentation:step)))
+    (buffers:with-buffer b (options:set-local! indentation:step 3))
+    (test-user:press! "RET")
+    (check-equal? "(lambda (x)\n   \x2038;" (shown)))
+  (show! "(do ((i 0 (+ i 1)))\x2038;")
+  (buffers:with-buffer (views:buffer (layout:selected-view)) (options:set-local! indentation:step 3))
+  (test-user:press! "RET")
+  (check-equal? "(do ((i 0 (+ i 1)))\n      \x2038;" (shown))
+  (show! "(define (f x)\x2038;")
+  (buffers:with-buffer (views:buffer (layout:selected-view)) (options:set-local! indentation:step 3))
+  (test-user:press! "RET")
+  (check-equal? "(define (f x)\n   \x2038;" (shown)))

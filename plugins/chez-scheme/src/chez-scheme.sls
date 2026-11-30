@@ -521,11 +521,11 @@
         rule)))
 
 ;; Emacs's lisp-indent-specform: the first two distinguished arguments go
-;; 4 columns in, so they stand apart from the body at 2.
-(define (%special-column count bracket-column k normal)
-  (let ([body (fx+ bracket-column 2)])
+;; two steps in, so they stand apart from the body at one.
+(define (%special-column count bracket-column k normal step)
+  (let ([body (fx+ bracket-column step)])
     (cond
-      [(fx< k count) (if (fx<= k 1) (fx+ bracket-column 4) normal)]
+      [(fx< k count) (if (fx<= k 1) (fx+ bracket-column (fx* 2 step)) normal)]
       [(and (fx= count 0) (fx= k 0)) body]
       [(and (fx= k count) (fx<= body normal)) body]
       [else normal])))
@@ -546,9 +546,10 @@
           (cond
             [(eq? rule (indent-method defun))
              (if (fx= (document:line doc last-start) (document:line doc bracket))
-                 (fx+ (indentation:column buffer bracket) 2)
+                 (fx+ (indentation:column buffer bracket) (buffers:with-buffer buffer (indentation:step)))
                  normal)]
-            [rule (%special-column rule (indentation:column buffer bracket) (fx- (length children) 1) normal)]
+            [rule (%special-column rule (indentation:column buffer bracket) (fx- (length children) 1) normal
+                    (buffers:with-buffer buffer (indentation:step)))]
             [else normal]))
         (if later-line? normal (indentation:column buffer (%sexp-start head))))))
 
@@ -595,6 +596,7 @@
 ;; only a one-semicolon comment, at column 40.
 (hooks:add! mode-hook
   (lambda ()
+    (options:set-local! indentation:step 2)
     (options:set-local! comment-syntax:add 1)
     (options:set-local! comment-syntax:column 40)))
 (tables:set! syntax-highlighting:highlighters mode

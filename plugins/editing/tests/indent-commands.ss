@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-user) (options) (hooks) (buffers) (views) (indentation) (editing) (syntax) (chez-scheme) (editing-test scene)
-        (sexp-test scene) (indentation-test nesting))
+(import (tuna) (test) (test-user) (options) (hooks) (commands) (keys) (modes) (tables) (buffers) (views) (indentation) (editing) (syntax)
+        (chez-scheme) (editing-test scene) (sexp-test scene) (indentation-test nesting))
 
 (define after sexp-test/scene:after)
 
@@ -184,3 +184,115 @@
       (sexp-test/scene:show! "ab|")
       (editing-test/scene:run editing:insert-tab)
       (check-equal? "ab\t|" (sexp-test/scene:shown)))))
+
+(commands:define-command (shift-two)
+  "Moves each cursor's lines two columns right."
+  (editing:shift-lines! (views:command-view 'shift-two) 2))
+
+(test "shift-lines! moves each cursor's lines, its region's or else its own line, and keeps the regions"
+  (sexp-test/scene:show! "(f\n |a\n b@)\n(g\n c)")
+  (views:add-cursor! (editing-test/scene:view) 15)
+  (editing-test/scene:run shift-two)
+  (check-equal? "(f\n   a\n   b)\n(g\n   c)" (editing-test/scene:text))
+  (check-equal? '((7 13) (21 #f)) (editing-test/scene:cursors))
+  (check-raises (editing-test/scene:raised? 'editing:shift-lines! "not an exact integer")
+    (editing:shift-lines! (editing-test/scene:view) 1.5)))
+
+(tables:define-table levelled-keymap)
+(hooks:define-hook levelled-hook)
+(modes:define-major-mode levelled (keymap levelled-keymap) (hook levelled-hook))
+
+(tables:set! indentation:indenters levelled (lambda (buffer position) (list 0 2 4)))
+
+(define (show-levelled! marked) (sexp-test/scene:show-in! levelled marked))
+
+(define (levelled-after marked command)
+  (show-levelled! marked)
+  (editing-test/scene:run command)
+  (sexp-test/scene:shown))
+
+(test "dedent-line moves the line of each cursor at the end of its line's indentation, past column 0, to the next shallower level, or from the shallowest to the deepest; others stay"
+  (check-equal? "a\n  |b" (levelled-after "a\n    |b" editing:dedent-line))
+  (check-equal? "a\n|b" (levelled-after "a\n|b" editing:dedent-line))
+  (check-equal? "a\n|b\n  c|d" (levelled-after "a\n  |b\n  c|d" editing:dedent-line))
+  (check-equal? "(a\n |b)" (begin (after "(a\n |b)" "C-g") (editing-test/scene:run editing:dedent-line) (sexp-test/scene:shown))))
+
+(test "TAB again moves the line to the next shallower level, and from the shallowest back to the deepest"
+  (check-equal? '("a\n    |b" "a\n  |b" "a\n|b" "a\n    |b")
+                (map (lambda (keys) (show-levelled! "a\n|b") (test-user:press! keys) (sexp-test/scene:shown))
+                     '("TAB" "TAB TAB" "TAB TAB TAB" "TAB TAB TAB TAB"))))
+
+(test "with tab-always-indent complete, the TAB after a TAB whose entry of tab-functions acted is no repeat: it indents and completes again, as in Emacs"
+  (with-tab-settings 'complete #f
+    (lambda ()
+      (check-equal? '(declining acting declining acting) (tab-calls-after show-levelled! "a\n    |b" "TAB TAB"))
+      (check-equal? "a\n    |b" (sexp-test/scene:shown)))))
+
+(test "with tab-always-indent complete, the TAB after a TAB whose entries all declined is a repeat: it moves the line a level"
+  (with-tab-settings 'complete #f
+    (lambda ()
+      (set! tab-calls '())
+      (hooks:add! editing:tab-functions declining -3)
+      (show-levelled! "a\n    |b")
+      (test-user:press! "TAB TAB")
+      (hooks:remove! editing:tab-functions declining)
+      (check-equal? '(declining) tab-calls)
+      (check-equal? "a\n  |b" (sexp-test/scene:shown)))))
+
+(test "TAB again moves a line with several cursors on it one level"
+  (show-levelled! "a\n|b|c")
+  (test-user:press! "TAB TAB")
+  (check-equal? "a\n  |b|c" (sexp-test/scene:shown)))
+
+(test "C-u TAB right after TAB chooses the previous level too"
+  (show-levelled! "a\n|b")
+  (test-user:press! "TAB C-u TAB")
+  (check-equal? "a\n  |b" (sexp-test/scene:shown)))
+
+(test "with delete-backward-dedents? on, DEL at the end of a line's indentation dedents and elsewhere deletes, at each cursor on its own; off, it deletes"
+  (let ([b (show-levelled! "a\n    |b\n  c|")])
+    (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
+    (test-user:press! "DEL")
+    (check-equal? "a\n  |b\n  |" (sexp-test/scene:shown)))
+  (check-equal? #f (editing:delete-backward-dedents?))
+  (show-levelled! "a\n    |b")
+  (test-user:press! "DEL")
+  (check-equal? "a\n   |b" (sexp-test/scene:shown)))
+
+(test "with delete-backward-dedents? on, DEL deletes a region it would delete rather than dedent"
+  (let ([b (show-levelled! "a\n    |b@c")])
+    (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
+    (test-user:press! "DEL")
+    (check-equal? "a\n    |c" (sexp-test/scene:shown))))
+
+(test "shift-right and shift-left move each cursor's lines, its region's or its own, by the buffer's step or a count, and keep the regions"
+  (let ([b (show-levelled! "a\n|b\nc@")])
+    (buffers:with-buffer b (options:set-local! indentation:step 3))
+    (editing-test/scene:run editing:shift-right)
+    (check-equal? "a\n   b\n   c" (editing-test/scene:text))
+    (check (sexp-test/scene:mark))
+    (editing-test/scene:run editing:shift-left)
+    (check-equal? "a\nb\nc" (editing-test/scene:text)))
+  (show-levelled! "a|")
+  (editing-test/scene:run editing:shift-right 2)
+  (check-equal? "  a" (editing-test/scene:text))
+  (editing-test/scene:run editing:shift-left 0)
+  (check-equal? "  a" (editing-test/scene:text)))
+
+(test "shift-right, and so indent-rigidly, move a line once however many cursors or regions hold it"
+  (let ([b (show-levelled! "|a|b\nc")])
+    (buffers:with-buffer b (options:set-local! indentation:step 3))
+    (editing-test/scene:run editing:shift-right)
+    (check-equal? "   ab\nc" (editing-test/scene:text))))
+
+(test "editing:shift-keymap binds < and > to shift-left and shift-right, and repeats"
+  (check-equal? (list editing:shift-left editing:shift-right)
+                (map (lambda (key) (tables:ref editing:shift-keymap key #f)) '("<" ">")))
+  (check (tables:ref keys:repeat-keymaps editing:shift-keymap #f)))
+
+(test "shift-left refuses, changing nothing, when a line holding more than blanks is indented less than the count"
+  (show-levelled! "@    a\n  b|")
+  (check-equal? '((editing:shift-left "can't shift all lines enough"))
+                (editing-test/scene:reports-during (lambda () (editing-test/scene:run editing:shift-left))))
+  (check-equal? "    a\n  b" (editing-test/scene:text))
+  (check-equal? '(#t #t) (map (lambda (c) (tables:ref commands:region-commands c #f)) (list editing:shift-left editing:shift-right))))
