@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-user) (options) (views) (indentation) (editing) (chez-scheme) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (options) (hooks) (buffers) (views) (indentation) (editing) (syntax) (chez-scheme) (editing-test scene)
+        (sexp-test scene) (indentation-test nesting))
 
 (define after sexp-test/scene:after)
 
@@ -32,14 +33,141 @@
   (editing-test/scene:run editing:newline-and-indent)
   (check-equal? "(a\n |b)" (sexp-test/scene:shown)))
 
-(test "TAB that changes nothing calls editing:tab-fallback with its prefix number, as Emacs passes TAB's argument to insert-tab"
-  (let ([called '()])
-    (editing-test/scene:with-setting editing:tab-fallback (lambda (n) (set! called (cons n called)))
+(define tab-calls '())
+
+(define (noting name result) (lambda () (set! tab-calls (cons name tab-calls)) result))
+
+(define declining (noting 'declining #f))
+
+(define acting (noting 'acting #t))
+
+(define unreached (noting 'unreached #t))
+
+;; The entries go before any other plugin's, so the calls noted are the
+;; whole run of the hook up to the entry that acts.
+(define (tab-calls-after show! marked keys)
+  (set! tab-calls '())
+  (hooks:add! editing:tab-functions declining -3)
+  (hooks:add! editing:tab-functions acting -2)
+  (hooks:add! editing:tab-functions unreached -1)
+  (show! marked)
+  (test-user:press! keys)
+  (for-each (lambda (entry) (hooks:remove! editing:tab-functions entry)) (list declining acting unreached))
+  (reverse tab-calls))
+
+(define (scheme-tab-calls marked keys) (tab-calls-after sexp-test/scene:show! marked keys))
+
+(define (nesting-tab-calls marked keys)
+  (tab-calls-after (lambda (marked) (sexp-test/scene:show-in! indentation-test/nesting:mode marked)) marked keys))
+
+(define (with-tab-settings always first thunk)
+  (editing-test/scene:with-setting editing:tab-always-indent always
+    (lambda () (editing-test/scene:with-setting editing:tab-first-completion first thunk))))
+
+(test "TAB on a line already indented runs no entry of editing:tab-functions while tab-always-indent is #t, its default"
+  (check-equal? #t (editing:tab-always-indent))
+  (check-equal? '() (scheme-tab-calls "(a\n |b)" "TAB")))
+
+(test "with tab-always-indent complete, TAB that changes nothing calls the entries in order until one returns true"
+  (with-tab-settings 'complete #f
+    (lambda ()
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n |b)" "TAB"))
+      (check-equal? "(a\n |b)" (sexp-test/scene:shown)))))
+
+(test "with tab-always-indent complete, TAB that indents the line, or acts on a region, runs no entry"
+  (with-tab-settings 'complete #f
+    (lambda ()
+      (check-equal? '() (scheme-tab-calls "(a\n|b)" "TAB"))
+      (check-equal? '() (scheme-tab-calls "(a\n |b@)" "TAB")))))
+
+(test "tab-first-completion eol runs the entries on a first TAB only at a line's end, and on a TAB right after TAB anywhere"
+  (with-tab-settings 'complete 'eol
+    (lambda ()
+      (check-equal? '() (scheme-tab-calls "(a\n |b)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n b|\n c)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n |b)" "TAB TAB")))))
+
+(test "tab-first-completion word runs them unless a word character follows the cursor"
+  (with-tab-settings 'complete 'word
+    (lambda ()
+      (check-equal? '() (scheme-tab-calls "(a\n |b)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n b| c)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n b|)" "TAB")))))
+
+(test "tab-first-completion word-or-paren also leaves out a bracket after the cursor"
+  (with-tab-settings 'complete 'word-or-paren
+    (lambda ()
+      (check-equal? '() (scheme-tab-calls "(a\n b|)" "TAB"))
+      (check-equal? '() (scheme-tab-calls "(a\n |(b))" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n b| c)" "TAB")))))
+
+(test "tab-first-completion word-or-paren-or-punct also leaves out punctuation, but not a symbol character, a string's quote or a comment's start"
+  (with-tab-settings 'complete 'word-or-paren-or-punct
+    (lambda ()
+      (check-equal? '() (nesting-tab-calls "a|.b" "TAB"))
+      (check-equal? '(declining acting) (nesting-tab-calls "a|-b" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f \"ab|\")" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f |\"ab\")" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f)|; c" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f |-b)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f |'b)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(f |\\x41;)" "TAB"))
+      (check-equal? '(declining acting) (scheme-tab-calls "(a\n |b)" "TAB TAB")))))
+
+(test "tab-first-completion reads the buffer's symbol characters, which advice on syntax:buffer-symbol-characters changes"
+  (let ([with-dot (lambda (next buffer) (string-append (next buffer) "."))])
+    (with-tab-settings 'complete 'word-or-paren-or-punct
       (lambda ()
-        (sexp-test/scene:show! "(a\n |b)")
-        (test-user:press! "TAB")
-        (test-user:press! "M-3 TAB")
-        (check-equal? '(1 3) (reverse called))))))
+        (advice-add! syntax:buffer-symbol-characters with-dot)
+        (check-equal? '(declining acting) (nesting-tab-calls "a|.b" "TAB"))
+        (advice-remove! syntax:buffer-symbol-characters with-dot)))))
+
+(test "a buffer's local tab-always-indent and its local entries of tab-functions apply to TAB in that buffer alone"
+  (set! tab-calls '())
+  (let ([b (sexp-test/scene:show! "(a\n |b)")])
+    (buffers:with-buffer b
+      (options:set-local! editing:tab-always-indent 'complete)
+      (hooks:add-local! editing:tab-functions acting))
+    (test-user:press! "TAB")
+    (check-equal? '(acting) (reverse tab-calls))
+    (buffers:with-buffer b
+      (hooks:remove-local! editing:tab-functions acting)
+      (options:unset-local! editing:tab-always-indent)))
+  (check-equal? #t (editing:tab-always-indent))
+  (check-equal? '() (scheme-tab-calls "(a\n |b)" "TAB")))
+
+(test "with tab-always-indent #f, TAB after the line's indentation inserts as insert-tab does, with the prefix number; in the indentation it indents"
+  (with-tab-settings #f #f
+    (lambda ()
+      (check-equal? "(a\n b      |)" (sexp-test/scene:after "(a\n b|)" "TAB"))
+      (check-equal? "(a\n b              |)" (sexp-test/scene:after "(a\n b|)" "M-2 TAB"))
+      (check-equal? "(a\n |b)" (sexp-test/scene:after "(a\n|b)" "TAB"))
+      (check-equal? "(a\n        |b)" (sexp-test/scene:after "(a\n|b)" "TAB TAB"))
+      (check-equal? '() (scheme-tab-calls "(a\n b|)" "TAB")))))
+
+(define (negative-tab-reports marked keys)
+  (let* ([b (sexp-test/scene:show! marked)] [version (buffers:version b)]
+         [reports (editing-test/scene:press-reports! keys)])
+    (list (sexp-test/scene:shown) reports (= version (buffers:version b)))))
+
+(test "a prefix of 0 or less makes TAB and insert-tab change nothing, the buffer's version included, as Emacs's insert-tab"
+  (with-tab-settings #f #f
+    (lambda ()
+      (editing-test/scene:with-setting indentation:use-tabs? #t
+        (lambda ()
+          (check-equal? '("(a\n b|)" () #t) (negative-tab-reports "(a\n b|)" "M-- TAB"))
+          (check-equal? '("(a\n b|)" () #t) (negative-tab-reports "(a\n b|)" "M-0 TAB"))))
+      (check-equal? '("(a\n b|)" () #t) (negative-tab-reports "(a\n b|)" "M-- TAB"))
+      (check-equal? '("(a\n b|)" () #t) (negative-tab-reports "(a\n b|)" "M-0 TAB"))))
+  (let* ([b (sexp-test/scene:show! "ab|")] [version (buffers:version b)])
+    (check-equal? '() (editing-test/scene:reports-during (lambda () (editing-test/scene:run editing:insert-tab -2))))
+    (check-equal? "ab|" (sexp-test/scene:shown))
+    (check-equal? version (buffers:version b))))
+
+(test "tab-always-indent and tab-first-completion refuse other values"
+  (check-raises assertion-violation? (options:set! editing:tab-always-indent 'indent))
+  (check-raises assertion-violation? (options:set! editing:tab-first-completion 'punct))
+  (check-equal? '(#t #f) (list (editing:tab-always-indent) (editing:tab-first-completion))))
 
 (test "C-u TAB moves the other lines of the sexp after the line's text by the line's change"
   (check-equal? "(define (f)\n  |(g a\n       b))" (after "(define (f)\n|     (g a\n          b))" "C-u TAB")))

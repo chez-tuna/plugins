@@ -1361,6 +1361,10 @@
   (let ([e (end-of-line doc line hi)])
     (values (fxmin e (first-stop b (fxmax 1 (document:line-start doc line)))) e)))
 
+(define (%line-indentation-range b doc line hi)
+  (let-values ([(s e) (%line-text-range b doc line hi)])
+    (values s (indentation:blanks-end doc s e) e)))
+
 (commands:define-command (read-only-mode [buffer (buffers:current)]
                                          [on? (if (commands:prefix-argument)
                                                   (>= (commands:prefix-number) 1)
@@ -1459,8 +1463,15 @@
          [last (if (fx= (indentation:column b high) 0) (fxmax low (fx- high 1)) high)])
     (indentation:lines! b low last)))
 
-(options:define-option tab-fallback #f (lambda (v) (or (not v) (procedure? v)))
-  "A procedure of TAB's prefix number that indent-for-tab-command calls when it changed no line and moved no cursor, or #f.")
+(options:define-option tab-always-indent #t (lambda (v) (or (boolean? v) (eq? v 'complete)))
+  "What TAB does at a cursor with no region: #t indents the line; #f indents it while the cursor is in its indentation and inserts a tab otherwise, or when TAB follows TAB; complete indents it, and when no line changed and no cursor moved calls editing:tab-functions.")
+
+(options:define-option tab-first-completion #f
+  (lambda (v) (or (not v) (memq v '(eol word word-or-paren word-or-paren-or-punct))))
+  "Where a first TAB calls editing:tab-functions while editing:tab-always-indent is complete: #f anywhere; eol only at a line's end; word unless a word character follows point; word-or-paren unless a word character or a bracket does; word-or-paren-or-punct unless a word character, a bracket or punctuation does. A TAB that follows TAB calls them anywhere.")
+
+(hooks:define-hook tab-functions
+  "Its entries take no arguments, complete or expand the text at point, and return true when they did. While editing:tab-always-indent is complete, TAB that changed nothing calls them in order until one returns true.")
 
 ;; A line of blanks is left, as Emacs's indent-rigidly leaves it.
 (define (%shift-lines! b first last delta)
@@ -1468,11 +1479,10 @@
     (when (fx>= line first)
       (let ([doc (buffers:document b)])
         (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
-          (let-values ([(s e) (%line-text-range b doc line hi)])
-            (let ([text (indentation:blanks-end doc s e)])
-              (when (fx< text e)
-                (let ([column (fxmax 0 (fx+ (indentation:column b text) delta))])
-                  (buffers:replace! b s text (indentation:blanks b 0 column))))))))
+          (let-values ([(s text e) (%line-indentation-range b doc line hi)])
+            (when (fx< text e)
+              (let ([column (fxmax 0 (fx+ (indentation:column b text) delta))])
+                (buffers:replace! b s text (indentation:blanks b 0 column)))))))
       (loop (fx- line 1)))))
 
 (define (%indent-with-sexp! b point)
@@ -1480,8 +1490,8 @@
          [text-of-line (lambda ()
                          (let* ([doc (buffers:document b)]
                                 [hi (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))]) hi)])
-                           (let-values ([(s e) (%line-text-range b doc line hi)])
-                             (indentation:blanks-end doc s e))))]
+                           (let-values ([(s text e) (%line-indentation-range b doc line hi)])
+                             text)))]
          [text (text-of-line)]
          [before (indentation:column b text)]
          [end (and (syntax:lexer (modes:major-mode b)) (syntax:sexp-after b text))]
@@ -1513,34 +1523,66 @@
           (move-kept! view c (fx+ point (string-length blanks))))
         (%to-tab-stop! view c point))))
 
+(define (%insert-tabs! view c point n)
+  (when (fx> n 0)
+    (let* ([b (views:buffer view)]
+           [text (if (buffers:with-buffer b (indentation:use-tabs?))
+                     (make-string n #\tab)
+                     (let* ([column (indentation:column b point)] [width (buffers:with-buffer b (views:tab-width))])
+                       (indentation:blanks b column (fx* width (fx+ n (fxquotient column width))))))])
+      (buffers:replace! b point point text)
+      (move-kept! view c (fx+ point (string-length text))))))
+
+(define (%after-indentation? b point)
+  (let ([doc (buffers:document b)])
+    (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+      (let-values ([(s text e) (%line-indentation-range b doc (document:line doc point) hi)])
+        (fx> point text)))))
+
+(define (%at-line-end? b point)
+  (let ([doc (buffers:document b)])
+    (let-values ([(lo hi) (stop-bounds b doc 1 (document:length doc))])
+      (fx= point (end-of-line doc (document:line doc point) hi)))))
+
+(define (%first-tab-calls-functions? b point rule)
+  (case rule
+    [(#f) #t]
+    [(eol) (%at-line-end? b point)]
+    [else (not (memq (syntax:character-class-after b point)
+                     (case rule
+                       [(word) (list (syntax:character-class word))]
+                       [(word-or-paren)
+                        (list (syntax:character-class word) (syntax:character-class open) (syntax:character-class close))]
+                       [else (list (syntax:character-class word) (syntax:character-class open) (syntax:character-class close)
+                                   (syntax:character-class punctuation))])))]))
+
 (commands:define-command (indent-for-tab-command [prefix (commands:prefix-argument)])
-  "Indents the line of each cursor of the current view, or, at a cursor with a region, each line the region holds; with C-u, also moves the lines of the sexp after the line's text by as much. In a mode with no indenter, inserts blanks at each cursor up to the next indent point of the line above, or the next tab stop. Calls editing:tab-fallback with the prefix number when nothing changed."
+  "Indents the line of each cursor of the current view, or, at a cursor with a region, each line the region holds; with C-u, also moves the lines of the sexp after the line's text by as much. In a mode with no indenter, inserts blanks at each cursor up to the next indent point of the line above, or the next tab stop. Inserts tabs as editing:insert-tab does instead where editing:tab-always-indent is #f and the cursor is past its line's indentation or TAB follows TAB. Where editing:tab-always-indent is complete and nothing changed, calls editing:tab-functions as editing:tab-first-completion says."
   (let* ([view (views:command-view 'editing:indent-for-tab-command)] [b (views:buffer view)]
          [indenter? (indentation:indenter (modes:major-mode b))]
+         [always (buffers:with-buffer b (tab-always-indent))]
+         [repeated? (eq? (commands:last-command) indent-for-tab-command)]
+         [region? (exists (lambda (c) (nonempty-region? (views:cursor-point c) (views:cursor-mark c))) (views:cursors view))]
          [version (buffers:version b)] [points (map views:cursor-point (views:cursors view))])
     (each-cursor view
       (lambda (c point mark)
         (cond
           [(nonempty-region? point mark) (%indent-region-lines! b point mark)]
+          [(and (not always) (or repeated? (%after-indentation? b point)))
+           (%insert-tabs! view c point (commands:prefix-number))]
           [prefix (%indent-with-sexp! b point)]
           [indenter? (indentation:line! b point)]
           [else (%indent-relative! view c point)])))
-    (when (and (tab-fallback) (fx= version (buffers:version b))
-               (equal? points (map views:cursor-point (views:cursors view))))
-      ((tab-fallback) (commands:prefix-number)))))
+    (when (and (eq? always 'complete) (not region?) (fx= version (buffers:version b))
+               (equal? points (map views:cursor-point (views:cursors view)))
+               (or repeated? (%first-tab-calls-functions? b (views:point view) (buffers:with-buffer b (tab-first-completion)))))
+      (buffers:with-buffer b (exists (lambda (entry) (entry)) (hooks:entries tab-functions))))))
 
 (commands:define-command (insert-tab [n (commands:prefix-number)])
-  "Inserts N tabs at each cursor where indentation:use-tabs? is true, else blanks up to the Nth tab stop after the cursor's column, as Emacs's insert-tab. For editing:tab-fallback."
-  (check-nonnegative-count 'editing:insert-tab n)
-  (let* ([view (views:command-view 'editing:insert-tab)] [b (views:buffer view)])
-    (each-cursor view
-      (lambda (c point mark)
-        (let ([text (if (buffers:with-buffer b (indentation:use-tabs?))
-                        (make-string n #\tab)
-                        (let* ([column (indentation:column b point)] [width (buffers:with-buffer b (views:tab-width))])
-                          (indentation:blanks b column (fx* width (fx+ n (fxquotient column width))))))])
-          (buffers:replace! b point point text)
-          (move-kept! view c (fx+ point (string-length text))))))))
+  "Inserts N tabs at each cursor where indentation:use-tabs? is true, else blanks up to the Nth tab stop after the cursor's column, as Emacs's insert-tab; for N of 0 or less, nothing."
+  (check-count 'editing:insert-tab n)
+  (let ([view (views:command-view 'editing:insert-tab)])
+    (each-cursor view (lambda (c point mark) (%insert-tabs! view c point n)))))
 
 (commands:define-command (indent-region)
   "Indents each cursor's lines."
@@ -1632,9 +1674,8 @@
     (move-cursors! 'editing:back-to-indentation view 0
       (lambda (c doc lo hi)
         (let ([p (views:cursor-point c)])
-          (let-values ([(s e) (%line-text-range b doc (document:line doc p) hi)])
-            (let ([indented (indentation:blanks-end doc s e)])
-              (values (if (fx= p indented) s indented) #f))))))))
+          (let-values ([(s indented e) (%line-indentation-range b doc (document:line doc p) hi)])
+            (values (if (fx= p indented) s indented) #f)))))))
 
 (commands:define-command (kill-whole-line [n (commands:prefix-number)])
   "Kills each cursor's line with its line break; with N, N lines from it, or for a negative N, -N lines ending at it with the line break before them; with 0, the line without its break."
@@ -1684,10 +1725,9 @@
       (let loop ([line (fxmin last (document:line doc hi))] [acc '()])
         (if (or (fx<= line first) (fx<= line (document:line doc lo)))
             (reverse acc)
-            (let-values ([(s e) (%line-text-range b doc line hi)])
+            (let-values ([(s text e) (%line-indentation-range b doc line hi)])
               (loop (fx- line 1)
-                    (cons (cons (indentation:blanks-start doc lo (fx- (document:line-start doc line) 1))
-                                (indentation:blanks-end doc s e))
+                    (cons (cons (indentation:blanks-start doc lo (fx- (document:line-start doc line) 1)) text)
                           acc))))))))
 
 (define (%join! view c range)
@@ -1926,8 +1966,8 @@
       (lambda (c p m)
         (let ([doc (buffers:document b)])
           (let-values ([(lo hi) (content-bounds view doc)])
-            (let-values ([(s e) (%line-text-range b doc (document:line doc p) hi)])
-              (let* ([indentation (document:text doc s (indentation:blanks-end doc s e))]
+            (let-values ([(s text e) (%line-indentation-range b doc (document:line doc p) hi)])
+              (let* ([indentation (document:text doc s text)]
                      [width (string-length indentation)])
                 (let-values ([(at text point)
                               (if below?

@@ -1934,7 +1934,7 @@
     (when p (%point-state-tabbed-set! p #f))))
 
 (commands:define-command (complete-at-point)
-  "Completes the text at point from the sources of completion:find-region, saying No match when they find nothing."
+  "Completes the text at point from the sources of completion:find-region, saying No match when they find nothing, and returns whether one gave a region."
   (start-at-point 0 %no-match))
 
 (define (%current who)
@@ -2297,6 +2297,7 @@
 (keys:bind! narrow-key-keymap "<printing-char>" narrow)
 (keys:bind! keys:global "C-M-i" complete-at-point)
 (keys:bind! keys:global "M-TAB" complete-at-point)
+(hooks:add! editing:tab-functions complete-at-point)
 ;; Exit, complete and the moves stay offered everywhere: they also act on
 ;; a session that start runs over a field in any view. M-x cannot reach a
 ;; session at point, since its own prompt ends that session.

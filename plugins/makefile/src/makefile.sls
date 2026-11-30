@@ -1,5 +1,5 @@
 #!tuna
-(import (languages) (modes) (prog) (indentation) (editing) (hooks) (options) (tables))
+(import (languages) (modes) (prog) (indentation) (editing) (hooks) (keys) (options) (tables))
 
 (tables:define-table keymap "Keys in Makefile buffers.")
 
@@ -24,14 +24,9 @@
   (brackets ("(" ")") ("{" "}")))
 
 ;; A recipe line must start with a tab, which no rule of indentation
-;; computes, so the indenter leaves every line as it is: RET then starts
-;; the new line at column 0 and TAB, changing nothing, inserts a tab
-;; through the fallback, as Emacs's makefile-mode does with
-;; indent-to-left-margin.
+;; computes.
 (define (indenter buffer start) #f)
 
 (tables:set! indentation:indenters mode indenter)
-(hooks:add! mode-hook
-  (lambda ()
-    (options:set-local! indentation:use-tabs? #t)
-    (options:set-local! editing:tab-fallback editing:insert-tab)))
+(keys:bind! keymap "TAB" editing:insert-tab)
+(hooks:add! mode-hook (lambda () (options:set-local! indentation:use-tabs? #t)))

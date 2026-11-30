@@ -23,6 +23,10 @@
 
 (define-enumeration class (open close prefix atom string comment) %classes)
 
+(define-enumeration character-class
+  (whitespace punctuation word symbol open close string-quote escape prefix comment-start)
+  %character-classes)
+
 (define-enumeration %lexeme-mark (open-ended mismatched) lexeme-marks)
 
 (buffers:define-layer brackets (priority -5) (evaporate))
@@ -1301,6 +1305,34 @@
      (unless (symbol? mode)
        (assertion-violation 'syntax:symbol-bounds "not a mode" mode))
      (%symbol-bounds buffer position (mode-word-characters mode) (mode-symbol-characters mode))]))
+
+;; Emacs's syntax table gives a character one class wherever it stands;
+;; Tuna has no such table, so a quote, a comment's start and a prefix are
+;; known only from the lexer, at the lexeme they start or end.
+(define (%delimiter-class buffer position)
+  (let ([starting (lexeme-starting-at buffer position)])
+    (case (and starting (lexeme-record-class starting))
+      [(string) (character-class string-quote)]
+      [(comment) (character-class comment-start)]
+      [(prefix) (character-class prefix)]
+      [else (let ([ending (lexeme-ending-at buffer (fx+ position 1))])
+              (and ending (eq? (lexeme-record-class ending) (class string)) (character-class string-quote)))])))
+
+(define (character-class-after buffer position)
+  (let* ([mode (buffer-mode 'syntax:character-class-after buffer)] [doc (buffers:document buffer)] [n (document:length doc)])
+    (unless (and (fixnum? position) (fx<= 0 position n))
+      (assertion-violation 'syntax:character-class-after "not a position in the buffer" position))
+    (let ([t (and (fx< position n) (document:token doc position))])
+      (and (char? t)
+           (cond
+             [(char-whitespace? t) (character-class whitespace)]
+             [(word-char? t (buffer-word-characters buffer)) (character-class word)]
+             [(assv t (mode-bracket-pairs mode)) (character-class open)]
+             [(exists (lambda (pair) (char=? t (cdr pair))) (mode-bracket-pairs mode)) (character-class close)]
+             [(eqv? t (mode-escape mode)) (character-class escape)]
+             [(and (lexer-of mode) (%delimiter-class buffer position))]
+             [(holds-char? (buffer-symbol-characters buffer) t) (character-class symbol)]
+             [else (character-class punctuation)])))))
 
 (define (brackets-used? buffer)
   (unless (buffers:buffer? buffer)

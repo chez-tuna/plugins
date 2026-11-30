@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-user) (makefile) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (comment)
-        (treesit-test) (sexp-test scene))
+(import (tuna) (test) (test-user) (makefile) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (comment) (options) (editing) (hooks) (keys)
+        (treesit-test) (editing-test scene) (sexp-test scene))
 
 (define (in-makefile marked keys)
   (sexp-test/scene:show-in! makefile:mode marked)
@@ -30,6 +30,38 @@
 
 (test "TAB with a prefix number inserts that many tabs, as Emacs's insert-tab takes TAB's argument"
   (check-equal? "all:\n\t\t|" (in-makefile "all:\n|" "M-2 TAB")))
+
+(test "TAB inserts tabs whatever editing:tab-always-indent says, as Emacs's makefile-mode makes it"
+  (for-each
+    (lambda (always)
+      (options:set! editing:tab-always-indent always)
+      (check-equal? "all:\n\techo\t| hi" (in-makefile "all:\n\techo| hi" "TAB"))
+      (check-equal? "all:\n\t|" (in-makefile "all:\n|" "TAB")))
+    (list 'complete #f #t))
+  (options:unset! editing:tab-always-indent))
+
+(test "TAB with a region types a tab at the cursor; C-M-\\ leaves the region's lines as they are"
+  (check-equal? "all:\n\techo hi\n  x\t|" (in-makefile "all:\n\te@cho hi\n  x|" "TAB"))
+  (check-equal? "all:\n\techo hi\n  x|" (in-makefile "all:\n\te@cho hi\n  x|" "C-M-\\")))
+
+(test "M-- TAB and M-0 TAB change nothing, the buffer's version included, as Emacs's insert-tab with such a count"
+  (for-each
+    (lambda (keys)
+      (let* ([b (sexp-test/scene:show-in! makefile:mode "all:\n\techo| hi")] [version (buffers:version b)])
+        (check-equal? '() (editing-test/scene:press-reports! keys))
+        (check-equal? "all:\n\techo| hi" (sexp-test/scene:shown))
+        (check-equal? version (buffers:version b))))
+    '("M-- TAB" "M-0 TAB")))
+
+(test "TAB is makefile:keymap's, so a Makefile's TAB never runs editing:tab-functions"
+  (let* ([calls 0] [entry (lambda () (set! calls (+ calls 1)) #t)])
+    (options:set! editing:tab-always-indent 'complete)
+    (hooks:add! editing:tab-functions entry -1)
+    (in-makefile "all:\n\techo hi|" "TAB")
+    (hooks:remove! editing:tab-functions entry)
+    (options:unset! editing:tab-always-indent)
+    (check-equal? 0 calls)
+    (check-equal? editing:insert-tab (keys:lookup-in (list makefile:keymap) "TAB"))))
 
 (test "RET after a recipe line starts the new line at column 0, as Emacs's makefile-mode; TAB then gives it its tab"
   (check-equal? "all:\n\techo hi\n|" (in-makefile "all:\n\techo hi|" "RET"))

@@ -1,5 +1,6 @@
-(import (tuna) (test) (test-user) (test-runner) (hooks) (buffers) (views) (layout) (echo-area) (minibuffer)
-        (completion) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading))
+(import (tuna) (test) (test-user) (test-runner) (hooks) (options) (modes) (buffers) (views) (layout) (echo-area) (minibuffer)
+        (completion) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading)
+        (indentation-test nesting))
 
 (define (raised? who message)
   (lambda (c)
@@ -55,6 +56,34 @@
       (test-user:show! "x.|")
       (check-equal? #t (start-at-point 5))
       (check-equal? '("beta" "alpha" "alpine" "unique" "alphabet") (texts)))))
+
+(define (show-indented! marked)
+  (test-user:show! marked)
+  (modes:set-major-mode indentation-test/nesting:mode (views:buffer (layout:selected-view))))
+
+(test "with editing:tab-always-indent complete, TAB on a line already indented opens a session at point"
+  (options:set! editing:tab-always-indent 'complete)
+  (with-region greek-region
+    (lambda ()
+      (show-indented! "alp|")
+      (test-user:press! "TAB")
+      (check-equal? '("alpha" "alpine" "alphabet") (texts))
+      (check-equal? "alp|" (test-user:text))))
+  (options:unset! editing:tab-always-indent))
+
+(test "where no source gives a region, TAB says nothing and the next entry of editing:tab-functions runs"
+  (let* ([calls 0] [later (lambda () (set! calls (+ calls 1)) #t)])
+    (options:set! editing:tab-always-indent 'complete)
+    (hooks:add! editing:tab-functions later 10)
+    (with-region greek-region
+      (lambda ()
+        (show-indented! "alp |")
+        (test-user:press! "TAB")
+        (check-equal? #f (session))
+        (check-equal? 1 calls)
+        (check-equal? #f (echo-area:current-message))))
+    (hooks:remove! editing:tab-functions later)
+    (options:unset! editing:tab-always-indent)))
 
 (test "C-M-i after a word that is a match and the start of a longer one opens the session on both"
   (with-region greek-region
