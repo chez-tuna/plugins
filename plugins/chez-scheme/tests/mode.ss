@@ -36,8 +36,8 @@
   (check-equal? chez-scheme:mode (modes:major-mode (files:visit (chez-scheme-test/scheme-buffers:home-file "notes.ms"))))
   (check-equal? (list (cons "C-c C-u" editing:upcase-region)) (keys:bindings chez-scheme:keymap)))
 
-(test "words are as in other modes; symbols also hold R6RS's identifier characters, so the symbol at point is a whole name"
-  (check-equal? (syntax:mode-word-characters modes:fundamental) (syntax:mode-word-characters chez-scheme:mode))
+(test "words are letters and digits alone, as in every language that states no word characters; symbols also hold R6RS's identifier characters, so the symbol at point is a whole name"
+  (check-equal? "" (syntax:mode-word-characters chez-scheme:mode))
   (check-equal? "!$%&*/:<=>?^_~+-.@" (syntax:mode-symbol-characters chez-scheme:mode))
   (let ([s (chez-scheme-test/scheme-buffers:scheme-buffer "s.ss" "(buffers:insert! b \"x\") ; list->vector\n")])
     (check-equal? '("buffers:insert!" "list->vector")

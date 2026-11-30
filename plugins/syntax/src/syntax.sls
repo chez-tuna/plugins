@@ -1244,20 +1244,26 @@
       (assertion-violation 'syntax:mode-bracket-pairs "the mode's entry is not a list of pairs of characters" mode pairs))
     pairs))
 
-(define (%characters-of who table read mode)
+(define (%characters-of who table read language-default mode)
   (unless (symbol? mode)
     (assertion-violation who "not a mode" mode))
   (let ([characters (entry-of table mode
-                      (or (%language-entry read mode) (tables:ref table modes:fundamental "")))])
+                      (let ([language (languages:of mode)])
+                        (cond
+                          [(and language (read language))]
+                          [(and language language-default)]
+                          [else (tables:ref table modes:fundamental "")])))])
     (unless (string? characters)
       (assertion-violation who "the mode's entry is not a string" mode characters))
     characters))
 
 (define (mode-word-characters mode)
-  (%characters-of 'syntax:mode-word-characters word-characters languages:word-characters-of mode))
+  ;; A language's lexer counts no character but letters and digits as a
+  ;; word's when it states none, so motion by words agrees with it.
+  (%characters-of 'syntax:mode-word-characters word-characters languages:word-characters-of "" mode))
 
 (define (mode-symbol-characters mode)
-  (%characters-of 'syntax:mode-symbol-characters symbol-characters languages:symbol-characters-of mode))
+  (%characters-of 'syntax:mode-symbol-characters symbol-characters languages:symbol-characters-of #f mode))
 
 (define (buffer-word-characters buffer)
   (unless (buffers:buffer? buffer)

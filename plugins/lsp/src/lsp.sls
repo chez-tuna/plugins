@@ -2183,6 +2183,10 @@
 (define-server millet (lambda (root) (if root (list "millet-ls" root) (list "millet-ls"))))
 (define-server blueprint-compiler '("blueprint-compiler" "lsp"))
 (define-server ols '("ols"))
+;; Eglot names no server for Typst or templ; these are the servers Helix
+;; and nvim-lspconfig start for them.
+(define-server tinymist '("tinymist"))
+(define-server templ '("templ" "lsp"))
 
 (for-each
   (lambda (entry) (tables:set! language-servers (car entry) (cdr entry)))
@@ -2250,10 +2254,15 @@
     ("markdown" (,marksman ,vscode-markdown-language-server))
     ("dot" ,dot-language-server)
     ("terraform" ,terraform-ls)
+    ;; Eglot sends a variable file as terraform; Helix and nvim-lspconfig
+    ;; send terraform-vars, which terraform-ls also serves.
+    ("terraform-vars" ,terraform-ls)
     ("uiua" ,uiua)
     ("sml" ,millet)
     ("blueprint" ,blueprint-compiler)
-    ("odin" ,ols)))
+    ("odin" ,ols)
+    ("typst" ,tinymist)
+    ("templ" ,templ)))
 
 
 (tables:set! request-handlers "workspace/configuration" %configuration-request)

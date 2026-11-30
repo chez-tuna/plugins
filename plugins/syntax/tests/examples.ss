@@ -26,7 +26,7 @@
   (check-equal? '(1 13) (two-values (lambda () (syntax:top-level-form b 15)))))
 
 (test "the page's word and symbol examples"
-  (check-equal? "$%" (syntax:mode-word-characters chez-scheme:mode))
+  (check-equal? "" (syntax:mode-word-characters chez-scheme:mode))
   (check-equal? "!$%&*/:<=>?^_~+-.@" (syntax:mode-symbol-characters chez-scheme:mode))
   (let ([p (buffers:make "plain" "(buffers:insert! b)")])
     (check-equal? '(10 16) (two-values (lambda () (syntax:symbol-bounds p 12))))

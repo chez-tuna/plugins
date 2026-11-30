@@ -13,10 +13,10 @@
   (let ([r (apply bounds b position mode)])
     (and (car r) (syntax-test:between b (car r) (cadr r)))))
 
-(test "a mode's characters are the first in its ancestry with an entry, else its language's, else modes:fundamental's, Emacs's standard syntax table's"
+(test "a mode's characters are the first in its ancestry with an entry, else its language's, else modes:fundamental's, Emacs's standard syntax table's; a language that states no word characters has none, as its lexer reads it"
   (check-equal? '("$%" "_-+*/&|<>=") (list (syntax:mode-word-characters modes:fundamental) (syntax:mode-symbol-characters modes:fundamental)))
   (check-equal? "_-+*/&|<>=" (syntax:mode-symbol-characters prog:mode))
-  (check-equal? '("$%" "!$%&*/:<=>?^_~+-.@") (list (syntax:mode-word-characters derived) (syntax:mode-symbol-characters derived)))
+  (check-equal? '("" "!$%&*/:<=>?^_~+-.@") (list (syntax:mode-word-characters derived) (syntax:mode-symbol-characters derived)))
   (let ([configuration (make-owner '(configuration))])
     (call-as-owner configuration (lambda () (tables:set! languages:symbol-characters "scheme" "!")))
     (check-equal? "!" (syntax:mode-symbol-characters derived))
@@ -57,7 +57,7 @@
   (let ([symbol-words (lambda (word-characters buffer)
                         (string-append (word-characters buffer) (syntax:buffer-symbol-characters buffer)))])
     (advice-add! syntax:buffer-word-characters symbol-words)
-    (check-equal? "$%!$%&*/:<=>?^_~+-.@" (syntax:buffer-word-characters s))
+    (check-equal? "!$%&*/:<=>?^_~+-.@" (syntax:buffer-word-characters s))
     (advice-remove! syntax:buffer-word-characters symbol-words)))
 
 (test "a node's edge ends the run"

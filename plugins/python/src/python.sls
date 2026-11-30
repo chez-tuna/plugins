@@ -25,5 +25,4 @@
            ("\"" "\"" (escape #\\) line-bound)
            ("'" "'" (escape #\\) line-bound))
   (brackets ("(" ")") ("[" "]") ("{" "}"))
-  (word-characters "")
   (symbol-characters "_"))
