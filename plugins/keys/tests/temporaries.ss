@@ -1,5 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (tables) (commands) (keys) (keys-test)
-        (rename (only (chezscheme) collect-request-handler) (collect-request-handler chez:collect-request-handler)))
+(import (tuna) (test) (test-runner) (test-user) (web) (tables) (commands) (keys) (keys-test))
 
 (define seen '())
 
@@ -133,10 +132,7 @@
   (let ([gone (let ([client (string #\f)])
                 (keys:push-keymap! client holding-temporary (lambda (found command) (eq? found client)))
                 (weak-cons client '()))])
-    ;; An explicit collect refuses while other threads, such as saved
-    ;; data's writer, run; a rendezvous pauses them first.
-    (parameterize ([chez:collect-request-handler (lambda () (collect (collect-maximum-generation)))])
-      (collect-rendezvous))
+    (test-runner:collect-garbage)
     (check (bwp-object? (car gone)))))
 
 (test "keyboard-quit clears the pending keys and the prefix argument; with none pending it also ends the temporary keymaps"

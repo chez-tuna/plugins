@@ -1,9 +1,19 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (keys) (buffers) (document) (views) (layout) (layout-split)
-        (editing) (files) (projects) (jump-history) (diagnostics) (diagnostics-list) (diagnostics-list-test lists))
+        (editing) (files) (projects) (jump-history) (pulse) (diagnostics) (diagnostics-list) (diagnostics-list-test lists))
 
 (options:set! diagnostics:check-delay #f)
 
+;; The highlight is checked after waiting for a visit, which load can
+;; stretch past the default half second the highlight lasts.
+(options:set! pulse:duration 60)
+
 (keys:bind! keys:global "C-c l e" diagnostics-list:show-project-diagnostics)
+
+(define (selected-buffer-name) (buffers:name (views:buffer (layout:selected-view))))
+
+;; A file no buffer visits is read by a job, which a key's settling does
+;; not wait for.
+(define (wait-for-visit name) (test-runner:wait-until (lambda () (equal? name (selected-buffer-name)))))
 
 (define (reports-during thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
@@ -55,8 +65,8 @@
 (test "RET on a row of a file no buffer visits visits it and goes there, highlighting the diagnostic"
   (layout:select! pv)
   (test-user:press! "M-> RET")
-  (check-equal? (list "other.txt" 6 #t)
-                (list (buffers:name (views:buffer (layout:selected-view))) (views:point (layout:selected-view)) (diagnostics-list-test/lists:pulsed? (layout:selected-view)))))
+  (wait-for-visit "other.txt")
+  (check-equal? (list 6 #t) (list (views:point (layout:selected-view)) (diagnostics-list-test/lists:pulsed? (layout:selected-view)))))
 
 (test "a killed buffer's diagnostics leave the project's list"
   (buffers:kill! (files:buffer-visiting other))
@@ -75,6 +85,7 @@
     (layout:select! (car (views:showing notes)))
     (test-user:settle)
     (test-user:click-element! (car (diagnostics-list-test/lists:links pv 3)))
-    (check-equal? (list "third.txt" 5 3 #t)
-                  (list (buffers:name (views:buffer (layout:selected-view))) (views:point (layout:selected-view)) (diagnostics-list-test/lists:selected pv)
+    (wait-for-visit "third.txt")
+    (check-equal? (list 5 3 #t)
+                  (list (views:point (layout:selected-view)) (diagnostics-list-test/lists:selected pv)
                         (diagnostics-list-test/lists:pulsed? (layout:selected-view))))))

@@ -59,8 +59,15 @@
     (advice-remove! report count-reports)
     (check (> (+ quits quits-reported) 100))
     (check (> presses 1000))
-    (keys:press! one "C-g")
-    (keys:press! one "C-g")
+    ;; A quit can end the storm between C-c and the key after it, and a
+    ;; key pressed in the test's own task raises its warning here.
+    (let ([left (keys:pending one)] [warned '()])
+      (with-exception-handler
+        (lambda (c) (if (warning? c) (set! warned (cons (condition-message c) warned)) (raise-continuable c)))
+        (lambda ()
+          (keys:press! one "C-g")
+          (keys:press! one "C-g")))
+      (check-equal? (if left (list (string-append left " C-g is undefined")) '()) warned))
     (check (not (memq step-keymap (keys:active-keymaps one))))
     (set! steps 0)
     (test-user:press! "C-c n n n p")

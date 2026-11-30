@@ -138,6 +138,15 @@
       (check (for-all (lambda (event) (eq? (car event) 'output)) (cdr events))))
     (processes:stop! ticker)))
 
+;; A guard of the order: closing the input first lets the program win the
+;; race to its end only when the main thread is held up between the two.
+(test "processes:stop! hangs up a program before its input closes, so one that ends at the end of its input ends by the signal"
+  (let-values ([(echo r) (start-recorded "sh" '("-c" "while read -r line; do echo \"$line\"; done"))])
+    (processes:send! echo "x\n")
+    (test-runner:wait-until (lambda () (pair? (processes-test/recorder:events r))))
+    (processes:stop! echo)
+    (check-equal? '(exit -1) (car (reverse (processes-test/recorder:wait-for-exit r))))))
+
 (test "a program that ignores SIGHUP gets SIGKILL a second later"
   (let-values ([(stubborn r) (start-recorded "sh" '("-c" "trap '' HUP; echo ready; sleep 5"))])
     (test-runner:wait-until (lambda () (pair? (processes-test/recorder:events r))))

@@ -115,6 +115,12 @@
   (test-pi:say! f (test-pi:event "entry_appended" '("entry" . ()))
                 (test-pi:ui-request "n1" "notify" '("message" . "Blocked rm") '("notifyType" . "warning")))
   (pi-chat-test:wait-for-elements "pi-chat-summary" 1)
+  ;; History is drawn as plain text until its Markdown, converted on a
+  ;; thread, comes back.
+  (test-runner:wait-until
+    (lambda ()
+      (exists (lambda (el) (pair? (test-user:elements el "markdown-strong")))
+              (pi-chat-test:elements "pi-chat-extension-message"))))
   (check-equal? '(#t #f) (opens "pi-chat-extension-message"))
   (check-equal? '("subagent-notifyRun done" "report") (pi-chat-test:texts "pi-chat-extension-message"))
   (check-equal? '(#f) (opens "pi-chat-summary"))

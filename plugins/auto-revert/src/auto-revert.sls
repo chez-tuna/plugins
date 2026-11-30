@@ -75,6 +75,7 @@
     (when followed
       (eq-hashtable-delete! %followed b)
       (when (car followed) (file-watch:unwatch! (car followed)))
+      (%stop-check! b)
       (%clear-stale! b)
       (%update-polling!))))
 
@@ -125,22 +126,35 @@
   (when (and (buffers:live? b) (eq-hashtable-contains? %followed b))
     (if (files:path b) (%check-file! b) (%check-other! b))))
 
+(define-record-type (%check %make-check %check?)
+  (sealed #t)
+  (fields (mutable task) (mutable again?)))
+
 ;; A burst of reports must not read the file once for each.
 (define (%check-soon! b)
-  (if (eq-hashtable-contains? %checking b)
-      (eq-hashtable-set! %checking b 'again)
-      (begin
-        (eq-hashtable-set! %checking b 'running)
-        (spawn-task
-          (lambda (restore)
-            (let loop ()
-              (guard (c [(cancelled? c) (eq-hashtable-delete! %checking b) (raise c)] [#t (report c)])
-                (%check! b))
-              (if (eq? (eq-hashtable-ref %checking b #f) 'again)
-                  (begin
-                    (eq-hashtable-set! %checking b 'running)
-                    (loop))
-                  (eq-hashtable-delete! %checking b))))))))
+  (let ([running (eq-hashtable-ref %checking b #f)])
+    (if (and running (not (eq? (task-state (%check-task running)) 'done)))
+        (%check-again?-set! running #t)
+        (let ([check (%make-check #f #f)])
+          (eq-hashtable-set! %checking b check)
+          (%check-task-set! check
+            (spawn-task
+              (lambda (restore)
+                (let loop ()
+                  (guard (c [(not (cancelled? c)) (report c)])
+                    (%check! b))
+                  (when (%check-again? check)
+                    (%check-again?-set! check #f)
+                    (loop))))))))))
+
+;; A check pauses while it reads the file, and one under way when the
+;; buffer stops being followed, as when its mode goes off, would still
+;; reload it.
+(define (%stop-check! b)
+  (let ([check (eq-hashtable-ref %checking b #f)])
+    (when check
+      (eq-hashtable-delete! %checking b)
+      (cancel-task (%check-task check)))))
 
 (define (check buffer)
   (unless (and (buffers:buffer? buffer) (buffers:live? buffer))

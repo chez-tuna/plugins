@@ -331,7 +331,7 @@
 (test "an expansion's job holds the documents of the buffers it searches until a command other than M-/ ends"
   (let* ([held (buffers:make "held" "zebra zebrafish")]
          [held-document (weak-cons (buffers:document held) '())]
-         [released? (lambda () (collect (collect-maximum-generation)) (bwp-object? (car held-document)))])
+         [released? (lambda () (test-runner:collect-garbage) (bwp-object? (car held-document)))])
     (show! (buffers:make "pressing" "zeb"))
     (check-equal? '("zebra") (expansions 1))
     (buffers:kill! held)

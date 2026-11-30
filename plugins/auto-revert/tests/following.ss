@@ -18,6 +18,28 @@
   (buffers:with-buffer a (options:unset-local! auto-revert:mode))
   (auto-revert-test:wait-for-text a "a changed\n"))
 
+(test "a check under way when auto-revert:mode goes off reloads nothing, though the file changed meanwhile"
+  (file-watch-test:write! "d.txt" "d\n")
+  (let* ([d #f] [held #f] [outcome #f]
+         [hold (lambda (next predicate)
+                 (if (and d (predicate d))
+                     (begin
+                       (guard (c [(cancelled? c) (set! outcome 'cancelled) (raise c)])
+                         (suspend (lambda (resume) (set! held resume))))
+                       (let-values ([(reloaded left) (next predicate)])
+                         (set! outcome 'checked)
+                         (values reloaded left)))
+                     (next predicate)))])
+    (advice-add! files:revert-changed-buffers hold)
+    (set! d (files:visit (home "d.txt")))
+    (test-runner:wait-until (lambda () held))
+    (buffers:with-buffer d (options:set-local! auto-revert:mode #f))
+    (file-watch-test:write! "d.txt" "d changed\n")
+    (held void)
+    (test-runner:wait-until (lambda () outcome))
+    (advice-remove! files:revert-changed-buffers hold)
+    (check-equal? '(cancelled "d\n") (list outcome (auto-revert-test:text d)))))
+
 (test "a file visited after the plugin loads is watched and checked: a change made on disk at once is reloaded"
   (file-watch-test:write! "c.txt" "c\n")
   (let ([c (files:visit (home "c.txt"))])

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (commands) (buffers) (undo) (undo-test edits)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (commands) (buffers) (undo) (undo-test edits)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (states b) (map (lambda (s) (list (car s) (cadr s))) (cddr (undo:history b))))
@@ -11,6 +11,69 @@
         (when (time>? (current-time 'time-monotonic) deadline)
           (errorf 'spin-until "~s did not hold within 30 s" done?))
         (loop)))))
+
+;; A quit landing among a new buffer's after-edit entries before undo's
+;; skips undo's record of its first edit, "a".
+(define (skip-first-record! name)
+  (let ([f (buffers:make name "\n")])
+    (define (quit-at-first b e) (when (eq? b f) (raise (make-cancelled 'quit))))
+    (hooks:add! buffers:after-edit quit-at-first -1)
+    (check-raises cancelled? (buffers:replace! f 1 1 "a"))
+    (hooks:remove! buffers:after-edit quit-at-first)
+    f))
+
+(test "a quit that lands before undo records a new buffer's first edit leaves that edit in the history"
+  (let ([f (skip-first-record! "first")])
+    (buffers:replace! f 2 2 "b")
+    (undo:go-to! f 0)
+    (check-equal? "\n" (undo-test/edits:text f))))
+
+(test "an undo straight after a quit that skipped the record of a new buffer's first edit takes that edit back"
+  (let ([f (skip-first-record! "first-undone")])
+    (undo:go-to! f 0)
+    (check-equal? "\n" (undo-test/edits:text f))))
+
+(test "a skipped first record the buffer no longer keeps is warned of when the history starts, though silent edits came after"
+  (let ([f (skip-first-record! "first-dropped")])
+    (do ([i 0 (+ i 1)]) ((= i 1100)) (buffers:with-silent-edits f (buffers:replace! f 1 1 "x")))
+    ;; A buffer drops its oldest edits once the user has been idle a
+    ;; second, and only a key starts an idle period.
+    (test-user:press! "C-g")
+    (test-runner:wait-until (lambda () (not (buffers:edits-since f 0))))
+    (buffers:with-silent-edits f (buffers:replace! f 1 1 "x"))
+    (check-equal? '((undo "edits were made that undo could not record, so the history of first-dropped starts again"))
+      (undo-test/edits:reports-during (lambda () (undo:go-to! f 0))))))
+
+(test "an edit made with no history kept, inside a silent edit's own, stays out of the next history"
+  (let ([f (buffers:make "kept-out" "\n")] [made? #f])
+    (define (edit-once b e)
+      (when (and (eq? b f) (not made?))
+        (set! made? #t)
+        (buffers:set-silent! f #f)
+        (buffers:replace! f 1 1 "b")))
+    (buffers:with-buffer f (options:set-local! undo:limit 0))
+    (hooks:add! buffers:after-edit edit-once -1)
+    (buffers:set-silent! f #t)
+    (buffers:replace! f 1 1 "s")
+    (hooks:remove! buffers:after-edit edit-once)
+    (buffers:with-buffer f (options:unset-local! undo:limit))
+    (buffers:replace! f 1 1 "c")
+    (check-equal? "cbs\n" (undo-test/edits:text f))
+    (undo:go-to! f 0)
+    (check-equal? "bs\n" (undo-test/edits:text f))))
+
+(test "a silent edit made inside a new buffer's first edit, before undo records it, is carried past once"
+  (let ([f (buffers:make "first-silent" "\n")] [echoed? #f])
+    (define (echo b e)
+      (when (and (eq? b f) (not echoed?))
+        (set! echoed? #t)
+        (buffers:with-silent-edits f (buffers:replace! f 2 2 "s"))))
+    (hooks:add! buffers:after-edit echo -1)
+    (buffers:replace! f 1 1 "a")
+    (hooks:remove! buffers:after-edit echo)
+    (check-equal? "as\n" (undo-test/edits:text f))
+    (undo:go-to! f 0)
+    (check-equal? "s\n" (undo-test/edits:text f))))
 
 (test "a quit that lands in an edit group's body undoes the body's edits"
   (let* ([q (buffers:make "quit" "\n")]

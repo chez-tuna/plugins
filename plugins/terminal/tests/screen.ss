@@ -63,7 +63,9 @@
   (test-user:press! "C-c C-n RET")
   (check-equal? '(("browse-url" . "https://tuna.example/x")) (browsed))
   (test-user:press! "C-c C-n RET")
-  (check-equal? '("notes.txt" 7) (list (buffers:name (views:buffer (terminal-test:view))) (views:point (terminal-test:view)))))
+  ;; A job reads the file, which a key's settling does not wait for.
+  (test-runner:wait-until (lambda () (equal? "notes.txt" (buffers:name (views:buffer (terminal-test:view))))))
+  (check-equal? 7 (views:point (terminal-test:view))))
 
 (test "a click on a link opens it, and so does one with Control"
   (terminal-test:show! t)
@@ -95,7 +97,10 @@
   (terminal-test:wait-for t "$ "))
 
 (test "while the program holds synchronized output, the rows are written when it lets go"
-  (terminal:send! t "clear; printf '\\e[?2026h%s%s\\e]2;held\\a' hel d; read x; printf '\\e[?2026l'; echo\r")
+  ;; The shell echoes the command, and the clear that would wipe the echo
+  ;; may come in the output the hold keeps back, so no part of the command
+  ;; reads "held".
+  (terminal:send! t "clear; printf '\\e[?2026h%s%s\\e]2;%s%s\\a' hel d he ld; read x; printf '\\e[?2026l'; echo\r")
   (test-runner:wait-until (lambda () (equal? "held" (terminal:title t))))
   (check-equal? #f (terminal-test:screen-has? t "held"))
   (terminal:send! t "\r")
@@ -117,5 +122,5 @@
 
 (test "the program's clear of the scrollback empties the buffer's"
   (terminal:send! t "clear\r")
-  (test-runner:wait-until (lambda () (not (member "30" (terminal-test:lines (terminal-test:text t))))))
-  (check-equal? '("$ " "") (list-head (terminal-test:lines (terminal-test:text t)) 2)))
+  (test-runner:wait-until (lambda () (equal? '("$ " "") (list-head (terminal-test:lines (terminal-test:text t)) 2))))
+  (check (not (member "30" (terminal-test:lines (terminal-test:text t))))))

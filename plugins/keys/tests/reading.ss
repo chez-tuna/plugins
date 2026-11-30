@@ -12,8 +12,13 @@
 
 (commands:define-command (read-one)
   "Records the next key, the prefix argument and the keys that ran it."
-  (let ([key (quit-or keys:read-key)])
-    (got! (list key (commands:prefix-argument) (keys:command-keys)))))
+  ;; A removed client's command is cancelled after its read has its key,
+  ;; and unmasked that cancel lands at whichever interrupt comes next, so
+  ;; it could beat got! to the key the read returned.
+  (call-with-cancellation-masked
+    (lambda (restore)
+      (let ([key (quit-or keys:read-key)])
+        (got! (list key (commands:prefix-argument) (keys:command-keys)))))))
 
 (commands:define-command (read-sequence)
   "Records the next key sequence."

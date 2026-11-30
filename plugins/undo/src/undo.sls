@@ -14,7 +14,7 @@
    history-current history-holds saved-state close-group! take-hold! release-hold! leave-hold!
    forget-escape! cancel-group! move! redo-child restore-cursors! path-moves
    no-further amalgamate-history! record-edit! forget-history! note-command-start! note-command-end!
-   end-batch! take-buffer-records! replay current-text attach-buffer! install-history!)
+   end-batch! take-buffer-records! replay current-text attach-buffer! install-history! note-seen!)
 
   (define main-thread (get-thread-id))
 
@@ -448,12 +448,27 @@
       (eq-hashtable-set! histories b h)
       h))
 
+  ;; A cancel can skip the record of a new buffer's first edits, when it
+  ;; has no history yet to catch up on, so a history begins at the version
+  ;; undo last saw rather than at the edit or command that makes it.
+  (define seen-versions (make-weak-eq-hashtable))
+
+  (define (note-seen! b) (eq-hashtable-set! seen-versions b (buffers:version b)))
+
+  (define (start-history! b)
+    (without-cancels
+      (lambda ()
+        (let* ([base (eq-hashtable-ref seen-versions b 0)] [edits (buffers:edits-since b base)])
+          (if edits
+              (catch-up! (begin-history! b (length-at b edits) base))
+              (start-unrecorded! b))
+          (buffer-history b)))))
+
   (define (history-of who b)
     (or (eq-hashtable-ref histories b #f)
         (let ([waiting (eq-hashtable-ref attaching b #f)])
           (cond
-            [(not waiting)
-             (begin-history! b (document:length (buffers:document b)) (buffers:version b))]
+            [(not waiting) (start-history! b)]
             [(current-task)
              (suspend (lambda (resume) (set-box! waiting (cons resume (unbox waiting)))))
              (history-of who b)]
@@ -661,15 +676,17 @@
     (unless (eq? b applying)
       (let ([h (eq-hashtable-ref histories b #f)])
         (cond
-          [(and (not h) (buffers:edit-silent? e)) (void)]
-          [(eqv? (limit) 0) (when h (drop! h))]
-          [(eq-hashtable-contains? attaching b) (void)]
+          ;; Only past silent edits, so a silent edit made inside a first
+          ;; edit whose record is still to come leaves that edit to catch
+          ;; up.
+          [(and (not h) (buffers:edit-silent? e))
+           (let ([edits (buffers:edits-since b (eq-hashtable-ref seen-versions b 0))])
+             (when (and edits (for-all buffers:edit-silent? edits))
+               (note-seen! b)))]
+          [(eqv? (limit) 0) (if h (drop! h) (note-seen! b))]
+          [(eq-hashtable-contains? attaching b) (note-seen! b)]
           [else
-           (let ([version (buffers:edit-version e)]
-                 [h (or h (begin-history! b (fx- (document:length (buffers:document b))
-                                                 (fx- (buffers:piece-length (buffers:edit-inserted e))
-                                                      (buffers:piece-length (buffers:edit-removed e))))
-                                          (fx- (buffers:edit-version e) 1)))])
+           (let ([version (buffers:edit-version e)] [h (or h (start-history! b))])
              (if (fx= version (fx+ (history-recorded-version h) 1))
                  (begin
                    (note-edit-of! h b e version)
@@ -984,7 +1001,9 @@
         (for-each close-group! dirty))))
 
   (define (drop! h)
-    (eq-hashtable-delete! histories (history-buffer h)))
+    (let ([b (history-buffer h)])
+      (eq-hashtable-delete! histories b)
+      (when b (note-seen! b))))
 
   (define (forget-history! b)
     (let ([h (eq-hashtable-ref histories b #f)])
@@ -1246,6 +1265,8 @@
        (assertion-violation 'undo:install! "not a version of the buffer" version))
      (install-history! buffer history version saved-id)]))
 
+;; Buffers made before this plugin loaded have edits it never saw.
+(for-each note-seen! (buffers:all))
 (hooks:add! buffers:after-edit record-edit!)
 (hooks:add! buffers:killed forget-history!)
 (hooks:add! commands:before-command note-command-start!)

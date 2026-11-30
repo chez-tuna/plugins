@@ -73,6 +73,8 @@
   (test-runner:wait-until (lambda () (equal? "/review" (pi-chat-test:prompt-text chat)))))
 
 (test "an unsent prompt is kept in pi-chat:drafts by the chat's session, and moves with the chat to another session"
+  ;; Drafts are written as the batch that changed the prompt ends.
+  (test-runner:wait-for-batch)
   (check-equal? (list (cons (pi:chat-session-id chat) "/review")) (pi-chat:drafts))
   (let ([before (pi:chat-session-id chat)])
     (test-pi:set-state! f '(("sessionId" . "s-new")))

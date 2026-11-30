@@ -153,7 +153,7 @@
             (mutable native) (mutable pid) (mutable pty) (mutable size) (mutable signals)
             (mutable status) (mutable readers) (mutable eof?) (mutable failure)
             (mutable taken) (mutable followers)
-            (mutable inputs) (mutable closing?) (mutable writer?) (mutable input-closed?)
+            (mutable inputs) (mutable closing?) (mutable writer?) (mutable input-closed?) (mutable input-released?)
             (mutable stopped?) (mutable posted)
             (mutable attachments) (mutable buffer) (mutable input-ended?) (mutable exit-delivered?)
             (mutable start-reported?)
@@ -167,7 +167,7 @@
                #f #f #f terminal '()
                #f 0 #f #f
                0 0
-               '() #f #f #f
+               '() #f #f #f #f
                #f #f
                '() #f #f #f
                #f
@@ -417,7 +417,6 @@
           (let ([status (status-of (native-process-wait native))])
             (when (with-mutex (process-mutex p)
                     (process-status-set! p status)
-                    (condition-broadcast (process-input-ready p))
                     (claim-delivery! p))
               (post-delivery! p))
             (release-input! p))))))
@@ -563,6 +562,7 @@
   ;; not read.
   (define (release-input! p)
     (when (with-process-mutex p
+            (process-input-released?-set! p #t)
             (cond
               [(process-input-closed? p) #f]
               [(process-writer? p) (condition-broadcast (process-input-ready p)) #f]
@@ -585,7 +585,13 @@
         (let ([next (with-mutex (process-mutex p)
                       (let wait ()
                         (cond
-                          [(or (process-stopped? p) (process-status p)) 'close]
+                          [(process-input-released? p) 'close]
+                          ;; A stop hangs up the program before it releases the
+                          ;; input, so one that ends at the end of its input
+                          ;; still ends by the signal.
+                          [(or (process-stopped? p) (process-status p))
+                           (condition-wait (process-input-ready p) (process-mutex p))
+                           (wait)]
                           [(pair? (process-inputs p))
                            (let ([inputs (reverse (process-inputs p))])
                              (process-inputs-set! p '())
@@ -665,7 +671,6 @@
                  (begin
                    (process-stopped?-set! p #t)
                    (condition-broadcast (process-room p))
-                   (condition-broadcast (process-input-ready p))
                    (and (process-native p) #t))))
       (hang-up! p))
     (when (and (eq? (process-kind p) 'user) (process-status p) (null? (process-attachments p)))
