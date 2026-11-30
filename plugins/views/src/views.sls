@@ -88,7 +88,7 @@
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-x posn-record-y posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state
    view-client scroll-page! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
-   rows-shown-in shown-range-in hscroll-column-of hscroll-line-of set-hscroll-in! move-to-row! row-start-in
+   rows-shown-in shown-ranges-in hscroll-column-of hscroll-line-of set-hscroll-in! move-to-row! row-start-in
    face-attributes title-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of
@@ -159,14 +159,14 @@
 
   (define-record-type facts
     (sealed #t)
-    (fields top fraction column line sides start end shown-start shown-end at-start? at-end? columns rows point-visible?
-            edge version))
+    (fields top fraction column line sides start end shown at-start? at-end? columns rows point-visible? edge version))
 
-  ;; LINE is the start of a long line's item; FROM and TO count from it to
-  ;; the positions at the view's left and right edges.
+  ;; LINE is the start of a drawn line and SIZE its length; FROM and TO
+  ;; count from it to the positions at the view's left and right edges,
+  ;; or to the line's start or end where no edge cuts it.
   (define-record-type line-side
     (sealed #t)
-    (fields line from to))
+    (fields line from to size))
 
   (define (facts-place kind f)
     (make-place kind (facts-top f) (facts-fraction f) (facts-column f) (facts-line f)))
@@ -1595,26 +1595,72 @@
   ;; columns past a line's end.
   (define (report-facts v b doc r)
     (let* ([resolve (mark-resolver b (measured-version r))]
-           [resolve-end (end-resolver b (measured-version r))]
            [position (lambda (mark) (and mark (resolve mark)))]
            [spot (lambda (p) (and p (make-spot b p #f)))]
            [left (position (measured-left r))]
            [line (and left (item-start-at v doc left))]
-           [sides (fold-right
-                    (lambda (side acc)
-                      (let ([p (position (car side))] [q (position (cdr side))])
-                        (if (and p q (fx<= p q))
-                            (let ([s (item-start-at v doc p)])
-                              (cons (make-line-side (spot s) (fx- p s) (fx- q s)) acc))
-                            acc)))
-                    '() (measured-sides r))])
+           [sides (line-sides v b doc resolve (measured-sides r))])
       (make-facts (spot (position (measured-top r))) (measured-fraction r)
-                  (if left (fx+ (fx- left line) (measured-past r)) 0) (spot line) sides
+                  (if left (fx+ (fx- left line) (measured-past r)) (measured-past r)) (spot line) sides
                   (spot (position (measured-start r))) (spot (position (measured-end r)))
-                  (spot (position (measured-shown-start r))) (spot (resolve-end (measured-shown-end r)))
+                  (shown-of (position (measured-shown-start r))
+                            ((end-resolver b (measured-version r)) (measured-shown-end r)) sides)
                   (measured-at-start? r) (measured-at-end? r)
                   (measured-columns r) (measured-rows r) (measured-point-visible? r) (measured-edge r)
                   (measured-version r))))
+
+  ;; The page names where an edge cuts a line, or that the line lies
+  ;; wholly beyond an edge; the line's own start and end come from the
+  ;; text, since a long line's end may lie in a gap the page never drew.
+  ;; A line that starts its item is the item, as every long line is; the
+  ;; first line's start, the root's opening, lies just before its item. A
+  ;; line inside a node drawn whole is a run of that node's lines, never
+  ;; long, since the node is the item. The empty line after a final
+  ;; newline is no item of its own, so its place lies past the item before
+  ;; it, and it holds nothing to hide.
+  (define (line-sides v b doc resolve sides)
+    (fold-right
+      (lambda (side acc)
+        (define (side-from start end)
+          (let* ([size (fx- end start)]
+                 [offset (lambda (mark otherwise)
+                           (let ([p (and (pair? mark) (resolve mark))])
+                             (if (and p (fx<= start p end)) (fx- p start) otherwise)))]
+                 [beyond (field side "beyond")]
+                 [from (if (equal? beyond "left") size (offset (field side "left") 0))]
+                 [to (if (equal? beyond "right") 0 (offset (field side "right") size))])
+            (cons (make-line-side (make-spot b start #f) (fxmin from to) to size) acc)))
+        (let ([at (resolve (field side "line"))])
+          (if at
+              (let-values ([(s e) (view-item v doc at)])
+                (cond
+                  [(fx<= at s) (side-from s e)]
+                  [(fx< at e) (side-from at (run-end doc (document:enclosing doc at) at e))]
+                  [else acc]))
+              acc)))
+      '() sides))
+
+  ;; Positions, not spots: what a page shows is read only of the text as
+  ;; the page reported it.
+  (define (shown-of start end sides)
+    (and start end
+         (let loop ([at start]
+                    [hidden (list-sort (lambda (x y) (fx< (car x) (car y)))
+                              (fold-right
+                                (lambda (side acc)
+                                  (let ([s (spot-position (line-side-line side))])
+                                    (cons* (cons s (fx+ s (line-side-from side)))
+                                           (cons (fx+ s (line-side-to side)) (fx+ s (line-side-size side)))
+                                           acc)))
+                                '() sides))]
+                    [acc '()])
+           (cond
+             [(or (null? hidden) (fx>= (caar hidden) end))
+              (reverse (if (fx< at end) (cons (cons at end) acc) acc))]
+             [(fx= (caar hidden) (cdar hidden)) (loop at (cdr hidden) acc)]
+             [else
+              (loop (fxmax at (cdar hidden)) (cdr hidden)
+                    (if (fx< at (caar hidden)) (cons (cons at (caar hidden)) acc) acc))]))))
 
   ;; A page moved by hand, or by C-v, shares where it went only once it
   ;; comes to rest, so a fling moves the other clients once; that page
@@ -3041,23 +3087,28 @@
   ;; under the placement sent it last, as focus-of reads it, and of the
   ;; text as it is: output since may have moved the rows. Otherwise only
   ;; the page knows.
-  (define (shown-range-in v b c)
+  (define (shown-ranges-in v b c)
     (let* ([cs (hashtable-ref (view-record-clients v) c #f)] [f (and cs (client-view-facts cs))])
       (cond
-        [(not (and cs (eq? (client-view-range-buffer cs) b) (fx= (client-view-drawn-batch cs) batches)))
-         (values #f #f)]
+        [(not (and cs (eq? (client-view-range-buffer cs) b) (fx= (client-view-drawn-batch cs) batches))) '()]
         [(and f (eqv? (client-view-measured cs) (client-view-number cs)) (fx= (facts-version f) (buffers:version b))
-              (facts-shown-start f) (facts-shown-end f))
-         (values (spot-position (facts-shown-start f)) (spot-position (facts-shown-end f)))]
+              (facts-shown f))
+         (facts-shown f)]
         [else
          (let* ([answer (web:ask-page c "views-shown" (list (cons "view" (view-record-id v))))]
                 [version (and (pair? answer) (field answer "version"))]
                 [start-mark (and (pair? answer) (field answer "start"))]
-                [end-mark (and (pair? answer) (field answer "end"))])
-           (let* ([start (and (fixnum? version) (fx<= 0 version (buffers:version b)) (pair? start-mark)
-                              ((mark-resolver b version) start-mark))]
-                  [end (and start (pair? end-mark) ((end-resolver b version) end-mark))])
-             (if (and end (fx<= start end)) (values start end) (values #f #f))))])))
+                [end-mark (and (pair? answer) (field answer "end"))]
+                [sides (and (pair? answer) (field answer "sides"))])
+           (if (and (fixnum? version) (fx<= 0 version (buffers:version b)) (mark? start-mark) (mark? end-mark)
+                    (sides? sides))
+               (with-view-bound v b
+                 (lambda ()
+                   (let ([resolve (mark-resolver b version)] [doc (buffers:document b)])
+                     (or (shown-of (resolve start-mark) ((end-resolver b version) end-mark)
+                                   (line-sides v b doc resolve (vector->list sides)))
+                         '()))))
+               '()))])))
 
   ;; The vertical place stays the leading page's, so only the lines move
   ;; sideways, as Emacs's set-window-hscroll leaves window-start.
@@ -3466,17 +3517,26 @@
       views)
     (when dirty? (save!)))
 
+  (define (mark? m)
+    (and (list? m) (pair? m)
+         (for-all (lambda (e)
+                    (and (pair? e) (member (car e) '("line" "at" "token" "count" "chars")) (fixnum? (cdr e))
+                         (fx>= (cdr e) (if (equal? (car e) "line") 1 0))))
+                  m)))
+
+  (define (mark-or-null? x) (or (eq? x 'null) (mark? x)))
+
+  (define (sides? x)
+    (and (vector? x)
+         (for-all (lambda (side)
+                    (and (list? side) (for-all pair? side) (mark? (field side "line"))
+                         (mark-or-null? (field side "left")) (mark-or-null? (field side "right"))
+                         (member (field side "beyond") '("left" "right" null))))
+                  (vector->list x))))
+
   (define (parse-report item)
     (define (fraction? x) (and (real? x) (<= 0 x 1)))
     (define (count? x) (and (fixnum? x) (fx>= x 0)))
-    (define (mark? m)
-      (and (list? m) (pair? m)
-           (for-all (lambda (e)
-                      (and (pair? e) (member (car e) '("line" "at" "token" "count" "chars")) (fixnum? (cdr e))
-                           (fx>= (cdr e) (if (equal? (car e) "line") 1 0))))
-                    m)))
-    (define (mark-or-null? x) (or (eq? x 'null) (mark? x)))
-    (define (side? x) (and (vector? x) (fx= (vector-length x) 2) (mark? (vector-ref x 0)) (mark? (vector-ref x 1))))
     (let ([placement (field item "placement")] [version (field item "version")]
           [top (field item "top")] [spacer (field item "spacer")] [fraction (field item "fraction")]
           [left (field item "left")] [past (field item "past")] [sides (field item "sides")]
@@ -3489,14 +3549,14 @@
           [edge (let ([e (field item "edge")]) (and (string? e) (member e '("top" "center" "bottom")) (string->symbol e)))])
       (unless (and (fixnum? placement) (fixnum? version) (fx>= version 0)
                    (mark-or-null? top) (boolean? spacer) (fraction? fraction)
-                   (mark-or-null? left) (count? past) (vector? sides) (for-all side? (vector->list sides))
+                   (mark-or-null? left) (count? past) (sides? sides)
                    (mark-or-null? start) (mark-or-null? end) (mark-or-null? shown-start) (mark-or-null? shown-end)
                    (boolean? at-start) (boolean? at-end)
                    (count? columns) (count? rows) (boolean? point-visible) (or (eq? lost 'null) (boolean? lost))
                    wanted (boolean? hand) (boolean? settled) edge)
         (assertion-violation 'views "not a scroll report" item))
       (make-measured placement version (and (pair? top) top) spacer (inexact fraction) (and (pair? left) left) past
-                     (map (lambda (x) (cons (vector-ref x 0) (vector-ref x 1))) (vector->list sides))
+                     (vector->list sides)
                      (and (pair? start) start) (and (pair? end) end) (and (pair? shown-start) shown-start)
                      (and (pair? shown-end) shown-end) at-start at-end columns rows point-visible
                      (eq? lost #t) wanted hand settled edge)))
@@ -4027,11 +4087,11 @@
     (assertion-violation 'views:hscroll "not a client" client))
   (values (hscroll-column-of view client) (hscroll-line-of view client)))
 
-(define (shown-range view client)
-  (check-view 'views:shown-range view)
+(define (shown-ranges view client)
+  (check-view 'views:shown-ranges view)
   (unless (web:client? client)
-    (assertion-violation 'views:shown-range "not a client" client))
-  (shown-range-in view (shown-buffer 'views:shown-range view) client))
+    (assertion-violation 'views:shown-ranges "not a client" client))
+  (shown-ranges-in view (shown-buffer 'views:shown-ranges view) client))
 
 (define set-hscroll!
   (case-lambda

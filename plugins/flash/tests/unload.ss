@@ -7,7 +7,7 @@
     (if v
         (let-values ([(lo hi) (views:bounds v)])
           (list (cons "version" (buffers:version (views:buffer v))) (cons "start" (list (cons "at" lo)))
-                (cons "end" (list (cons "at" hi)))))
+                (cons "end" (list (cons "at" hi))) (cons "sides" '#())))
         'null)))
 
 (define user (test-user:open-client answer))

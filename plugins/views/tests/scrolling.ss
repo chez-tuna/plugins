@@ -280,6 +280,9 @@
 (test "an alignment is one of views:align's"
   (check-raises (test-runner:raised-with 'views:scroll-to! "not an alignment") (views:scroll-to! v 1 'middle)))
 
+(define (side line left right beyond)
+  (list (cons "line" line) (cons "left" (or left 'null)) (cons "right" (or right 'null)) (cons "beyond" (or beyond 'null))))
+
 (test "where lines do not wrap, the column at the left edge is counted on the line the page names, long lines are drawn around their edges, and set-hscroll! places every client"
   (let* ([wide (make-buffer "wide" (string-append (make-string 3000 #\a) "\n" (make-string 3000 #\x4E00) "\nshort\n"))]
          [s (views:make wide)]
@@ -288,8 +291,8 @@
                                     (test-user:elements (views-test/page:view-element desktop s) "line"))])
                        (map (lambda (g) (number g "data-segment")) (test-user:elements-with l "data-segment"))))])
     (report! desktop s 1 0 #t (cons "left" '(("at" . 1) ("count" . 2000)))
-             (cons "sides" (vector (vector '(("at" . 1) ("count" . 2000)) '(("at" . 1) ("count" . 2080)))
-                                   (vector '(("at" . 3002) ("count" . 1000)) '(("at" . 3002) ("count" . 1040))))))
+             (cons "sides" (vector (side '(("at" . 1)) '(("at" . 1) ("count" . 2000)) '(("at" . 1) ("count" . 2080)) #f)
+                                   (side '(("at" . 3002)) '(("at" . 3002) ("count" . 1000)) '(("at" . 3002) ("count" . 1040)) #f))))
     (check-equal? '(2000 1) (call-with-values (lambda () (views:hscroll s (client desktop))) list))
     (check-equal? '((0 3 4) (1 2)) (list (segments 1) (segments 2)))
     (let ([placed-column (lambda (page)
@@ -376,44 +379,76 @@
   (let ([fresh (views-test/page:open 400)])
     (check-equal? '(#f #f) (call-with-values (lambda () (views:rows-shown v (client fresh))) list))))
 
-(test "shown-range gives the start of the first row and the end of the last row at least partly in view, from the report under the newest placement, else from the page"
+(test "shown-ranges gives the start of the first row and the end of the last row at least partly in view, from the report under the newest placement, else from the page"
   (report! desktop v 40 0 #t (cons "shownStart" '(("line" . 40))) (cons "shownEnd" '(("line" . 61))))
-  (check-equal? (list (line-start v 40) (line-start v 61))
-                (call-with-values (lambda () (views:shown-range v (client desktop))) list))
+  (check-equal? (list (cons (line-start v 40) (line-start v 61))) (views:shown-ranges v (client desktop)))
   (let ([asked '()])
     (views-test/page:set-answer! phone
       (lambda (name value)
         (set! asked (cons (list name (cdr (assoc "view" value))) asked))
-        `(("version" . ,(buffers:version b)) ("start" . (("line" . 3))) ("end" . (("line" . 9))))))
-    (check-equal? (list (line-start v 3) (line-start v 9))
-                  (call-with-values (lambda () (views:shown-range v (client phone))) list))
+        `(("version" . ,(buffers:version b)) ("start" . (("line" . 3))) ("end" . (("line" . 9))) ("sides" . #()))))
+    (check-equal? (list (cons (line-start v 3) (line-start v 9))) (views:shown-ranges v (client phone)))
     (check-equal? (list (list "views-shown" (views:id v))) asked)
     (views-test/page:set-answer! phone (lambda (name value) 'null))
-    (check-equal? '(#f #f) (call-with-values (lambda () (views:shown-range v (client phone))) list))))
+    (check-equal? '() (views:shown-ranges v (client phone)))))
 
-(test "shown-range asks the page once the text has changed since the page's report"
+(test "where lines do not wrap, shown-ranges leaves out the parts of lines beyond the view's edges, each line's start and end taken from the text"
+  (let ([at (lambda (p) (list (cons "at" p)))] [l40 (line-start v 40)] [l41 (line-start v 41)] [l42 (line-start v 42)]
+        [l43 (line-start v 43)] [l44 (line-start v 44)])
+    (report! desktop v 40 0 #t (cons "shownStart" (at l40)) (cons "shownEnd" (at l44))
+             (cons "sides" (vector (side (at l40) (at (+ l40 2)) #f #f) (side (at l41) #f (at (+ l41 3)) #f)
+                                   (side (at l42) #f #f "left") (side (at l43) #f #f #f))))
+    (check-equal? (list (cons (+ l40 2) (+ l41 3)) (cons l43 l44))
+                  (views:shown-ranges v (client desktop)))
+    (views-test/page:set-answer! phone
+      (lambda (name value)
+        `(("version" . ,(buffers:version b)) ("start" . ,(at (line-start v 3))) ("end" . ,(at (line-start v 5)))
+          ("sides" . ,(vector (side (at (line-start v 3)) #f (at (+ (line-start v 3) 1)) #f)
+                              (side (at (line-start v 4)) #f #f "right"))))))
+    (check-equal? (list (cons (line-start v 3) (+ (line-start v 3) 1)))
+                  (views:shown-ranges v (client phone)))
+    (views-test/page:set-answer! phone (lambda (name value) 'null))))
+
+(test "where lines do not wrap, a line of a node drawn whole hides only its own parts beyond the view's edges"
+  (views:set-buffer! v (make-buffer "grid"
+                         (views-test/md:doc '()
+                           (views-test/md:grid '() (views-test/md:para '() "aaaa\n") (views-test/md:para '() "bbbb\n")
+                                               (views-test/md:para '() "cccc\n")))))
+  (test-user:settle)
+  (let* ([position-of (lambda (text) (views-test/text:position-of v text))]
+         [at (lambda (p) (list (cons "at" p)))]
+         [a (position-of "aaaa")] [c (position-of "cccc")])
+    (report! desktop v 1 0 #t (cons "shownStart" (at a)) (cons "shownEnd" (at (+ c 4)))
+             (cons "sides" (vector (side (at a) #f (at (+ a 2)) #f) (side (at (position-of "bbbb")) #f #f "right")
+                                   (side (at c) #f #f #f))))
+    (let* ([ranges (views:shown-ranges v (client desktop))]
+           [shown? (lambda (p) (exists (lambda (r) (and (<= (car r) p) (< p (cdr r)))) ranges))])
+      (check-equal? '(#t #t #f #f #f #t #t #t #t)
+                    (map shown? (list a (+ a 1) (+ a 2) (position-of "bbbb") (+ (position-of "bbbb") 3) c (+ c 1) (+ c 2) (+ c 3)))))
+    (views:set-buffer! v b)))
+
+(test "shown-ranges asks the page once the text has changed since the page's report"
   (report! desktop v 40 0 #t (cons "shownStart" '(("line" . 40))) (cons "shownEnd" '(("line" . 61))))
   (let ([asked 0])
     (views-test/page:set-answer! desktop
       (lambda (name value)
         (set! asked (+ asked 1))
-        `(("version" . ,(buffers:version b)) ("start" . (("line" . 41))) ("end" . (("line" . 62))))))
+        `(("version" . ,(buffers:version b)) ("start" . (("line" . 41))) ("end" . (("line" . 62))) ("sides" . #()))))
     (buffers:insert! b (line-start v 2) "x")
-    (check-equal? (list (line-start v 41) (line-start v 62))
-                  (call-with-values (lambda () (views:shown-range v (client desktop))) list))
+    (check-equal? (list (cons (line-start v 41) (line-start v 62))) (views:shown-ranges v (client desktop)))
     (check-equal? 1 asked)
     (views-test/page:set-answer! desktop (lambda (name value) 'null))))
 
-(test "shown-range reaches the end of the text, and gives #f #f for a view the client's last screen did not draw"
+(test "shown-ranges reaches the end of the text, and gives () for a view the client's last screen did not draw"
   (let ([short (make-buffer "short" "one\ntwo")] [hidden (views:make b)])
     (views:set-buffer! v short)
     (test-user:settle)
     (views-test/page:set-answer! phone
       (lambda (name value)
-        `(("version" . ,(buffers:version short)) ("start" . (("at" . 1))) ("end" . (("at" . 8))))))
-    (check-equal? '(1 8) (call-with-values (lambda () (views:shown-range v (client phone))) list))
+        `(("version" . ,(buffers:version short)) ("start" . (("at" . 1))) ("end" . (("at" . 8))) ("sides" . #()))))
+    (check-equal? '((1 . 8)) (views:shown-ranges v (client phone)))
     (views-test/page:set-answer! phone (lambda (name value) 'null))
-    (check-equal? '(#f #f) (call-with-values (lambda () (views:shown-range hidden (client desktop))) list))
+    (check-equal? '() (views:shown-ranges hidden (client desktop)))
     (views:set-buffer! v b)))
 
 (test "hscroll gives the column at the left edge as the client's own page last reported it"

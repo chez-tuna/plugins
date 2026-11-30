@@ -7,15 +7,15 @@
 
 (define (marks-left)
   (list (flash-test:with-attribute "data-flash-label")
-        (filter (lambda (f) (member (car f) '("match.other" "flash.backdrop"))) (flash-test:faced))
+        (filter (lambda (f) (member (car f) '("flash.match" "flash.backdrop"))) (flash-test:faced))
         (flash-test:prompt)))
 
-(test "a jump labels the matches of what is typed, nearest first and the match at point last, and dims the rest of the view"
+(test "a jump labels the matches of what is typed, nearest first and the match at point last, underlines them and dims the view"
   (flash-test:show! start)
   (flash-test:press! "C-c ; f o")
   (check-equal? '("{j}foo {f}fob {s}for" "bar {k}foo" "{a}fox" "{d}Foo" "") (flash-test:lines))
   (check-equal? "Flash [fo] (6): " (flash-test:prompt))
-  (check-equal? 6 (length (filter (lambda (f) (equal? f '("match.other" "o"))) (flash-test:faced))))
+  (check-equal? 6 (length (filter (lambda (f) (equal? f '("flash.match" "o"))) (flash-test:faced))))
   (check (member '("flash.backdrop" "bar ") (flash-test:faced)))
   (check (flash-test:quitting! "C-g")))
 
@@ -153,11 +153,12 @@
   (check (flash-test:quitting! "C-g"))
   (options:unset! flash:dim))
 
-(test "with rainbow on, the labels take the numbers 1 to 6 in label order, then 1 again"
+(test "with rainbow on, the labels take the numbers 1 to 10 in label order, then 1 again"
   (options:set! flash:rainbow #t)
-  (flash-test:show! "|x f1 f2 f3 f4 f5 f6 f7\n")
+  (flash-test:show! "|x f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11\n")
   (flash-test:press! "C-c ; f")
-  (check-equal? '(("a" . "1") ("s" . "2") ("d" . "3") ("f" . "4") ("j" . "5") ("k" . "6") ("l" . "1"))
+  (check-equal? '(("a" . "1") ("s" . "2") ("d" . "3") ("f" . "4") ("j" . "5") ("k" . "6") ("l" . "7") (";" . "8")
+                  ("g" . "9") ("h" . "10") ("q" . "1"))
                 (map (lambda (e) (cons (test-user:element-attribute e "data-flash-label") (test-user:element-attribute e "data-flash-rainbow")))
                      (flash-test:with-attribute "data-flash-label")))
   (check (flash-test:quitting! "C-g"))

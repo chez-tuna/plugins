@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (keys) (views) (buffers) (document) (layout) (layout-split)
-        (editing) (markdown) (options) (terminal) (modus) (flash) (flash-test))
+        (editing) (markdown) (options) (terminal) (modus) (flash) (flash-test) (flash-test rainbow))
 
 (define light (test-browser:open (page-options [width 1200] [height 700] [color-scheme (color-scheme light)])))
 (define dark (test-browser:open (page-options [width 1200] [height 700] [color-scheme (color-scheme dark)])))
@@ -28,7 +28,7 @@
 (define-record-type shot (fields nodes children))
 
 (define (shot-of page)
-  (let* ([nodes (test-browser:call (lambda () (page-snapshot page '("opacity" "position" "background-color"))))]
+  (let* ([nodes (test-browser:call (lambda () (page-snapshot page '("opacity" "position" "background-color" "color" "text-decoration-line"))))]
          [children (make-vector (vector-length nodes) '())])
     (let loop ([i (- (vector-length nodes) 1)])
       (when (>= i 0)
@@ -110,7 +110,22 @@
   (test-runner:wait-until (lambda () (holds? (shot-of page))))
   (shot-of page))
 
-(test "a jump moves no text, draws every label at full opacity over the text, dims the rest and keeps matches coloured in the region, light and dark"
+(define (label-colours s)
+  (map (lambda (i)
+         (let ([b (find (lambda (c) (string=? "::before" (snapshot-node-name (node s c))))
+                        (vector-ref (shot-children s) (label-element s i)))])
+           (list (style s b "background-color") (style s b "color"))))
+       (where s (lambda (i) (attribute s i "data-flash-label")))))
+
+(define colours '())
+
+;; A label covers its character, which the backdrop leaves out.
+(define (dimmed-unless-labelled? s i)
+  (let ([around (ancestry s i)])
+    (or (exists (lambda (a) (attribute s a "data-flash-label")) around)
+        (< (apply * (map (lambda (a) (opacity s a)) around)) 1))))
+
+(test "a jump moves no text, draws every label at full opacity over the text, and dims the rest, its matches underlined in their own colour, light and dark"
   (for-each
     (lambda (page)
       (let ([before (geometry (shot-of page))])
@@ -126,15 +141,23 @@
             (check (exists (lambda (i) (and (member "node" (classes s i))
                                             (for-all (lambda (c) (= 0.45 (opacity s c))) (vector-ref (shot-children s) i))))
                            dimmed)))
-          (let ([kept (where s (lambda (i) (and (equal? "match.other" (attribute s i "data-face")) (member "above-region" (classes s i)))))])
-            (check (pair? kept))
-            (check-equal? '() (filter (lambda (i) (equal? "rgba(0, 0, 0, 0)" (style s i "background-color"))) kept))))
+          (let ([matches (apply append
+                           (map (lambda (i) (if (member "node" (classes s i)) (vector-ref (shot-children s) i) (list i)))
+                                (where s (lambda (i) (equal? "flash.match" (attribute s i "data-face"))))))])
+            (check (pair? matches))
+            (check-equal? '() (filter (lambda (i) (not (equal? "underline" (style s i "text-decoration-line")))) matches))
+            (check-equal? '() (filter (lambda (i) (not (equal? "rgba(0, 0, 0, 0)" (style s i "background-color")))) matches))
+            (check-equal? '() (filter (lambda (i) (not (dimmed-unless-labelled? s i))) matches)))
+          (let ([drawn (label-colours s)])
+            (check-equal? '() (filter (lambda (c) (or (equal? (car c) "rgba(0, 0, 0, 0)") (equal? (car c) (cadr c)))) drawn))
+            (set! colours (cons drawn colours))))
         (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! page "C-g")))))
         (test-browser:wait-for-applied page)
         (let ([s (shot-of page)])
           (check-equal? '() (moved before (geometry s)))
           (check-equal? '() (where s (lambda (i) (attribute s i "data-flash-label")))))))
-    (list light dark)))
+    (list light dark))
+  (check (not (equal? (car colours) (cadr colours)))))
 
 (test "a label on an atom standing alone is drawn over the atom's first element, at full opacity"
   (for-each
@@ -160,7 +183,7 @@
       (check-equal? 1 (length labels))
       (check (for-all (lambda (i) (full-opacity? s i)) labels))
       (check (exists (lambda (i) (exists (lambda (a) (equal? "faint" (attribute s a "data-ansi-colors"))) (ancestry s i)))
-                     (where s (lambda (i) (equal? "match.other" (attribute s i "data-face")))))))
+                     (where s (lambda (i) (equal? "flash.match" (attribute s i "data-face")))))))
     (terminal:send! t "printf 'more fox\\n'\r")
     (test-runner:wait-until (lambda () (test-browser:call (lambda () (exists (lambda (e) (equal? "more fox" (element-text e))) (page-query light ".line"))))))
     (test-browser:press! light "x")
@@ -187,3 +210,6 @@
     (check-equal? 1 (length (labels-in s right)))
     (check (for-all (lambda (i) (< (rectangle-y (box-of s i)) bottom)) (labels-in s right))))
   (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! light "C-g"))))))
+
+(test "with the rainbow on and Modus, ten labels take ten backgrounds, each with text unlike it, in other colours in dark than in light"
+  (flash-test/rainbow:check-rainbow! light dark))

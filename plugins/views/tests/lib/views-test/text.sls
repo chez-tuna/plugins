@@ -9,3 +9,11 @@
 
 (define (line-start view line)
   (document:line-start (buffers:document (views:buffer view)) line))
+
+(define (position-of view text)
+  (let ([doc (buffers:document (views:buffer view))])
+    (let loop ([p 0])
+      (cond
+        [(> (+ p (string-length text)) (document:length doc)) (error 'position-of "not in the buffer" text)]
+        [(equal? text (buffers:text-between doc p (+ p (string-length text)))) p]
+        [else (loop (+ p 1))]))))

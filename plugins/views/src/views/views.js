@@ -15,7 +15,7 @@ function newState() {
     placed: null, hand: false, moving: false, scrolling: false, drag: null, handMoved: 0,
     held: null, wasAtEnd: false, edge: "top", edgeReported: null, pointShown: false,
     sent: null, owed: false, last: null, ask: null, named: null,
-    reportedCells: null, currentCells: null, map: null, lines: null, input: "mouse",
+    reportedCells: null, reportedLeft: 0, currentCells: null, map: null, lines: null, input: "mouse",
   };
 }
 
@@ -389,8 +389,8 @@ function standsForTokens(element) {
   return element.hasAttribute("data-to") && !element.classList.contains("segment");
 }
 
-function markedAncestor(element, view, token) {
-  for (let e = element; e !== null && e !== view; e = e.parentElement) {
+function markedAncestor(element, within, token) {
+  for (let e = element; e !== null && e !== within; e = e.parentElement) {
     if (standsForTokens(e)) return e;
     if (!token && (e.hasAttribute("data-at") || e.hasAttribute("data-line"))) return e;
   }
@@ -407,7 +407,9 @@ function codePoints(text) {
 // buffer's next tokens: past an element that stands for tokens, the
 // count starts again after them.
 // A run of raw bytes or control characters is one element, so the
-// caret's offset in it names the token.
+// caret's offset in it names the token. A node drawn in a line, as a
+// link is, holds its children drawn with their own marks, so a caret
+// among them is counted on the innermost, not taken past the node.
 function placeIn(marked, node, offset) {
   if (standsForTokens(marked)) {
     const glyphs = number(marked, "data-glyphs");
@@ -421,6 +423,7 @@ function placeIn(marked, node, offset) {
   let at = number(marked, "data-at");
   let count = 0;
   let done = false;
+  let inside = null;
   const visit = (n) => {
     if (n === node) {
       if (n.nodeType === Node.TEXT_NODE) count += codePoints(n.data.slice(0, offset));
@@ -430,8 +433,13 @@ function placeIn(marked, node, offset) {
       count += codePoints(n.data);
     } else if (n.nodeType === Node.ELEMENT_NODE) {
       if (n !== marked && standsForTokens(n)) {
-        at = number(n, "data-to");
-        count = 0;
+        if (n.contains(node)) {
+          inside = placeIn(markedAncestor(elementOf(node), n.parentElement, false), node, offset);
+          done = true;
+        } else {
+          at = number(n, "data-to");
+          count = 0;
+        }
       } else {
         if (n !== marked && n.classList.contains("segment")) {
           at = number(n, "data-at");
@@ -445,6 +453,7 @@ function placeIn(marked, node, offset) {
     }
   };
   visit(marked);
+  if (inside !== null) return inside;
   return at !== null ? { at, count } : { line: number(marked, "data-line"), count };
 }
 
@@ -691,34 +700,52 @@ function rowY(view, b) {
   return Math.min(Math.max(b.top + b.height / 2, top + 1), top + view.clientHeight - 1);
 }
 
+function cuts(b, x) {
+  return b.left < x - 0.5 && b.right > x + 0.5;
+}
+
 // The column at the left edge is counted on the first line in view that
-// reaches it, in positions from its start, and past a line's end in
-// cells, as Emacs counts columns past a line's end; where no line
-// reaches it, on the first line in view.
+// it cuts, in positions from its start; else past the end of the first
+// line in view, in cells, as Emacs counts columns past a line's end.
+// Where the first line in view starts at or right of the edge, as a
+// listing's name does after its columns, no line names the column, and
+// it is the cells the view is scrolled by.
 function columnOf(view) {
   if (!sideways(view)) return { left: null, past: 0 };
   const left = textLeft(view);
   const shown = ownLines(view).filter((line) => inViewRows(view, line));
   if (shown.length === 0) return { left: null, past: 0 };
-  const reaching = shown.find((line) => textBox(line).right > left + 0.5);
-  const line = reaching ?? shown[0];
+  const cut = shown.find((line) => cuts(textBox(line), left));
+  if (cut) return { left: markAtX(cut, left + 0.5, rowY(view, textBox(cut))), past: 0 };
+  const line = shown[0];
   const b = textBox(line);
-  const at = markAtX(line, reaching ? left + 0.5 : b.right - 0.5, rowY(view, b));
-  return { left: at, past: reaching ? 0 : Math.max(0, Math.round((left - b.right) / charWidth(view))) };
+  if (b.left >= left - 0.5) return { left: null, past: Math.round(view.scrollLeft / charWidth(view)) };
+  return { left: markAtX(line, b.right - 0.5, rowY(view, b)), past: Math.max(0, Math.round((left - b.right) / charWidth(view))) };
 }
 
-// Each long line drawn names the positions at its own edges, since a
-// line of wider characters shows fewer at the same scroll offset; one
-// above or below the view too, or it would be drawn around a column
-// counted on another line, its end drawn where the view is not, and
-// its width would change the scroll width.
+// Each line in view, and each long line drawn, names where the view's
+// edges cut it, since a line of wider characters shows fewer at the same
+// scroll offset; a long line above or below the view too, or it would be
+// drawn around a column counted on another line, its end drawn where the
+// view is not, and its width would change the scroll width. An edge that
+// does not cut a line names nothing for it, and Tuna finds the line's
+// start or end in its text: the page cannot name the end of a long line
+// it draws in part.
+// Each edge is the caret's place there, so a character an edge cuts is
+// shown when most of it is in view.
 function sidesOf(view) {
   if (!sideways(view)) return [];
-  const left = textLeft(view) + 0.5;
-  const right = textRight(view) - 0.5;
-  return longLines(view).map((line) => {
+  const left = textLeft(view);
+  const right = textRight(view);
+  return ownLines(view).filter((line) => pieces(line).length > 0 || inViewRows(view, line)).map((line) => {
+    const b = textBox(line);
     const y = rowY(view, line.getBoundingClientRect());
-    return [markAtX(line, left, y), markAtX(line, right, y)];
+    return {
+      line: mark(line),
+      left: cuts(b, left) ? markAtX(line, left + 0.5, y) : null,
+      right: cuts(b, right) ? markAtX(line, right - 0.5, y) : null,
+      beyond: b.left < left - 0.5 && b.right <= left + 0.5 ? "left" : b.left >= right - 0.5 ? "right" : null,
+    };
   });
 }
 
@@ -936,8 +963,13 @@ function decideReport(view, st, settled) {
   const visible = pointVisible(view);
   const lost = lead && st.pointShown && !visible && !st.moving && !following(view, st);
   st.pointShown = visible;
-  if (!(st.owed || short || gapNear || resized || turned || settled || lost)) return;
+  // Following point moves a view sideways without the hand, and what
+  // each line shows, which Tuna reads from the report, moves with it;
+  // the hand's slide is reported at rest.
+  const slid = !st.moving && sideways(view) && Math.abs(view.scrollLeft - st.reportedLeft) >= 0.5;
+  if (!(st.owed || short || gapNear || resized || turned || settled || lost || slid)) return;
   st.reportedCells = fit;
+  st.reportedLeft = view.scrollLeft;
   // The page asks anew only with the hand, a size or a placement.
   const reask = Boolean(st.owed) || resized || settled || st.moving;
   const report = { ...measure(view, st, settled || st.owed === "settled", reask), lost };
@@ -1566,7 +1598,7 @@ define("views-shown", ({ view: id }) => {
   const view = document.getElementById(`view-${id}`);
   if (view === null || number(view, "data-view") !== id) return null;
   const { start, end } = rangeShown(view);
-  return start === null || end === null ? null : { version: number(view, "data-version"), start, end };
+  return start === null || end === null ? null : { version: number(view, "data-version"), start, end, sides: sidesOf(view) };
 });
 
 // A strip comes to rest when no scroll has come for restMs, not at

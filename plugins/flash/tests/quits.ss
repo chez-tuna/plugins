@@ -7,7 +7,7 @@
 
 (define (no-marks?)
   (and (null? (flash-test:with-attribute "data-flash-label"))
-       (not (exists (lambda (f) (member (car f) '("match.other" "flash.backdrop"))) (flash-test:faced)))
+       (not (exists (lambda (f) (member (car f) '("flash.match" "flash.backdrop"))) (flash-test:faced)))
        (not (flash-test:prompt))))
 
 (define outcome #f)
@@ -39,7 +39,7 @@
     (flash-test:show! start)
     (flash-test:press! "C-c ; f o")
     (check-equal? '("foo fob for" "bar foo" "fox" "Foo" "") (flash-test:lines other (flash-test:view)))
-    (check-equal? '() (filter (lambda (f) (member (car f) '("match.other" "flash.backdrop"))) (flash-test:faced other (flash-test:view))))
+    (check-equal? '() (filter (lambda (f) (member (car f) '("flash.match" "flash.backdrop"))) (flash-test:faced other (flash-test:view))))
     (check-equal? #f (flash-test:prompt other))
     (flash-test:press! other "C-e")
     (check-equal? "foo fob for\nbar foo|\nfox\nFoo\n" (flash-test:text))

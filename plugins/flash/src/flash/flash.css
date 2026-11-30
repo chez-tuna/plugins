@@ -1,6 +1,16 @@
 @layer defaults, themes, preferences;
 
 @layer defaults.faces {
+  [data-face="flash.match"] {
+    color: var(--flash-match-color, revert-layer);
+    background-color: var(--flash-match-background, revert-layer);
+    font-weight: var(--flash-match-font-weight, revert-layer);
+    font-style: var(--flash-match-font-style, revert-layer);
+    font-family: var(--flash-match-font-family, revert-layer);
+    font-size: var(--flash-match-font-size, revert-layer);
+    text-decoration: var(--flash-match-text-decoration, underline);
+  }
+
   [data-face="flash.backdrop"] {
     color: var(--flash-backdrop-color, revert-layer);
     background-color: var(--flash-backdrop-background, revert-layer);
@@ -15,12 +25,18 @@
 @layer defaults {
   /* An opacity reaches everything its element holds, whatever colours
      the kinds inside give themselves, and nothing beside it, so the
-     backdrop covers the text around the matches and never the matches.
+     backdrop covers the text around the labels and never a label.
      An atom standing alone draws no box of its own, so its kind's
      elements take it. */
   .view :not(.node)[data-face="flash.backdrop"],
   .view .node[data-face="flash.backdrop"] > * {
     opacity: var(--flash-backdrop-opacity, 0.45);
+  }
+
+  /* An atom standing alone draws no box of its own, so the match's
+     underline goes on what its kind drew. */
+  .view .node[data-face="flash.match"] > * {
+    text-decoration: var(--flash-match-text-decoration, underline);
   }
 
   /* An absolute label takes no room, so no text moves. */
@@ -40,8 +56,8 @@
     text-align: center;
     font-family: var(--tuna-font-code);
     font-weight: bold;
-    background-color: var(--flash-label-background, var(--tuna-match));
-    color: var(--flash-label-color, var(--tuna-text));
+    background-color: var(--flash-label-background, var(--tuna-accent));
+    color: var(--flash-label-color, var(--tuna-on-accent));
     pointer-events: none;
   }
 
@@ -54,31 +70,61 @@
   .view :not(.node)[data-flash-rainbow="1"]::before,
   .view .node[data-flash-rainbow="1"] > :first-child::before {
     background-color: var(--flash-rainbow-1-background, var(--tuna-red-6));
+    color: var(--flash-rainbow-1-color, var(--tuna-red-12));
   }
 
   .view :not(.node)[data-flash-rainbow="2"]::before,
   .view .node[data-flash-rainbow="2"] > :first-child::before {
     background-color: var(--flash-rainbow-2-background, var(--tuna-amber-6));
+    color: var(--flash-rainbow-2-color, var(--tuna-amber-12));
   }
 
   .view :not(.node)[data-flash-rainbow="3"]::before,
   .view .node[data-flash-rainbow="3"] > :first-child::before {
-    background-color: var(--flash-rainbow-3-background, var(--tuna-green-6));
+    background-color: var(--flash-rainbow-3-background, var(--tuna-lime-6));
+    color: var(--flash-rainbow-3-color, var(--tuna-lime-12));
   }
 
   .view :not(.node)[data-flash-rainbow="4"]::before,
   .view .node[data-flash-rainbow="4"] > :first-child::before {
-    background-color: var(--flash-rainbow-4-background, var(--tuna-cyan-6));
+    background-color: var(--flash-rainbow-4-background, var(--tuna-green-6));
+    color: var(--flash-rainbow-4-color, var(--tuna-green-12));
   }
 
   .view :not(.node)[data-flash-rainbow="5"]::before,
   .view .node[data-flash-rainbow="5"] > :first-child::before {
-    background-color: var(--flash-rainbow-5-background, var(--tuna-blue-6));
+    background-color: var(--flash-rainbow-5-background, var(--tuna-teal-6));
+    color: var(--flash-rainbow-5-color, var(--tuna-teal-12));
   }
 
   .view :not(.node)[data-flash-rainbow="6"]::before,
   .view .node[data-flash-rainbow="6"] > :first-child::before {
-    background-color: var(--flash-rainbow-6-background, var(--tuna-violet-6));
+    background-color: var(--flash-rainbow-6-background, var(--tuna-cyan-6));
+    color: var(--flash-rainbow-6-color, var(--tuna-cyan-12));
+  }
+
+  .view :not(.node)[data-flash-rainbow="7"]::before,
+  .view .node[data-flash-rainbow="7"] > :first-child::before {
+    background-color: var(--flash-rainbow-7-background, var(--tuna-blue-6));
+    color: var(--flash-rainbow-7-color, var(--tuna-blue-12));
+  }
+
+  .view :not(.node)[data-flash-rainbow="8"]::before,
+  .view .node[data-flash-rainbow="8"] > :first-child::before {
+    background-color: var(--flash-rainbow-8-background, var(--tuna-violet-6));
+    color: var(--flash-rainbow-8-color, var(--tuna-violet-12));
+  }
+
+  .view :not(.node)[data-flash-rainbow="9"]::before,
+  .view .node[data-flash-rainbow="9"] > :first-child::before {
+    background-color: var(--flash-rainbow-9-background, var(--tuna-purple-6));
+    color: var(--flash-rainbow-9-color, var(--tuna-purple-12));
+  }
+
+  .view :not(.node)[data-flash-rainbow="10"]::before,
+  .view .node[data-flash-rainbow="10"] > :first-child::before {
+    background-color: var(--flash-rainbow-10-background, var(--tuna-pink-6));
+    color: var(--flash-rainbow-10-color, var(--tuna-pink-12));
   }
 }
 

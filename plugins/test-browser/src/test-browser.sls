@@ -56,6 +56,8 @@
   (or (hashtable-ref %clients page #f)
       (assertion-violation who "not a page test-browser opened" page)))
 
+(define (client page) (%client-of 'test-browser:client page))
+
 (define (wait-for-applied page)
   (let ([c (%client-of 'test-browser:wait-for-applied page)])
     (test-user:settle)

@@ -5,17 +5,22 @@
 ;; whole of a view unless a test gives the range.
 (define %ranges (make-weak-eq-hashtable))
 
-(define (show-range! view start end) (eq-hashtable-set! %ranges view (cons start end)))
+(define show-range!
+  (case-lambda
+    [(view start end) (show-range! view start end '())]
+    [(view start end sides) (eq-hashtable-set! %ranges view (list start end sides))]))
 
 (define (show-all! view) (eq-hashtable-delete! %ranges view))
 
 (define (%answer name value)
   (let ([v (and (equal? name "views-shown") (views:find (cdr (assoc "view" value))))])
     (if (and v (views:buffer v))
-        (let ([range (or (eq-hashtable-ref %ranges v #f) (call-with-values (lambda () (views:bounds v)) cons))])
+        (let ([shown (or (eq-hashtable-ref %ranges v #f)
+                         (let-values ([(lo hi) (views:bounds v)]) (list lo hi '())))])
           (list (cons "version" (buffers:version (views:buffer v)))
-                (cons "start" (list (cons "at" (car range))))
-                (cons "end" (list (cons "at" (cdr range))))))
+                (cons "start" (list (cons "at" (car shown))))
+                (cons "end" (list (cons "at" (cadr shown))))
+                (cons "sides" (list->vector (caddr shown)))))
         'null)))
 
 (define %user (test-user:open-client %answer))

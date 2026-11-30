@@ -1,5 +1,5 @@
 #!tuna
-(import (search) (buffers) (document) (views) (layout) (keys) (commands) (jump-history) (web) (ask) (faces) (options)
+(import (search) (buffers) (document) (views) (layout) (keys) (commands) (jump-history) (web) (ask) (options)
         (tables))
 
 (define %self (current-owner))
@@ -18,16 +18,18 @@
   "Whether a jump covers every view its client shows, rather than the selected view only.")
 
 (options:define-option dim #t boolean?
-  "Whether a jump dims the text of its views other than the matches, with the face flash:backdrop.")
+  "Whether a jump dims the text of its views, matches included, with the face flash:backdrop.")
 
 (options:define-option autojump #f boolean?
   "Whether a jump ends by itself when one match is left after a character is typed.")
 
 (options:define-option rainbow #f boolean?
-  "Whether labels take six colours in turn, in label order.")
+  "Whether labels take ten colours in turn, in label order.")
 
 (options:define-option style search:literal search:style?
   "The search style of flash:read-match's default query, read when a jump starts.")
+
+(define match 'flash.match)
 
 (define backdrop 'flash.backdrop)
 
@@ -80,20 +82,12 @@
           (if (and selected (%open? selected)) (cons selected others) others))
         (if (and selected (%open? selected)) (list selected) '()))))
 
-;; Where lines do not wrap, a match left or right of the columns the
-;; client shows is not on screen.
-(define (%column-filter v client)
-  (let-values ([(columns rows) (views:body-size v client)]
-               [(column line) (views:hscroll v client)])
-    (if (and columns (not (views:with-view v (views:wrap-lines))))
-        (let* ([doc (buffers:document (views:buffer v))] [width (views:with-view v (views:tab-width))])
-          (lambda (start) (fx<= column (document:column doc start width) (fx+ column columns -1))))
-        (lambda (start) #t))))
+(define (%shown? ranges p)
+  (exists (lambda (r) (and (fx<= (car r) p) (fx< p (cdr r)))) ranges))
 
-(define (%filter v client)
-  (let ([on-screen? (%column-filter v client)])
-    (lambda (buffer start end)
-      (and (null? (views:folds-at v start)) (buffers:stop buffer start) (on-screen? start)))))
+(define (%filter v ranges)
+  (lambda (buffer start end)
+    (and (null? (views:folds-at v start)) (buffers:stop buffer start) (%shown? ranges start))))
 
 (define (%query-for j text)
   (let ([base (%jump-query j)])
@@ -116,19 +110,21 @@
     (%jump-areas-set! j
       (fold-right
         (lambda (v acc)
-          (let-values ([(shown-start shown-end) (views:shown-range v client)])
-            (if shown-start
+          (let ([ranges (views:shown-ranges v client)])
+            (if (pair? ranges)
                 (let-values ([(lo hi) (views:bounds v)])
-                  (let ([start (fxmax lo shown-start)] [end (fxmin hi shown-end)])
+                  (let ([start (fxmax lo (caar ranges))] [end (fxmin hi (cdar (last-pair ranges)))])
                     (cons (make-%area v start end
                             (cond
                               [(%jump-given j)
-                               (filter (lambda (t) (and (eq? (target-view t) v) (fx<= start (target-start t) end)))
+                               (filter (lambda (t)
+                                         (and (eq? (target-view t) v) (fx<= start (target-start t) end)
+                                              (%shown? ranges (target-start t))))
                                        (%jump-given j))]
                               [(string=? text "") '()]
                               [else
                                (guard (c [(search:pattern-error? c) (%jump-error-set! j (search:pattern-error-description c text)) '()])
-                                 (%matches v (search:query-with-filter (%query-for j text) (%filter v client)) start end))]))
+                                 (%matches v (search:query-with-filter (%query-for j text) (%filter v ranges)) start end))]))
                           acc)))
                 acc)))
         '() (%jump-views j)))
@@ -225,7 +221,7 @@
 
 (define-record-type %drawn
   (sealed #t)
-  (fields view labels matches dimmed))
+  (fields view labels matches dimmed?))
 
 ;; Made in the jump's task, where options bound around the call hold;
 ;; views only reads them.
@@ -243,23 +239,23 @@
                     (let ([s (target-start (caar es))] [label (list (cons 'flash-label (string (cdar es))))])
                       (loop (cdr es) (fx+ i 1)
                             (cons (list s (fx+ s 1)
-                                        (if rainbow? (append label (list (cons 'flash-rainbow (fx+ 1 (fxmod i 6))))) label))
+                                        (if rainbow? (append label (list (cons 'flash-rainbow (fx+ 1 (fxmod i 10))))) label))
                                   acc)))]
                    [else (loop (cdr es) (fx+ i 1) acc)]))
-               (map (lambda (r) (list (car r) (cdr r) (list (cons 'face faces:match.other)))) ranges)
-               (and dim? ranges))))
+               (map (lambda (r) (list (car r) (cdr r) (list (cons 'face match)))) ranges)
+               dim?)))
          (%jump-areas j))))
 
-(define (%backdrop-spans ranges start end)
-  (let loop ([at start] [ranges (list-sort (lambda (x y) (fx< (car x) (car y))) ranges)] [acc '()])
+(define (%backdrop-spans labels start end)
+  (let loop ([at start] [labels (list-sort (lambda (x y) (fx< (car x) (car y))) labels)] [acc '()])
     (cond
-      [(null? ranges) (reverse (if (fx< at end) (cons (list at end (list (cons 'face backdrop))) acc) acc))]
-      [else (loop (fxmax at (cdar ranges)) (cdr ranges)
-                  (if (fx< at (caar ranges)) (cons (list at (caar ranges) (list (cons 'face backdrop))) acc) acc))])))
+      [(null? labels) (reverse (if (fx< at end) (cons (list at end (list (cons 'face backdrop))) acc) acc))]
+      [else (loop (fxmax at (cadar labels)) (cdr labels)
+                  (if (fx< at (caar labels)) (cons (list at (caar labels) (list (cons 'face backdrop))) acc) acc))])))
 
-;; The labels' source ranks below the backdrop's, so no span's opacity
-;; reaches a label; the matches' ranks above every other, so their
-;; colours win inside the region too.
+;; An opacity reaches everything its element holds, so the backdrop
+;; leaves out each labelled character, and the labels' source ranks
+;; below the backdrop's, so no span's opacity reaches a label.
 (define (%make-sources! j)
   (let ([client (%jump-client j)])
     (define (source spans-of)
@@ -270,7 +266,8 @@
               '()))))
     (%jump-sources-set! j
       (list (cons (source (lambda (d start end) (%drawn-labels d))) (most-negative-fixnum))
-            (cons (source (lambda (d start end) (let ([r (%drawn-dimmed d)]) (if r (%backdrop-spans r start end) '()))))
+            (cons (source (lambda (d start end)
+                            (if (%drawn-dimmed? d) (%backdrop-spans (%drawn-labels d) start end) '())))
                   (fx+ (most-negative-fixnum) 1))
             (cons (source (lambda (d start end) (%drawn-matches d))) (most-positive-fixnum))))
     (call-as-owner %self
