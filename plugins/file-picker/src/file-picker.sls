@@ -170,21 +170,19 @@
 
 (define (%no-line path) (cons path (cons #f #f)))
 
-(define (%after-preview view) (void))
-
 (define (%read-recent-file)
   (let ([recent (files:recent-files)])
     (when (null? recent)
       (error 'file-picker:find-recent-file "the list is empty"))
     (layout:call-with-display-view
       (lambda (display-view)
-        (let-values ([(show end) (completion:location-preview display-view %after-preview)])
+        (let-values ([(show end) (completion:file-preview display-view)])
           (completion:read "Find recent file: "
             (list (completion:source
                     (job %existing-files (cons #t (%recent-items values recent)))
                     (in-order)
                     (category completion:file-category)
-                    (preview (lambda (path) (show (and path (%no-line path)))) (lambda (path) (end (and path (%no-line path)))))
+                    (preview show end)
                     (preview-delay (preview-delay))))
             file-name-history))))))
 
@@ -195,7 +193,7 @@
 (define (recent-files display-view)
   (unless (or (not display-view) (procedure? display-view))
     (assertion-violation 'file-picker:recent-files "neither a procedure nor #f" display-view))
-  (let-values ([(show end) (if display-view (completion:location-preview display-view %after-preview) (values #f #f))])
+  (let-values ([(show end) (if display-view (completion:location-preview display-view) (values #f #f))])
     (completion:source
       (job %existing-files (cons #f (%recent-items %no-line (remp files:buffer-visiting (files:recent-files)))))
       (in-order)

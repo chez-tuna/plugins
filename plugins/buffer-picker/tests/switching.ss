@@ -101,6 +101,22 @@
     (check-equal? '(cancelled) (completion-test/picking:quit!))
     (layout:delete-part! (layout:view-node right))))
 
+(test "buffer-picker:buffers given buffers offers those alone, in C-x b's order whatever the order given, the current one last only when given"
+  (only! "one" "two" "three")
+  (for-each (lambda (name) (layout:switch-to-buffer (buffers:find name))) '("one" "three" "two"))
+  (let ([given (lambda (names) (lambda (display-view) (buffer-picker:buffers display-view (map buffers:find names))))])
+    (with-sources (list (given '("one" "two" "three")))
+      (lambda ()
+        (test-user:press! "C-x b")
+        (check-equal? '("three" "one" "two") (completion-test/picking:choices))
+        (check-equal? '(cancelled) (completion-test/picking:quit!))))
+    (with-sources (list (given '("one" "three")))
+      (lambda ()
+        (test-user:press! "C-x b")
+        (check-equal? '("three" "one") (completion-test/picking:choices))
+        (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+  (check-raises assertion-violation? (buffer-picker:buffers #f (list "one"))))
+
 (test "C-x b leaves out a buffer whose name starts with a space, which its whole name typed still reaches"
   (only! "notes")
   (buffers:make " hidden" "h\n")

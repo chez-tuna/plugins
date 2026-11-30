@@ -76,6 +76,10 @@
     (list completion:buffer-category completion:name-category completion:identifier-category completion:command-category))
   (check-equal? (list completion:substring) (tables:ref completion:category-default-styles completion:location-category #f)))
 
+(test "file names relative to a folder are a category of their own: substring then partial by default, and the file actions"
+  (check-equal? (list completion:substring completion:partial) (tables:ref completion:category-default-styles completion:relative-file-category #f))
+  (check-equal? (list completion:file-action-keymap) (tables:ref completion:action-keymaps completion:relative-file-category #f)))
+
 (define fruits
   (completion:source (candidates (vector "apple" "apricot" "banana" "blueberry" "cherry" "Cranberry"))))
 

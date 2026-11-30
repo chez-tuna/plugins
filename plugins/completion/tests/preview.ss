@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (saved) (buffers) (layout) (minibuffer) (completion) (completion-list) (editing) (minibuffer-test reading))
+(import (tuna) (test) (test-user) (test-runner) (saved) (buffers) (views) (layout) (files) (minibuffer) (completion) (completion-list) (editing) (minibuffer-test reading))
 
 (saved:define-saved h '() list?)
 
@@ -69,3 +69,19 @@
     (check-raises (lambda (c) (equal? "not a list of ranges in the buffer" (condition-message c))) (completion:preview-place v b 1 '((1 1000))))
     (check-raises (lambda (c) (equal? "not a view" (condition-message c))) (completion:preview-place 'v b 1 '()))
     (buffers:kill! b)))
+
+(test "completion:file-preview previews a file named by its path, and the end puts the view back"
+  (let* ([path (string-append (getenv "HOME") "/previewed.txt")]
+         [v (layout:selected-view)]
+         [before (views:buffer v)])
+    (call-with-output-file path (lambda (p) (put-string p "previewed\n")) 'replace)
+    (saved:set! h '())
+    (let-values ([(show end) (completion:file-preview (lambda (b) v))])
+      (let ([r (minibuffer-test/reading:start!
+                 (lambda () (completion:read "? " (list (completion:source (candidates (vector (cons "previewed.txt" path))) (preview show end))) h)))])
+        (test-runner:wait-until (lambda () (equal? path (files:path (views:buffer v)))))
+        (check (views:previewing? v))
+        (test-user:press! "C-g")
+        (check-raises cancelled? (minibuffer-test/reading:result r))
+        (check (eq? before (views:buffer v)))))
+    (check-raises assertion-violation? (completion:file-preview 'view))))

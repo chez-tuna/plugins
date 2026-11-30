@@ -77,6 +77,17 @@
     (hooks:remove! minibuffer:prompt-ended count-end)
     (check-equal? 1 ended)))
 
+(test "a stop of the reading task ends its prompt once, which no handler sees"
+  (let* ([ended 0] [count-end (lambda (p) (set! ended (+ ended 1)))])
+    (hooks:add! minibuffer:prompt-ended count-end)
+    (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
+      (test-user:type! "x")
+      (stop-task (minibuffer-test/reading:task r))
+      (test-user:settle)
+      (check-equal? #f (minibuffer-test/reading:prompt)))
+    (hooks:remove! minibuffer:prompt-ended count-end)
+    (check-equal? 1 ended)))
+
 (test "C-g and ESC quit the prompt, from its client or another; the view selected before is selected again"
   (test-user:show! "notes|")
   (let ([other (test-user:open-client)] [name (selected-buffer-name)])

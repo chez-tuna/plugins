@@ -99,40 +99,23 @@
          (let loop ([i 0])
            (or (fx= i n) (and (char=? (string-ref s i) (string-ref part i)) (loop (fx+ i 1))))))))
 
-(define (%last-slash text before)
-  (let loop ([i (fx- before 1)])
-    (cond
-      [(fx< i 0) #f]
-      [(char=? (string-ref text i) #\/) i]
-      [else (loop (fx- i 1))])))
-
 (define (%mention-receiver emit root folder)
   (let ([under (and (%starts-with? folder root) (substring folder (string-length root) (string-length folder)))]
-        [seen (make-hashtable string-hash string=?)])
-    ;; A folder is seen only with every folder above it, so the walk up
-    ;; ends at the first one seen.
-    (define (add-folders text slash found)
-      (let ([shown (substring text 0 (fx+ slash 1))])
-        (if (hashtable-contains? seen shown)
-            found
-            (let ([above (%last-slash text slash)])
-              (hashtable-set! seen shown #t)
-              (cons (cons shown (string-append folder shown))
-                    (if above (add-folders text above found) found))))))
+        [folders (projects:make-folder-collector)])
     (lambda (files)
       (cond
         [(eof-object? files) (emit 'done)]
         [under
-         (let ([found '()])
-           (vector-for-each
-             (lambda (path)
-               (when (%starts-with? path under)
-                 (let* ([text (if (string=? under "") path (substring path (string-length under) (string-length path)))]
-                        [slash (%last-slash text (string-length text))])
-                   (set! found (cons (cons text (string-append root path))
-                                     (if slash (add-folders text slash found) found))))))
-             files)
-           (unless (null? found) (emit (list->vector (reverse found)))))]))))
+         (let ([texts (fold-right
+                        (lambda (path acc)
+                          (if (%starts-with? path under)
+                              (cons (substring path (string-length under) (string-length path)) acc)
+                              acc))
+                        '() (vector->list files))])
+           (unless (null? texts)
+             (emit (list->vector
+                     (map (lambda (text) (cons text (string-append folder text)))
+                          (append texts (vector->list (folders (list->vector texts)))))))))]))))
 
 (define (%mention-stream folder)
   (lambda (emit)
@@ -163,7 +146,7 @@
                 (completion:region (fx+ start 1) (%word-end doc point (chat:prompt-end c))
                   (list (completion:source
                           (stream (%mention-stream (%with-slash (chat:folder-for b))))
-                          (category completion:file-category)))))))))
+                          (category completion:relative-file-category)))))))))
 
 (define (%command-choices c)
   (list->vector (map (lambda (command) (cons (string-append "/" (car command)) command)) (chat:commands c))))

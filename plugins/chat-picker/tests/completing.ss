@@ -23,6 +23,7 @@
   (chat-picker-test/picking:settled)
   (check-equal? '("lib/" "README" ".hidden/" "lib/a.txt" "lib/deep/" ".gitignore" ".hidden/secret" "lib/deep/b.txt" ".hidden/deep.txt")
                 (chat-picker-test/picking:texts))
+  (check-equal? (list completion:relative-file-category) (completion:session-categories (chat-picker-test/picking:session)))
   (let ([s (chat-picker-test/picking:session)])
     (test-user:type! "l/")
     (chat-picker-test/picking:settled)

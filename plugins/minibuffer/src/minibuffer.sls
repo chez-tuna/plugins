@@ -462,18 +462,26 @@
      (check-main-thread 'minibuffer:read)
      (unless (current-task)
        (assertion-violation 'minibuffer:read "not in a task"))
-     (let ([p (make-prompt (fx+ 1 (fold-left (lambda (m p) (fxmax m (prompt-depth p))) 0 prompts))
-                           (current-task) h default #f #f '() #f 0 #f #f #f #f #f #f #f entries #f)])
-       (guard (c [#t (end-prompt! p) (raise c)])
-         (start-prompt! p question)
-         (%run-setups! p)
-         (prompt-started p)
-         (let ([v (web:suspend-for-input
-                    (lambda (resume)
-                      (let ([answer (prompt-answer p)])
-                        (if answer (resume answer) (prompt-resume-set! p resume)))))])
-           (end-prompt! p)
-           (give v (prompt-chosen p)))))]))
+     (let* ([t (current-task)]
+            [p (make-prompt (fx+ 1 (fold-left (lambda (m p) (fxmax m (prompt-depth p))) 0 prompts))
+                            t h default #f #f '() #f 0 #f #f #f #f #f #f #f entries #f)])
+       ;; A stop reaches no handler, so the prompt ends in a winder; the
+       ;; winder also runs at the read's own pause, where it must stay.
+       (dynamic-wind
+         void
+         (lambda ()
+           (start-prompt! p question)
+           (%run-setups! p)
+           (prompt-started p)
+           (let ([v (web:suspend-for-input
+                      (lambda (resume)
+                        (let ([answer (prompt-answer p)])
+                          (if answer (resume answer) (prompt-resume-set! p resume)))))])
+             (end-prompt! p)
+             (give v (prompt-chosen p))))
+         (lambda ()
+           (unless (memq (task-state t) '(paused woken))
+             (end-prompt! p)))))]))
 
 (define read
   (case-lambda

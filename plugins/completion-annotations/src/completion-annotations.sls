@@ -103,5 +103,6 @@
 (tables:set! completion:annotators completion:command-category command)
 (tables:set! completion:annotators completion:buffer-category buffer)
 (tables:set! completion:annotators completion:file-category file)
+(tables:set! completion:annotators completion:relative-file-category file)
 (tables:set! completion:annotators completion:name-category kind)
 (tables:set! completion:annotators completion:identifier-category kind)

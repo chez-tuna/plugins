@@ -77,6 +77,8 @@
 
 (define-category file-category "File names, valued by the whole path.")
 
+(define-category relative-file-category "File names relative to a folder, such as a project's root, valued by the whole path.")
+
 (define-category location-category "Lines of files, valued by a location: a path, a line number and a column, as (path line . column); a line of #f names the file where it opens.")
 
 (define-category name-category "Scheme names exported by Tuna's libraries and Chez's, valued by the exported name.")
@@ -1501,11 +1503,17 @@
 
 ;; A visit pauses its task, and show runs inside the session's selection
 ;; update, so it must not pause.
-(define (location-preview view-of shown)
-  (unless (procedure? view-of)
-    (assertion-violation 'completion:location-preview "not a procedure" view-of))
-  (unless (procedure? shown)
-    (assertion-violation 'completion:location-preview "not a procedure" shown))
+(define location-preview
+  (case-lambda
+    [(view-of) (location-preview view-of (lambda (view) (void)))]
+    [(view-of shown)
+     (unless (procedure? view-of)
+       (assertion-violation 'completion:location-preview "not a procedure" view-of))
+     (unless (procedure? shown)
+       (assertion-violation 'completion:location-preview "not a procedure" shown))
+     (%location-preview view-of shown)]))
+
+(define (%location-preview view-of shown)
   (let ([newest 0] [ended? #f] [chosen-path #f] [opened '()] [view #f] [buffer #f] [point #f])
     ;; Previewing the view's own buffer is no buffer preview, so its point
     ;; is put back by hand.
@@ -1554,6 +1562,13 @@
       (restore!)
       (kill-opened! chosen-path))
     (values show end)))
+
+(define (file-preview view-of)
+  (unless (procedure? view-of)
+    (assertion-violation 'completion:file-preview "not a procedure" view-of))
+  (let-values ([(show end) (location-preview view-of)])
+    (values (lambda (path) (show (and path (cons path (cons #f #f)))))
+            (lambda (path) (end (and path (cons path (cons #f #f))))))))
 
 (define (selected s)
   (check-session 'completion:selected s)
@@ -2246,6 +2261,10 @@
 (tables:set! any-order-dispatch #\$ %dispatch-ends)
 (tables:set! category-default-styles buffer-category (list prefix substring))
 (tables:set! category-default-styles location-category (list substring))
+;; A name relative to a folder is typed from anywhere in it, not from its
+;; start, as Emacs's project-file category matches by substring before
+;; completion-styles, whose partial-completion takes l/d for lib/deep.
+(tables:set! category-default-styles relative-file-category (list substring partial))
 (tables:set! category-default-styles name-category (list prefix substring))
 (tables:set! category-default-styles identifier-category (list prefix substring))
 ;; Every command's name starts with its plugin's name, so matching only at
@@ -2254,6 +2273,7 @@
 (tables:set! action-keymaps buffer-category (list buffer-action-keymap))
 (tables:set! action-keymaps command-category (list command-action-keymap))
 (tables:set! action-keymaps file-category (list file-action-keymap))
+(tables:set! action-keymaps relative-file-category (list file-action-keymap))
 (tables:set! action-keymaps location-category (list location-action-keymap))
 (tables:set! action-keymaps name-category (list name-action-keymap identifier-action-keymap))
 (tables:set! action-keymaps identifier-category (list identifier-action-keymap))

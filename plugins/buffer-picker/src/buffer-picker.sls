@@ -6,28 +6,36 @@
 (define (%current-buffer)
   (let ([v (views:current)]) (and v (views:buffer v))))
 
-(define (buffers display-view)
-  (unless (or (not display-view) (procedure? display-view))
-    (assertion-violation 'buffer-picker:buffers "neither a procedure nor #f" display-view))
-  (let* ([current (%current-buffer)] [shown #f]
-         [live (remp (lambda (b) (or (eq? b current) (buffers:internal-name? (buffers:name b)))) (buffers:all))]
-         [on-screen (map views:buffer (layout:views))]
-         [ordered (append (remp (lambda (b) (memq b on-screen)) live)
-                          (filter (lambda (b) (memq b on-screen)) live)
-                          (if (and current (not (buffers:internal-name? (buffers:name current))))
-                              (list current)
-                              '()))])
-    (completion:source
-      (candidates (list->vector (map (lambda (b) (cons (buffers:name b) b)) ordered)))
-      (in-order)
-      (title "Buffers")
-      (narrow #\b)
-      (category completion:buffer-category)
-      (preview (and display-view (lambda (b)
-                                   (cond
-                                     [b (set! shown (display-view b)) (views:preview-buffer! shown b)]
-                                     [shown (views:end-preview! shown)])))
-               (and display-view (lambda (chosen) (when shown (views:end-preview! shown))))))))
+(define buffers
+  (case-lambda
+    [(display-view) (buffers display-view (buffers:all))]
+    [(display-view offered)
+     (unless (or (not display-view) (procedure? display-view))
+       (assertion-violation 'buffer-picker:buffers "neither a procedure nor #f" display-view))
+     (unless (and (list? offered) (for-all buffers:buffer? offered))
+       (assertion-violation 'buffer-picker:buffers "not a list of buffers" offered))
+     (let* ([current (%current-buffer)] [shown #f]
+            [given (let ([t (make-eq-hashtable)]) (for-each (lambda (b) (eq-hashtable-set! t b #t)) offered) t)]
+            [live (filter (lambda (b)
+                            (and (eq-hashtable-contains? given b) (not (eq? b current)) (not (buffers:internal-name? (buffers:name b)))))
+                          (buffers:all))]
+            [on-screen (map views:buffer (layout:views))]
+            [ordered (append (remp (lambda (b) (memq b on-screen)) live)
+                             (filter (lambda (b) (memq b on-screen)) live)
+                             (if (and current (eq-hashtable-contains? given current) (not (buffers:internal-name? (buffers:name current))))
+                                 (list current)
+                                 '()))])
+       (completion:source
+         (candidates (list->vector (map (lambda (b) (cons (buffers:name b) b)) ordered)))
+         (in-order)
+         (title "Buffers")
+         (narrow #\b)
+         (category completion:buffer-category)
+         (preview (and display-view (lambda (b)
+                                      (cond
+                                        [b (set! shown (display-view b)) (views:preview-buffer! shown b)]
+                                        [shown (views:end-preview! shown)])))
+                  (and display-view (lambda (chosen) (when shown (views:end-preview! shown)))))))]))
 
 (options:define-option sources (list (lambda (display-view) (buffers #f))) (lambda (v) (and (list? v) (for-all procedure? v)))
   "Procedures called by buffer-picker:switch-to-buffer, each returning a source, with the procedure layout:call-with-display-view gives, of a buffer, that returns the view the switch shows it in; buffer-picker:buffers given it previews there.")

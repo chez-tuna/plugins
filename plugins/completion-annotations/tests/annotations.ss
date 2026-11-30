@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (commands) (keys) (buffers) (files) (faces) (completion) (completion-list)
+(import (tuna) (test) (test-user) (tables) (commands) (keys) (buffers) (files) (faces) (completion) (completion-list)
         (completion-annotations) (completion-test sessions) (minibuffer-test reading) (completion-annotations-test gestures))
 
 (define (quit! r)
@@ -72,3 +72,7 @@
         (check-equal? (list (list "car" (cons faces:shadow "procedure")) (list "x") (list "y")) (annotations))
         (quit! r)))
     (list completion:name-category completion:identifier-category)))
+
+(test "a file named relative to a folder is annotated as a file is"
+  (check (eq? (tables:ref completion:annotators completion:file-category #f)
+              (tables:ref completion:annotators completion:relative-file-category #f))))
