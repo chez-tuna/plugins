@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (tables) (options) (buffers) (views) (layout) (modes) (commands)
-        (files) (processes) (runs) (command-picker) (shell-commands) (shell-commands-test) (minibuffer-test screen))
+        (files) (processes) (runs) (next-error) (compilation-errors) (command-picker) (shell-commands) (shell-commands-test) (minibuffer-test screen))
 
 (define run shell-commands-test:run)
 
@@ -187,3 +187,9 @@
     (ended (compilation))
     (check (buffers:modified? notes)))
   (advice-add! shell-commands:save-buffers count-save))
+
+(test "compile's buffers read errors, as their mode derives from compilation-errors:mode; M-&'s do not"
+  (check (modes:derived? shell-commands:compilation-mode compilation-errors:mode))
+  (check (not (modes:derived? shell-commands:shell-command-mode compilation-errors:mode)))
+  (check (procedure? (buffers:with-buffer (compilation) (next-error:function))))
+  (check (not (buffers:with-buffer (buffers:find "*Async Shell Command*") (next-error:function)))))

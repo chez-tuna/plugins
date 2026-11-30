@@ -1,3 +1,3 @@
 # next-error
 
-What moving through a list of places tells the user, so every list that has a next and a previous place says it one way.
+Moves through the last list of places used, `M-g n` and `M-g p`, shows every list's reached place one way, and says each move one way.

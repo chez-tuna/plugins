@@ -1,5 +1,5 @@
 #!tuna
-(import (runs) (processes) (minibuffer) (ask) (files) (layout) (views) (editing) (kill-ring) (buffers) (document)
+(import (runs) (compilation-errors) (processes) (minibuffer) (ask) (files) (layout) (views) (editing) (kill-ring) (buffers) (document)
         (modes) (commands) (keys) (completion) (hooks) (options) (tables) (saved))
 
 (options:define-option compile-command "make -k " string?
@@ -20,7 +20,7 @@
   "Called in each buffer that turns on shell-commands:compilation-mode or a mode derived from it.")
 
 (modes:define-major-mode compilation-mode
-  (parent runs:mode)
+  (parent compilation-errors:mode)
   (lighter "Compilation")
   (keymap compilation-keymap)
   (hook compilation-mode-hook)
@@ -103,6 +103,20 @@
             (runs:start-for-user name line
               (if (and target (runs:run-buffer? target)) (runs:options target) (%here))
               compilation-mode))))))
+
+(define (%compilation-buffer? b)
+  (and (runs:run-buffer? b) (modes:derived? (modes:major-mode b) compilation-errors:mode)))
+
+(commands:define-command (kill-compilation)
+  "Stops the run in the current buffer when its mode derives from compilation-errors:mode, else the build in the buffer shell-commands:compile-buffer-name names."
+  (let ([b (buffers:current)])
+    (runs:stop
+      (if (%compilation-buffer? b)
+          b
+          (let* ([name ((compile-buffer-name))] [named (buffers:find name)])
+            (unless (and named (%compilation-buffer? named))
+              (error 'shell-commands:kill-compilation (format "~a holds no build" name)))
+            named)))))
 
 (define (%output-root-line b)
   (let ([root (document:token (buffers:document b) 0)])

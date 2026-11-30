@@ -1,6 +1,6 @@
 #!tuna
 (import (search) (isearch) (buffers) (document) (jobs) (views) (layout) (keys) (commands) (modes) (minibuffer)
-        (jump-history) (next-error) (pulse) (ask) (faces) (web) (haml) (hooks) (options) (tables) (saved))
+        (next-error) (ask) (faces) (web) (haml) (hooks) (options) (tables) (saved))
 
 (options:define-option context-lines 0 fixnum?
   "How many lines around each match occur:occur lists without a prefix argument; a negative number lists that many before only.")
@@ -416,37 +416,18 @@
 (define (%match-start e)
   (buffers:anchor-position (if (pair? (%entry-matches e)) (car (car (%entry-matches e))) (%entry-line e))))
 
-;; A view split for the source records the source at the point it was
-;; shown at, so M-, always undoes the jump; a view that showed a buffer
-;; records that, as diagnostics-list does.
-(define (%visit! who view position select? highlight? record?)
+(define (%visit! who view position go highlight?)
   (let-values ([(l index e) (%target who view position)])
-    (let* ([source (%listing-source l)]
-           [before (map (lambda (v) (cons v (and (views:buffer v) (cons (views:buffer v) (views:point v))))) (layout:views))]
-           [target (layout:display-buffer source layout:display-in-other-view)])
-      (%listing-visited-set! l index)
-      (when select? (layout:select! target))
-      (when record?
-        (let ([left (assq target before)])
-          (if (and left (cdr left))
-              (jump-history:push! (cadr left) (cddr left))
-              (jump-history:push! source (views:point target)))))
-      (views:set-point! target (%match-start e))
-      (let ([ranges (if highlight?
-                        (map (lambda (m) (list (buffers:anchor-position (car m)) (buffers:anchor-position (cdr m)))) (%entry-matches e))
-                        '())])
-        ;; A show is a step, not a jump, so it marks without recentring,
-        ;; as Emacs's occur-mode-display-occurrence only moves point.
-        (if record?
-            (parameterize ([jump-history:place-ranges ranges])
-              (jump-history:after-jump target))
-            (pulse:highlight! target ranges)))
-      target)))
+    (%listing-visited-set! l index)
+    (go (views:buffer view) (%listing-source l) (%match-start e)
+        (if highlight?
+            (map (lambda (m) (list (buffers:anchor-position (car m)) (buffers:anchor-position (cdr m)))) (%entry-matches e))
+            '()))))
 
 (commands:define-command (goto-occurrence)
   "Shows the source of the line at point as pop-to-buffer does and selects its view, at the line's first match, which is highlighted."
   (let ([view (views:current)])
-    (%visit! 'occur:goto-occurrence view (views:point view) #t #t #t)))
+    (%visit! 'occur:goto-occurrence view (views:point view) next-error:visit-locus #t)))
 
 (commands:define-command (mouse-goto-occurrence [event (keys:command-event)])
   "As occur:goto-occurrence, for the listed line clicked, after selecting its view."
@@ -455,17 +436,17 @@
   (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [p (views:posn-point posn)])
     (unless (and view p) (error 'occur:mouse-goto-occurrence "No occurrence on this line"))
     (layout:select! view)
-    (%visit! 'occur:mouse-goto-occurrence view p #t #t #t)))
+    (%visit! 'occur:mouse-goto-occurrence view p next-error:visit-locus #t)))
 
 (commands:define-command (goto-occurrence-other-view)
   "Shows the source of the line at point in a view other than *Occur*'s and selects it, at the line's first match."
   (let ([view (views:current)])
-    (%visit! 'occur:goto-occurrence-other-view view (views:point view) #t #f #t)))
+    (%visit! 'occur:goto-occurrence-other-view view (views:point view) next-error:visit-locus #f)))
 
 (commands:define-command (display-occurrence)
   "Shows the line's first match in another view, highlighted, and keeps *Occur* selected."
   (let ([view (views:current)])
-    (%visit! 'occur:display-occurrence view (views:point view) #f #t #f)))
+    (%visit! 'occur:display-occurrence view (views:point view) next-error:show-locus #t)))
 
 (define (%match-ends b)
   (map cadr (buffers:spans (buffers:layer b %matches) 0 (%end-of b))))
@@ -492,27 +473,34 @@
   "Moves point to the end of the nth previous match listed; forward for a negative n."
   (%move! 'occur:previous (- n)))
 
-(define (%step! who n)
-  (let* ([view (views:current)] [b (views:buffer view)] [doc (buffers:document b)] [point (views:point view)]
+(define (%step! who view n from go)
+  (let* ([b (views:buffer view)] [doc (buffers:document b)] [point (views:point view)]
          [line (document:line doc point)]
          [last (document:line doc (fx- (document:length doc) 1))]
-         [from (cond
-                 [(< n 0) (document:line-start doc line)]
-                 [(fx< line last) (fx- (document:line-start doc (fx+ line 1)) 1)]
-                 [else (%end-of b)])]
-         [p (%find-match b from n)])
+         [p (cond
+              [(eq? from (next-error:from start)) (%find-match b 0 n)]
+              [(= n 0) point]
+              [(< n 0) (%find-match b (document:line-start doc line) n)]
+              [(fx< line last) (%find-match b (fx- (document:line-start doc (fx+ line 1)) 1) n)]
+              [else (%find-match b (%end-of b) n)])])
     (unless p (error who "No more matches"))
     (views:set-point! view p)
-    (%visit! who view p #f #t #f)
-    (next-error:tell-locus b n)))
+    (%visit! who view p go #t)))
 
 (commands:define-command (show-next [n (commands:prefix-number)])
   "Moves n matches forward from the line's end and shows that match's line in another view, highlighted; *Occur* stays selected."
-  (%step! 'occur:show-next n))
+  (let ([view (views:current)])
+    (%step! 'occur:show-next view n (next-error:from point) next-error:show-locus)
+    (next-error:tell-locus (views:buffer view) n)))
 
 (commands:define-command (show-previous [n (commands:prefix-number)])
   "As occur:show-next, backward from the line's start."
-  (%step! 'occur:show-previous (- n)))
+  (let ([view (views:current)])
+    (%step! 'occur:show-previous view (- n) (next-error:from point) next-error:show-locus)
+    (next-error:tell-locus (views:buffer view) (- n))))
+
+(define (next-error-function view n from)
+  (%step! 'occur:next-error-function view n from next-error:visit-locus))
 
 (commands:define-command (rename-buffer [unique? (commands:prefix-argument)])
   "Renames *Occur* after its source, so the next occur:occur makes a new one; with UNIQUE?, a name not in use."
@@ -563,11 +551,13 @@
                 (views:set-point! shown (+ at (string-length inserted)))
                 (views:scroll-to! shown (views:point shown) (views:align center))))))))))
 
-(define (%set-revert) (options:set-local! buffers:revert-function refresh))
+(define (%set-local-options)
+  (options:set-local! buffers:revert-function refresh next-error:function next-error-function))
 
 (define (%as-occur-mode) (mode-hook))
 
-(hooks:add! mode-hook %set-revert)
+(hooks:add! mode-hook %set-local-options)
+(hooks:add! listed next-error:select-buffer)
 (hooks:add! edit-mode-hook %as-occur-mode -100)
 (hooks:add! buffers:after-edit %mirror!)
 (keys:bind! keys:global "M-s o" occur)

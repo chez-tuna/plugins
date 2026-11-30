@@ -1,5 +1,5 @@
 #!tuna
-(import (diagnostics) (jump-history) (next-error) (pulse) (status-line) (ui) (projects) (files) (buffers) (document) (views)
+(import (diagnostics) (next-error) (status-line) (ui) (projects) (files) (buffers) (document) (views)
         (layout) (editing) (modes) (commands) (keys) (faces) (haml) (hooks) (options) (tables))
 
 (define-record-type %list
@@ -65,7 +65,7 @@
     (%list-rows-set! l rows)
     (ui:set-rows! b node (vector-length rows)
       (lambda (i) (%draw-row target (vector-ref rows i)))
-      (lambda (i) (%go! (vector-ref rows i) #t)))
+      (lambda (i) (%go! b (vector-ref rows i) next-error:visit-locus)))
     (for-each
       (lambda (k)
         (let ([i (and (cdr k) (%index-of rows (cdr k)))])
@@ -90,25 +90,9 @@
                              chars))
         start)))
 
-;; jump-history:push! records in the selected view's history, so the
-;; place is recorded once the view it was left in is selected.
-(define (%go! d select?)
-  (let* ([b (or (diagnostics:diagnostic-buffer d) (files:visit (diagnostics:diagnostic-path d)))]
-         [before (map (lambda (v) (cons v (and (views:buffer v) (cons (views:buffer v) (views:point v))))) (layout:views))]
-         [view (layout:display-buffer b layout:display-in-other-view)]
-         [start (%position-of d b)])
-    (when select?
-      (layout:select! view)
-      (let ([left (assq view before)])
-        (when (and left (cdr left)) (jump-history:push! (cadr left) (cddr left)))))
-    (views:set-point! view start)
-    (let ([ranges (list (list start (%end-of d b start)))])
-      ;; Showing a row's diagnostic is a step, not a jump, so it marks
-      ;; without recentring, as Flymake's flymake-show-diagnostic does.
-      (if select?
-          (parameterize ([jump-history:place-ranges ranges])
-            (jump-history:after-jump view))
-          (pulse:highlight! view ranges)))))
+(define (%go! lb d go)
+  (let* ([b (or (diagnostics:diagnostic-buffer d) (files:visit (diagnostics:diagnostic-path d)))] [start (%position-of d b)])
+    (go lb b start (list (list start (%end-of d b start))))))
 
 ;; A diagnostic of a file no buffer visited has no end in the buffer, so
 ;; its line's end serves, as Flymake's does.
@@ -121,8 +105,8 @@
               (fx- (document:line-start doc (fx+ line 1)) 1)
               (document:length doc))))))
 
-(define (%selected who)
-  (let* ([view (views:current)] [b (views:buffer view)] [l (eq-hashtable-ref %lists b #f)]
+(define (%selected who view)
+  (let* ([b (views:buffer view)] [l (eq-hashtable-ref %lists b #f)]
          [i (and l (ui:selected-row (%list-node b) view))])
     (unless (and i (fx< i (vector-length (%list-rows l))))
       (error who "Nothing at point"))
@@ -130,11 +114,13 @@
 
 (commands:define-command (go-to-diagnostic)
   "Goes to the selected row's diagnostic in another view, recording the place that view leaves."
-  (%go! (%selected 'diagnostics-list:go-to-diagnostic) #t))
+  (let ([view (views:current)])
+    (%go! (views:buffer view) (%selected 'diagnostics-list:go-to-diagnostic view) next-error:visit-locus)))
 
 (commands:define-command (show-diagnostic)
   "Shows the selected row's diagnostic in another view, staying in the list."
-  (%go! (%selected 'diagnostics-list:show-diagnostic) #f))
+  (let ([view (views:current)])
+    (%go! (views:buffer view) (%selected 'diagnostics-list:show-diagnostic view) next-error:show-locus)))
 
 (commands:define-command (mouse-go-to-diagnostic [event (keys:command-event)])
   "Goes to the diagnostic of the row clicked, as diagnostics-list:go-to-diagnostic does, after selecting the list's view and that row."
@@ -145,19 +131,30 @@
       (error 'diagnostics-list:mouse-go-to-diagnostic "Nothing at point"))
     (layout:select! view)
     (views:set-point! view p)
-    (%go! (%selected 'diagnostics-list:mouse-go-to-diagnostic) #t)))
+    (%go! (views:buffer view) (%selected 'diagnostics-list:mouse-go-to-diagnostic view) next-error:visit-locus)))
 
 (commands:define-command (next-diagnostic [n (commands:prefix-number)])
   "Selects the row N after the selected one and shows its diagnostic."
   (ui:next-row n)
-  (%go! (%selected 'diagnostics-list:next-diagnostic) #f)
-  (next-error:tell-locus (views:buffer (views:current)) n))
+  (let ([view (views:current)])
+    (%go! (views:buffer view) (%selected 'diagnostics-list:next-diagnostic view) next-error:show-locus)
+    (next-error:tell-locus (views:buffer view) n)))
 
 (commands:define-command (previous-diagnostic [n (commands:prefix-number)])
   "Selects the row N before the selected one and shows its diagnostic."
   (ui:previous-row n)
-  (%go! (%selected 'diagnostics-list:previous-diagnostic) #f)
-  (next-error:tell-locus (views:buffer (views:current)) (fx- 0 n)))
+  (let ([view (views:current)])
+    (%go! (views:buffer view) (%selected 'diagnostics-list:previous-diagnostic view) next-error:show-locus)
+    (next-error:tell-locus (views:buffer view) (fx- 0 n))))
+
+(define (next-error-function view n from)
+  (let* ([lb (views:buffer view)]
+         [node (%list-node lb)]
+         [count (vector-length (%list-rows (eq-hashtable-ref %lists lb #f)))]
+         [at (if (eq? from (next-error:from start)) -1 (or (ui:selected-row node view) -1))])
+    (when (fx> count 0)
+      (ui:select-row! node view (fxmax 0 (fxmin (fx- count 1) (+ at n)))))
+    (%go! lb (%selected 'diagnostics-list:next-error-function view) next-error:visit-locus)))
 
 (define (%list-buffer name target)
   (let ([found (exists (lambda (b) (and (equal? (%list-target (eq-hashtable-ref %lists b #f)) target) b))
@@ -173,6 +170,7 @@
     (error 'diagnostics-list:show-buffer-diagnostics "Diagnostics are off in this buffer"))
   (let ([lb (%list-buffer (string-append "*Diagnostics " (buffers:name b) "*") b)])
     (%fill! lb)
+    (next-error:select-buffer lb)
     (let ([view (layout:display-buffer lb)] [at (diagnostics:in b point)] [rows (%list-rows (eq-hashtable-ref %lists lb #f))])
       (ui:select-row! (%list-node lb) view (or (and (pair? at) (%index-of rows (car at))) 0)))))
 
@@ -187,6 +185,7 @@
       (error 'diagnostics-list:show-project-diagnostics "The buffer is in no project"))
     (let* ([root (projects:root project)] [lb (%list-buffer (string-append "*Diagnostics " root "*") root)])
       (%fill! lb)
+      (next-error:select-buffer lb)
       (layout:display-buffer lb))))
 
 (commands:define-command (refresh)
@@ -242,7 +241,8 @@
 
 (status-line:define-segment counts (show show-counts) (keymap %counts-keymap))
 
-(define (%set-local-options) (options:set-local! buffers:revert-function refresh))
+(define (%set-local-options)
+  (options:set-local! buffers:revert-function refresh next-error:function next-error-function))
 
 (hooks:add! mode-hook %set-local-options)
 (hooks:add! diagnostics:changed %follow-change)
