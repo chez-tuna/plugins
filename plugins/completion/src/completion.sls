@@ -1501,6 +1501,40 @@
     (when (and p (buffers:live? (car p)))
       (buffers:set-spans! (cdr p) 0 (document:length (buffers:document (car p))) '()))))
 
+;; Previewing the view's own buffer is no buffer preview, so its point is
+;; put back by hand, inside the text as it stands after the read's edits.
+(define (%restore-view! view buffer point)
+  (end-preview-place)
+  (views:end-preview! view)
+  (when (and (eq? (views:buffer view) buffer) (buffers:live? buffer))
+    (views:set-point! view (fxmin point (document:length (buffers:document buffer))))))
+
+(define buffer-place-preview
+  (case-lambda
+    [(view) (buffer-place-preview view (lambda (view ranges) (void)))]
+    [(view shown)
+     (unless (views:view? view) (assertion-violation 'completion:buffer-place-preview "not a view" view))
+     (unless (procedure? shown) (assertion-violation 'completion:buffer-place-preview "not a procedure" shown))
+     (%buffer-place-preview view shown)]))
+
+(define (%buffer-place-preview view shown)
+  (let ([buffer (views:buffer view)] [point (views:point view)] [ended? #f])
+    (values
+      (lambda (place)
+        (cond
+          [ended? (void)]
+          [(not place) (%restore-view! view buffer point)]
+          [else
+           (let ([b (car place)] [ranges (cddr place)])
+             (when (buffers:live? b)
+               (unless (eq? b (views:buffer view)) (views:preview-buffer! view b))
+               (preview-place view b (cadr place) ranges)
+               (shown view ranges)))]))
+      (lambda (chosen)
+        (unless ended?
+          (set! ended? #t)
+          (%restore-view! view buffer point))))))
+
 ;; A visit pauses its task, and show runs inside the session's selection
 ;; update, so it must not pause.
 (define location-preview
@@ -1515,14 +1549,8 @@
 
 (define (%location-preview view-of shown)
   (let ([newest 0] [ended? #f] [chosen-path #f] [opened '()] [view #f] [buffer #f] [point #f])
-    ;; Previewing the view's own buffer is no buffer preview, so its point
-    ;; is put back by hand.
     (define (restore!)
-      (end-preview-place)
-      (when view
-        (views:end-preview! view)
-        (when (and (eq? (views:buffer view) buffer) (buffers:live? buffer))
-          (views:set-point! view (fxmin point (document:length (buffers:document buffer)))))))
+      (if view (%restore-view! view buffer point) (end-preview-place)))
     ;; A buffer the user visited meanwhile is temporary no longer, and
     ;; stays.
     (define (kill-opened! keep)

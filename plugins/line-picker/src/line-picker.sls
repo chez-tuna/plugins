@@ -1,15 +1,17 @@
 #!tuna
 (import (minibuffer) (completion) (buffers) (commands) (document) (editing) (faces) (jobs) (jump-history) (keys)
-        (views) (search) (isearch) (web) (line-picker lines) (options) (tables) (saved))
+        (views) (search) (isearch) (web) (projects) (files) (line-picker lines) (options) (tables) (saved))
 
 (saved:define-saved line-history '() (lambda (v) (and (list? v) (for-all string? v))))
+
+(saved:define-saved lines-in-buffers-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
 (saved:define-saved goto-line-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
 (options:define-option start-from-top? #f boolean?
   "When true, M-s l lists lines from the first; otherwise from point's line, wrapping. C-u M-s l does the other for one read.")
 
-(completion:define-category line-category "Lines of the current buffer, valued by the line's start.")
+(completion:define-category line-category "Lines of buffers, each valued by its line's start in its source's buffer.")
 
 (jobs:define-worker (%split-lines input emit receive)
   (import (document) (line-picker lines))
@@ -29,13 +31,18 @@
             (emit-lines! first last)
             (emit-lines! 1 (fx- first 1)))))))
 
+(define (%preview view)
+  (completion:buffer-place-preview view
+    (lambda (view ranges)
+      (parameterize ([jump-history:place-ranges (and (pair? ranges) ranges)])
+        (jump-history:after-jump view)))))
+
 ;; A line whose candidate holds an atom's text maps characters to
 ;; positions one to one only before the atom, so its row draws plain and
 ;; the read lands at the leftmost match before the atom, or at the
 ;; line's start.
-(define (%line-source view from-top?)
-  (let* ([b (views:buffer view)] [doc (buffers:document b)] [version (buffers:version b)] [point (views:point view)]
-         [point-line (document:line doc point)] [atoms (buffers:atom-texts doc 0 (document:length doc))]
+(define (%line-source b atoms point-line from-top? title show end)
+  (let* ([doc (buffers:document b)] [version (buffers:version b)]
          [width (string-length (number->string (last-line doc)))] [chars (document:unit characters)])
     (define total (document:offset doc (document:length doc) chars))
     (define (position-after p n)
@@ -69,36 +76,32 @@
                          (let ([from (position-after p (car s))] [to (position-after p (cadr s))])
                            (if (or (not to) (and atom (fx< atom to))) acc (cons (list (now from) (now to)) acc))))
                        '() (list-sort (lambda (a b) (fx< (car a) (car b))) spans))])
-        (cons (if (null? ranges) (now p) (caar ranges)) ranges)))
-    (define (preview place)
-      (if place
-          (begin
-            (completion:preview-place view b (car place) (cdr place))
-            (parameterize ([jump-history:place-ranges (and (pair? (cdr place)) (cdr place))])
-              (jump-history:after-jump view)))
-          (begin
-            (completion:end-preview-place)
-            (views:set-point! view point))))
-    (when (no-lines? doc atoms)
-      (error 'line-picker:line "No lines"))
+        (cons* b (if (null? ranges) (now p) (caar ranges)) ranges)))
     (completion:source
       (job %split-lines (list doc atoms point-line from-top?))
       (in-order)
+      (title title)
       (category line-category)
       (faces faces)
       (prefix prefix)
       (lookup lookup)
-      (preview preview (lambda (chosen) (preview #f))))))
+      (preview show end))))
 
 (define (%read-line)
   (let* ([from-top? (if (commands:prefix-argument) (not (start-from-top?)) (start-from-top?))]
-         [source (%line-source (views:current) from-top?)]
+         [view (views:current)] [b (views:buffer view)] [doc (buffers:document b)]
+         [atoms (buffers:atom-texts doc 0 (document:length doc))]
          [search (isearch:current (web:current-client))]
          [initial (and search (search:query-text (isearch:search-query search)))])
+    (when (no-lines? doc atoms)
+      (error 'line-picker:line "No lines"))
     (when search (isearch:end! search))
-    (minibuffer:call-with-setup
-      (lambda (p) (when initial (minibuffer:set-input! p initial)))
-      (lambda () (completion:read-with-input-history (if from-top? "Go to line from top: " "Go to line: ") (list source) line-history)))))
+    (let-values ([(show end) (%preview view)])
+      (let ([source (%line-source b atoms (document:line doc (views:point view)) from-top? #f show end)])
+        (cdr (minibuffer:call-with-setup
+               (lambda (p) (when initial (minibuffer:set-input! p initial)))
+               (lambda () (completion:read-with-input-history (if from-top? "Go to line from top: " "Go to line: ")
+                                                              (list source) line-history))))))))
 
 (commands:define-command (line [place (%read-line)])
   "Moves point to PLACE, a pair of a position and the buffer ranges of the matches there, as M-s l reads it from the current buffer: the first match's start on the line chosen, or the line's start. Bound in isearch's keymap, it ends the search and starts the read with the search's text. Records the place point left in jump-history, then calls jump-history:after-jump with the matches as the place's ranges."
@@ -109,6 +112,45 @@
     (jump-history:push! (views:buffer view) left)
     (parameterize ([jump-history:place-ranges (and (pair? (cdr place)) (cdr place))])
       (jump-history:after-jump view))))
+
+;; A name starting with * is the program's own buffer, so it comes after
+;; the user's, as Consult sorts them.
+(define (%buffer-order a b)
+  (let ([x (buffers:name a)] [y (buffers:name b)])
+    (define (starred? name) (and (fx> (string-length name) 0) (char=? (string-ref name 0) #\*)))
+    (if (eq? (starred? x) (starred? y)) (string<? x y) (not (starred? x)))))
+
+(define (%searched-buffers current all?)
+  (let* ([project (and (not all?) (projects:find (files:directory current)))]
+         [shown (filter (lambda (b) (not (buffers:internal-name? (buffers:name b))))
+                        (if project (projects:buffers project) (buffers:all)))]
+         [sorted (list-sort %buffer-order shown)])
+    (values (if (memq current sorted) (cons current (remq current sorted)) sorted) project)))
+
+(define (%read-line-in-buffers)
+  (let* ([view (views:current)] [search (isearch:current (web:current-client))]
+         [initial (and search (search:query-text (isearch:search-query search)))])
+    (let-values ([(taken project) (%searched-buffers (views:buffer view) (and (commands:prefix-argument) #t))])
+      (when search (isearch:end! search))
+      (let-values ([(show end) (%preview view)])
+        (let ([sources (map (lambda (b)
+                              (let ([doc (buffers:document b)])
+                                (%line-source b (buffers:atom-texts doc 0 (document:length doc)) 0 #t (buffers:name b) show end)))
+                            taken)]
+              [n (length taken)])
+          (minibuffer:call-with-setup
+            (lambda (p) (when initial (minibuffer:set-input! p initial)))
+            (lambda ()
+              (completion:read-with-input-history
+                (format "Go to line (~a buffer~a~a): " n (if (fx= n 1) "" "s")
+                        (if project (string-append ", Project " (projects:name project)) ""))
+                sources lines-in-buffers-history))))))))
+
+(commands:define-command (lines-in-buffers [place (%read-line-in-buffers)])
+  "Goes to PLACE, a pair of a buffer and a pair of a position in it and the ranges of the matches there, as M-s L reads it from the lines of the current buffer's project's buffers, or of every buffer with C-u or outside a project: the first match's start on the line chosen, or the line's start. Goes there with jump-history:jump-to. Bound in isearch's keymap, it ends the search and starts the read with the search's text."
+  (unless (and (pair? place) (buffers:buffer? (car place)) (pair? (cdr place)) (fixnum? (cadr place)))
+    (assertion-violation 'line-picker:lines-in-buffers "not a buffer and a place in it" place))
+  (jump-history:jump-to (car place) (cadr place) (and (pair? (cddr place)) (cddr place))))
 
 (define (%digits text)
   (and (not (string=? text "")) (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list text)) (string->number text 10)))
@@ -154,6 +196,8 @@
 
 (tables:set! completion:category-default-styles line-category (list completion:substring))
 (keys:bind! keys:global "M-s l" line)
+(keys:bind! keys:global "M-s L" lines-in-buffers)
 (keys:bind! keys:global "M-g g" goto-line)
 (keys:bind! keys:global "M-g M-g" goto-line)
 (keys:bind! isearch:keymap "M-s l" line)
+(keys:bind! isearch:keymap "M-s L" lines-in-buffers)

@@ -61,27 +61,14 @@
   (let ([k (tables:ref outline:kinds kind #f)]) (and k (outline:kind-face k))))
 
 (define (%preview view)
-  (let ([buffer (views:buffer view)] [point (views:point view)] [ended? #f])
-    (define (restore!)
-      (completion:end-preview-place)
-      (views:end-preview! view)
-      (when (and (eq? (views:buffer view) buffer) (buffers:live? buffer))
-        (views:set-point! view point)))
+  (let-values ([(show end) (completion:buffer-place-preview view (lambda (view ranges) (jump-history:after-jump view)))])
     (values
       (lambda (choice)
-        (cond
-          [ended? (void)]
-          [(not choice) (restore!)]
-          [else
-           (let* ([o (car choice)] [b (outline:buffer o)] [at (outline:map o (outline:entry-point (cdr choice)))])
-             (when (and at (buffers:live? b))
-               (unless (eq? b (views:buffer view)) (views:preview-buffer! view b))
-               (completion:preview-place view b at '())
-               (jump-history:after-jump view)))]))
-      (lambda (choice)
-        (unless ended?
-          (set! ended? #t)
-          (restore!))))))
+        (if choice
+            (let ([at (outline:map (car choice) (outline:entry-point (cdr choice)))])
+              (when at (show (list (outline:buffer (car choice)) at))))
+            (show #f)))
+      end)))
 
 (define-record-type %group
   (sealed #t)

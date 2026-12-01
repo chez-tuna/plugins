@@ -239,6 +239,11 @@
     (check-raises (raised? 'document:text-position "not the position of an atom in the range, after the one before" '(2))
       (document:text-position doc 0 '((2 . "x")) 0 (document:unit characters)))))
 
+(test "text-position counts a raw byte as the one byte it is in the document, whatever its text"
+  (let ([doc (document:from-utf8 (bytevector #x61 #xff #x62 #x0a))])
+    (check-equal? '(0 1 1 1 2 3 4)
+                  (map (lambda (o) (document:text-position doc 0 '((1 . "\xFFFD;")) o (document:unit bytes))) '(0 1 2 3 4 5 6)))))
+
 (test "a grapheme cluster may end at the ends, next to a node, and between characters as UAX #29 says"
   (let ([doc (document:from-datum "e\x301;x" '(p () "y") "\r\n")])
     (check-equal? '(#t #f #t #t #t #t #t #f #t)

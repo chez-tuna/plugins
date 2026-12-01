@@ -1,6 +1,6 @@
 #!tuna
-(import (projects) (shell-commands) (command-picker) (buffer-picker) (status-line) (completion) (files) (buffers)
-        (views) (layout) (commands) (keys) (options) (tables) (saved))
+(import (projects) (shell-commands) (command-picker) (buffer-picker) (status-line) (replace) (search) (completion) (files)
+        (buffers) (views) (layout) (web) (commands) (keys) (options) (tables) (saved))
 
 (tables:define-table keymap "The project commands, bound to C-x p.")
 
@@ -135,6 +135,42 @@
   "Reads a command with M-x and runs it with PROJECT's root as the current buffer's folder."
   (%in-root 'project-commands:execute-extended-command project (lambda () (commands:run command-picker:execute-extended-command))))
 
+(define (%check-text who text)
+  (unless (string? text) (assertion-violation who "not a string" text)))
+
+;; The listing gives paths in no promised order, so they are gathered and
+;; sorted, as git lists Emacs's project-files. A stop passes every
+;; handler, so a winder stops the listing; it also runs at each pause of
+;; the task, which stops nothing.
+(define (%project-paths project)
+  (let ([root (projects:root project)] [found '()] [stop #f] [done? #f] [task (current-task)])
+    (dynamic-wind
+      void
+      (lambda ()
+        (suspend
+          (lambda (resume)
+            (set! stop
+              (call-as-owner %self
+                (lambda ()
+                  (projects:list-files project
+                    (lambda (paths)
+                      (if (eof-object? paths)
+                          (begin
+                            (set! done? #t)
+                            (resume (lambda () (map (lambda (path) (string-append root path)) (list-sort string<? found)))))
+                          (vector-for-each (lambda (path) (set! found (cons path found))) paths))))))))))
+      (lambda ()
+        (when (and stop (not done?) (not (memq (task-state task) '(paused woken))))
+          (stop))))))
+
+(commands:define-command (query-replace-regexp [(from to) (replace:read-pair "Query replace (regexp)" search:regexp)]
+                                               [project (%current-project)])
+  "Asks about each match of the regexp FROM in each of PROJECT's files that holds one, in the order of their paths, replacing it with TO, as replace:query-replace-in-files! asks."
+  (%check-text 'project-commands:query-replace-regexp from)
+  (%check-text 'project-commands:query-replace-regexp to)
+  (%check-project 'project-commands:query-replace-regexp project)
+  (replace:query-replace-in-files! (web:current-client) (replace:make-query from search:regexp) to (%project-paths project)))
+
 (define (show-project-path view)
   (unless (views:view? view)
     (assertion-violation 'project-commands:show-project-path "not a view" view))
@@ -157,3 +193,4 @@
 (keys:bind! keymap "x" execute-extended-command)
 (keys:bind! keymap "d" find-folder)
 (keys:bind! keymap "D" visit-root)
+(keys:bind! keymap "r" query-replace-regexp)

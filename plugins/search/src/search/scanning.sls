@@ -25,9 +25,9 @@
            (fx= (fx- last first) (fx- (document:offset doc last characters) (document:offset doc first characters)))
            first)))
 
-  ;; An atom counts as U+FFFC, as the document's byte offsets count it, so
-  ;; a subject with no atom reads the bytes in place; a vector, since a
-  ;; scan's job hands it back.
+  ;; An atom counts as the document's byte offsets count it, U+FFFC or its
+  ;; raw byte, so a subject with no atom reads the bytes in place; a vector,
+  ;; since a scan's job hands it back.
   (define (make-text doc from to)
     (let* ([base (document:offset doc from bytes)] [out (make-bytevector (fx- (document:offset doc to bytes) base))] [at 0])
       (document:for-each-utf8-chunk doc from to
@@ -95,11 +95,15 @@
                 (fx+ (subject-flat s) count)))))))
 
   (define (subject-offset s p)
-    (fold-left
-      (lambda (off a)
-        (if (fx< (car a) p) (fx+ off (fx- (bytevector-length (string->utf8 (cdr a))) 3)) off))
-      (fx- (document:offset (subject-doc s) p bytes) (subject-base s))
-      (subject-atoms s)))
+    (let ([doc (subject-doc s)])
+      (fold-left
+        (lambda (off a)
+          (if (fx< (car a) p)
+              (fx+ off (fx- (bytevector-length (string->utf8 (cdr a)))
+                            (fx- (document:offset doc (fx+ (car a) 1) bytes) (document:offset doc (car a) bytes))))
+              off))
+        (fx- (document:offset doc p bytes) (subject-base s))
+        (subject-atoms s))))
 
   ;; A match covers characters only, so its start goes after a run of
   ;; closings and openings and its end stays before one.

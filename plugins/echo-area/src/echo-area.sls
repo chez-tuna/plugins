@@ -98,9 +98,12 @@
 
   (define shown-spans '())
 
+  (define report-shown? #f)
+
   ;; Set first, so a cancel landing in the edit leaves a key to clear an
   ;; echo area that may show nothing, never a message no key clears.
   (define (show! text face ranges)
+    (set! report-shown? flushing?)
     (set! shown? (or shown? (not (string=? text ""))))
     (set! shown-spans '())
     (buffers:splice! echo-buffer 0 (document:length (buffers:document echo-buffer))
@@ -120,14 +123,15 @@
 
   (define-record-type echo
     (sealed #t)
-    (fields client (mutable echoing?) (mutable timer) (mutable left) (mutable covered?) (mutable presses)))
+    (fields client (mutable echoing?) (mutable timer) (mutable left) (mutable covered?) (mutable covered-prompt)
+            (mutable presses)))
 
   ;; Ephemeron, since each echo holds its client.
   (define echoes (make-ephemeron-eq-hashtable))
 
   (define (echo-for! client)
     (or (eq-hashtable-ref echoes client #f)
-        (let ([e (make-echo client #f #f #f #f 0)])
+        (let ([e (make-echo client #f #f #f #f #f 0)])
           (eq-hashtable-set! echoes client e)
           e)))
 
@@ -135,6 +139,7 @@
     (vector-for-each
       (lambda (e)
         (echo-covered?-set! e #t)
+        (unless flushing? (echo-covered-prompt-set! e (keys:prompt (echo-client e))))
         (echo-left-set! e #f))
       (hashtable-values echoes)))
 
@@ -154,9 +159,9 @@
   ;; key that ends the keymap leaves no copy of it, as a read's prompt
   ;; leaves its keys.
   (define (live-text e)
-    (let* ([client (echo-client e)] [read-prompt (keys:reading-prompt client)] [prompt (keys:prompt client)]
-           [keys (and (or prompt (echo-echoing? e)) (> (echo-keystrokes) 0) (keys-in-progress client read-prompt))])
-      (and (or prompt keys) (make-echo-text prompt keys #t (and read-prompt #t)))))
+    (let* ([client (echo-client e)] [read-prompt (keys:reading-prompt client)] [prompt (keys:prompt client)])
+      (let ([keys (and (or prompt (echo-echoing? e)) (> (echo-keystrokes) 0) (keys-in-progress client read-prompt))])
+        (and (or prompt keys) (make-echo-text prompt keys #t (and read-prompt #t))))))
 
   (define (shown-echo client)
     (let ([e (and client (eq-hashtable-ref echoes client #f))])
@@ -211,10 +216,19 @@
   ;; A read can start in a task a key resumed rather than in the key's
   ;; command, and keys can end without a key, so each batch's end
   ;; settles what the keys left.
+  ;; A prompt that changes with no key, as a replace across files asks
+  ;; its next file's question, is news the message covering it must not
+  ;; hide; one a key's command left as it was stays covered until a key.
+  ;; A report covering the echo asks for no prompt: a prompt procedure that
+  ;; raises is reported, and asking again would report it again.
   (define (follow-echoes!)
     (vector-for-each
       (lambda (e)
         (let ([client (echo-client e)])
+          (when (and shown? (echo-covered? e) (not report-shown?))
+            (let ([prompt (keys:prompt client)])
+              (when (and prompt (not (equal? prompt (echo-covered-prompt e))))
+                (echo-covered?-set! e #f))))
           (cond
             [(not (in-progress? client))
              (echo-echoing?-set! e #f)

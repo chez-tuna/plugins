@@ -1006,8 +1006,9 @@
         (in-line-atoms-before (document-tree doc) p)
         (measure-before (document-tree doc) p unit)))
 
-  ;; An atom stands for one character, U+FFFC, three bytes, in a document's
-  ;; own measures; its text in the range's text may stand for more.
+  ;; An atom stands for one character in a document's own measures, and
+  ;; for three bytes, U+FFFC, or one when it is a raw byte; its text in the
+  ;; range's text may stand for more.
   (define (document:text-position doc start atom-texts offset unit)
     (define who 'document:text-position)
     (check-document who doc)
@@ -1017,18 +1018,17 @@
     (unless (and (fixnum? offset) (fx>= offset 0))
       (assertion-violation who "not an offset" offset))
     (check-atom-texts who doc start (tree-tokens (document-tree doc)) atom-texts)
-    (let ([base (measure-before (document-tree doc) start unit)]
-          [standing (if (eq? unit 'bytes) 3 1)])
+    (let* ([tree (document-tree doc)] [base (measure-before tree start unit)])
       (define (size text) (if (eq? unit 'bytes) (bytevector-length (string->utf8 text)) (string-length text)))
       (let loop ([atoms atom-texts] [extra 0])
         (if (null? atoms)
             (document:position doc (fx- (fx+ base offset) extra) unit)
-            (let* ([at (caar atoms)] [size (size (cdar atoms))]
-                   [from (fx+ (fx- (measure-before (document-tree doc) at unit) base) extra)])
+            (let* ([at (caar atoms)] [size (size (cdar atoms))] [before (measure-before tree at unit)]
+                   [from (fx+ (fx- before base) extra)])
               (cond
                 [(fx<= offset from) (document:position doc (fx- (fx+ base offset) extra) unit)]
                 [(fx< offset (fx+ from size)) at]
-                [else (loop (cdr atoms) (fx+ extra (fx- size standing)))]))))))
+                [else (loop (cdr atoms) (fx+ extra (fx- size (fx- (measure-before tree (fx+ at 1) unit) before))))]))))))
 
   (define (shape-before t p)
     (let down ([t t] [p p] [done 0] [pending 0] [before no-class])

@@ -53,6 +53,16 @@
     (check-equal? (string-append before "Wrapped\n") (echo-area-test:messages))
     (end)))
 
+(test "a message covers the prompt until a key, but a prompt that changes after the message, with no key, shows again"
+  (let* ([shown "Scanning a..."] [end (push! (lambda () shown))])
+    (echo-area:message! "Replaced 1 occurrence")
+    (test-user:settle)
+    (check-equal? "Replaced 1 occurrence" (echo))
+    (set! shown "Query replacing x with y: ")
+    (test-user:settle)
+    (check-equal? "Query replacing x with y: " (echo))
+    (end)))
+
 (test "adjacent strings are one prompt part, and a control character shows as ^X in escape-glyph, outside the prompt look, in either part"
   (let* ([shown '("[3/17] " "Query replacing a with b: ")] [end (push! (lambda () shown))])
     (test-user:settle)

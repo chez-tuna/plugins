@@ -21,10 +21,10 @@
 (test "C-x p is project-commands:keymap, whose keys run the project commands"
   (for-each
     (lambda (key command) (check (eq? command (keys:lookup (test-user:client) (string-append "C-x p " key)))))
-    '("f" "b" "c" "!" "&" "x" "d" "D")
+    '("f" "b" "c" "!" "&" "x" "d" "D" "r")
     (list project-commands:find-file project-commands:switch-to-buffer project-commands:compile
           project-commands:shell-command project-commands:async-shell-command project-commands:execute-extended-command
-          project-commands:find-folder project-commands:visit-root))
+          project-commands:find-folder project-commands:visit-root project-commands:query-replace-regexp))
   (check (eq? project-commands:keymap (keys:lookup (test-user:client) "C-x p"))))
 
 (test "C-x p f reads a file of the project by its path from the root, and visits it in the selected view"
