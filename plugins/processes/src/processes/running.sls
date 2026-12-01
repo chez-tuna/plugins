@@ -213,6 +213,19 @@
                     (library-directories) (library-extensions))])
       (and source (string-append (path-parent source) "/watcher.sh"))))
 
+  ;; Advice on report may change what only the main thread may change, so
+  ;; another thread's warning is posted there.
+  (define (warn! message)
+    (let ([c (condition (make-warning) (make-who-condition 'processes) (make-message-condition message))])
+      (if (on-main-thread?)
+          (report c)
+          (guard (e [(unloaded? e) (void)])
+            (when poster (poster (lambda () (report c))))))))
+
+  (define (watcher-failed!)
+    (warn! "cannot start the watcher; programs on pipes outlive Tuna")
+    #f)
+
   (define (start-watcher)
     (or (and watcher-script
              (file-regular? watcher-script)
@@ -220,10 +233,7 @@
                (native-process-stdin
                  (native-spawn-process "sh" (list watcher-script)
                    (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new])))))
-        (begin
-          (report (condition (make-warning) (make-who-condition 'processes)
-                    (make-message-condition "cannot start the watcher; programs on pipes outlive Tuna")))
-          #f)))
+        (watcher-failed!)))
 
   ;; Held for as long as Tuna runs, since the watcher's input closes when
   ;; its port is collected.
@@ -236,12 +246,26 @@
 
   (define (watched-groups) (map process-pid watched))
 
-  ;; Called with watch-mutex held.
+  (define (sent? port text)
+    (guard (c [(i/o-error? c)
+               (guard (e [(i/o-error? e) (void)])
+                 (clear-output-port port)
+                 (close-port port))
+               #f])
+      (put-bytevector port (string->utf8 text))
+      (flush-output-port port)
+      #t))
+
+  ;; Called with watch-mutex held, after watched has taken the change the
+  ;; line tells, so a watcher started in place of a dead one is told every
+  ;; group held.
   (define (tell-watcher! line)
-    (when watcher-input
-      (guard (c [(i/o-error? c) (set! watcher-input #f)])
-        (put-bytevector watcher-input (string->utf8 line))
-        (flush-output-port watcher-input))))
+    (when (and watcher-input (not (sent? watcher-input line)))
+      (set! watcher-input (start-watcher))
+      (when (and watcher-input
+                 (not (sent? watcher-input
+                        (apply string-append (map (lambda (p) (format "+~a\n" (process-pid p))) watched)))))
+        (set! watcher-input (watcher-failed!)))))
 
   (define (watch! p)
     (with-mutex watch-mutex
@@ -249,11 +273,17 @@
       (with-mutex (process-mutex p) (process-watched?-set! p #t))
       (tell-watcher! (format "+~a\n" (process-pid p)))))
 
+  ;; A raise would end the thread that asks, the probe's for good; a group
+  ;; taken to be alive stays held, the safe side.
+  (define (group-alive? p)
+    (guard (c [(native-system-error? c) #t])
+      (native-process-group-alive? (process-native p))))
+
   ;; An empty group's id may be given to a program Tuna did not start, so
   ;; the group is let go as soon as a probe finds it empty.
   (define (let-go-if-empty! p)
     (with-mutex watch-mutex
-      (when (and (memq p watched) (not (native-process-group-alive? (process-native p))))
+      (when (and (memq p watched) (not (group-alive? p)))
         (set! watched (remq p watched))
         (with-mutex (process-mutex p) (process-watched?-set! p #f))
         (tell-watcher! (format "-~a\n" (process-pid p))))))
@@ -280,13 +310,14 @@
   ;; searching a hung network folder, is not waited for.
   (define (wait-for-spawns!)
     (let wait ([tries 1000])
-      (when (and (fx> tries 0) (exists (lambda (p) (with-process-mutex p (spawning? p))) registry))
-        (sleep one-millisecond)
-        (wait (fx- tries 1)))))
+      (when (exists (lambda (p) (with-process-mutex p (spawning? p))) registry)
+        (cond
+          [(fx> tries 0) (sleep one-millisecond) (wait (fx- tries 1))]
+          [else (warn! "a program still starting may outlive Tuna")]))))
 
   (define (group-held? p)
     (and (with-mutex (process-mutex p) (process-watched? p))
-         (native-process-group-alive? (process-native p))))
+         (group-alive? p)))
 
   (define registry '())
 
@@ -750,9 +781,9 @@
         (native-process-group-signal! native 'hup)
         (fork-thread
           (lambda ()
-            (when (if pty
-                      (not (native-process-wait native one-second))
-                      (begin (sleep one-second) (group-held? p)))
+            (when (cond
+                    [pty (not (native-process-wait native one-second))]
+                    [else (sleep one-second) (group-held? p)])
               (guard (c [(native-system-error? c) (void)])
                 (native-process-group-signal! native 'kill))))))
       (if pty

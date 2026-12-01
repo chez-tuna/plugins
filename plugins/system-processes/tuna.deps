@@ -10,7 +10,7 @@
   (build))
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "104b4201c963c32fe4024255b9e6a5ca547ec92a")
+  (commit "42cd21357612d43863471711840ae76b58ef2ace")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "build/obj/src/process/libchez-process.so"))
 (library chez-timeseries

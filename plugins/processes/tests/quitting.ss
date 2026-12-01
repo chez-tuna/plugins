@@ -3,13 +3,13 @@
 
 (define (pids-of home kind) (processes-test/family:pids (string-append home "/" kind)))
 
-(define (start-tuna name configuration)
+(define (start-tuna name configuration kinds)
   (let ([home (string-append (getenv "HOME") "/" name)] [r (processes-test/recorder:make)])
     (test-runner:make-home! home configuration)
     (let ([tuna (processes:start (car (command-line)) '()
                   (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r)
                   (processes:options [directory home] [environment (test-runner:home-environment home)]))])
-      (test-runner:wait-until (lambda () (for-all (lambda (kind) (pids-of home kind)) processes-test/quitting:kinds)))
+      (test-runner:wait-until (lambda () (for-all (lambda (kind) (pids-of home kind)) kinds)))
       (values tuna r home))))
 
 (define (ended-within-two-seconds? pids)
@@ -27,20 +27,20 @@
     (processes:run "kill" (list (number->string (cadr pids))))))
 
 (test "at exit, programs on pipes end within 2 s with their groups: one whose group ignores SIGHUP by SIGKILL a second later, a child whose leader has ended; a terminal's session is hung up; a child that left its group runs on"
-  (let-values ([(tuna r home) (start-tuna "exiting" "quitting/exiting.ss")])
+  (let-values ([(tuna r home) (start-tuna "exiting" "quitting/exiting.ss" processes-test/quitting:kinds)])
     (processes-test/recorder:wait-for-exit r)
     (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
 (test "at SIGTERM, which no plugin handles, user and own programs on pipes end within 2 s with their groups"
-  (let-values ([(tuna r home) (start-tuna "terminated" "quitting/staying.ss")])
+  (let-values ([(tuna r home) (start-tuna "terminated" "quitting/staying.ss" processes-test/quitting:kinds)])
     (processes:signal! tuna (processes:signal term))
     (check-equal? '(exit -15) (car (reverse (processes-test/recorder:wait-for-exit r))))
     (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
 (test "at SIGKILL, programs on pipes end within 2 s with their groups"
-  (let-values ([(tuna r home) (start-tuna "killed" "quitting/staying.ss")])
+  (let-values ([(tuna r home) (start-tuna "killed" "quitting/staying.ss" processes-test/quitting:kinds)])
     (processes:signal! tuna (processes:signal kill))
     (check-equal? '(exit -9) (car (reverse (processes-test/recorder:wait-for-exit r))))
     (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
@@ -56,7 +56,24 @@
     (let ([written (filter values
                      (map (lambda (name) (pids-of home name))
                           (apply append (map (lambda (i) (list (format "user-~a" i) (format "own-~a" i))) (iota 8)))))])
+      (check (pair? written))
       (check (ended-within-two-seconds? (apply append written))))))
+
+(test "at exit, a start under way for more than a second is not waited for, and processes warns that its program may outlive Tuna"
+  (let ([home (string-append (getenv "HOME") "/slow-start")])
+    (test-runner:make-home! home "quitting/slow-start.ss")
+    (let-values ([(status output errors)
+                  (processes:run (car (command-line)) '() ""
+                    (processes:options [directory home] [separate-stderr #t]
+                      [environment (test-runner:home-environment home)]))])
+      (check-equal? 0 status)
+      (check-equal? "! (processes) processes: a program still starting may outlive Tuna\n" (utf8->string errors)))))
+
+(test "a watcher that has died is replaced at the next start, and the new one holds every group, so they end at SIGKILL"
+  (let-values ([(tuna r home) (start-tuna "replaced" "quitting/replacing.ss" '("before" "after"))])
+    (processes:signal! tuna (processes:signal kill))
+    (check-equal? '(exit -9) (car (reverse (processes-test/recorder:wait-for-exit r))))
+    (check (ended-kinds home '("before" "after")))))
 
 ;; Tuna finds its plugins' libraries with git, which it runs through env
 ;; and setsid; the PATH holds those and no sh.

@@ -429,10 +429,17 @@
   (%chat-transcript-cache-set! chat #f)
   (chat-changed chat))
 
+(define (%working-activity? a)
+  (not (memq a (list (activity idle) (activity exited) (activity starting)))))
+
+;; An idle chat loses nothing at a quit, since it reopens on its session,
+;; so a quit asks about Pi only while it replies.
 (define (%set-activity! chat new)
   (let ([old (%chat-activity chat)])
     (unless (eq? old new)
       (%chat-activity-set! chat new)
+      (let ([link (%chat-link chat)])
+        (when link (processes:set-query-on-exit! (link-process link) (%working-activity? new))))
       (activity-changed chat old new))))
 
 (define (%send-json! link obj)
@@ -1046,6 +1053,7 @@
 ;; that module's reload leaves the chat followed.
 (define (%follow! chat process replaying?)
   (let ([link (make-link process replaying?)])
+    (unless replaying? (processes:set-query-on-exit! process #f))
     (call-as-owner %self
       (lambda ()
         (link-job-set! link
@@ -1142,7 +1150,7 @@
 
 (define (chat-working? chat)
   (%check-chat 'pi:chat-working? chat)
-  (not (memq (%chat-activity chat) (list (activity idle) (activity exited) (activity starting)))))
+  (%working-activity? (%chat-activity chat)))
 
 (define (restart! chat)
   (%check-chat 'pi:restart! chat)
