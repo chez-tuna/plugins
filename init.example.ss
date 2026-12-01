@@ -51,6 +51,7 @@
 (use-plugin recent-views)
 (use-plugin save-place)
 (use-plugin persist-text-scale)
+(use-plugin editorconfig)
 
 (use-plugin lossage)
 (use-plugin help)

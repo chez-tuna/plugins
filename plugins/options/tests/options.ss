@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (hooks) (scopes) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
+(import (tuna) (test) (options) (hooks) (scopes) (plugins) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (sleep-ms ms)
   (chez:sleep (make-time 'time-duration (* (mod ms 1000) 1000000) (quotient ms 1000))))
@@ -274,6 +274,165 @@
       (unload-owner! low)
       (check-equal? 0 (level)))))
 
+;; What the user does by a command, a key or M-: runs as (repl).
+(define (as-user thunk) (call-as-owner (plugins:repl-owner) thunk))
+
+(define (in s thunk) (parameterize ([scopes:current s]) (thunk)))
+
+(test "in a scope, the user's own local value is in effect, then the file-local value, then any other local value, then the setting"
+  (let ([plugin (make-owner '(layers plugin))] [file (make-owner '(layers file))] [s (scopes:make)])
+    (in s
+      (lambda ()
+        (call-as-owner plugin (lambda () (options:set-local! level 1)))
+        (call-as-owner file (lambda () (options:set-file-local! level 2)))
+        (as-user (lambda () (options:set-local! level 3)))
+        (check-equal? 3 (level))
+        (as-user (lambda () (options:unset-local! level)))
+        (check-equal? 2 (level))
+        (call-as-owner file (lambda () (options:unset-file-local! level)))
+        (check-equal? 1 (level))
+        (call-as-owner plugin (lambda () (options:unset-local! level)))
+        (check-equal? 0 (level))))
+    (unload-owner! plugin)
+    (unload-owner! file)))
+
+(test "a file-local value beats the local value of a module that ranks above its owner and of an owner made after it"
+  (write-module! "file-source" "#!tuna\n(import (options))\n(define %self (current-owner))\n(define (set-file! o v) (call-as-owner %self (lambda () (options:set-file-local! o v))))\n")
+  (write-module! "above-file-source" "#!tuna\n(import (options) (file-source))\n(define %self (current-owner))\n(define (set-local! o v) (call-as-owner %self (lambda () (options:set-local! o v))))\n")
+  (load-module! '(above-file-source))
+  (check (owner<? (module-owner '(file-source)) (module-owner '(above-file-source))))
+  (let ([s (scopes:make)] [later (make-owner '(made after the file))])
+    (in s
+      (lambda ()
+        ((eval 'file-source:set-file! (environment '(file-source))) level 2)
+        ((eval 'above-file-source:set-local! (environment '(above-file-source))) level 4)
+        (call-as-owner later (lambda () (options:set-local! level 5)))
+        (check-equal? 2 (level))))
+    (unload-owner! later)
+    (check-equal? 2 (in s level))
+    (unload-owner! (module-owner '(file-source)))
+    (check-equal? 0 (in s level))))
+
+(test "the user's local value beats a file-local value whose owner was made after (repl)"
+  (plugins:repl-owner)
+  (let ([file (make-owner '(file made late))] [s (scopes:make)])
+    (check (owner<? (plugins:repl-owner) file))
+    (in s
+      (lambda ()
+        (call-as-owner file (lambda () (options:set-file-local! level 2)))
+        (check-equal? 2 (level))
+        (as-user (lambda () (options:set-local! level 3)))
+        (check-equal? 3 (level))
+        (as-user (lambda () (options:unset-local! level)))))
+    (unload-owner! file)))
+
+(test "among file-local values the highest-ranked owner's is in effect, whatever order they were set in"
+  (let* ([low (make-owner '(file rank low))] [high (make-owner '(file rank high))] [s (scopes:make)])
+    (in s
+      (lambda ()
+        (call-as-owner high (lambda () (options:set-file-local! level 2)))
+        (call-as-owner low (lambda () (options:set-file-local! level 1)))
+        (check-equal? 2 (level))
+        (unload-owner! high)
+        (check-equal? 1 (level))
+        (unload-owner! low)
+        (check-equal? 0 (level))))))
+
+(test "an owner's local and file-local values of one option are independent"
+  (let ([o (make-owner '(both kinds))] [s (scopes:make)])
+    (in s
+      (lambda ()
+        (call-as-owner o (lambda () (options:set-local! level 1) (options:set-file-local! level 2)))
+        (check-equal? 2 (level))
+        (call-as-owner o (lambda () (options:unset-local! level)))
+        (check-equal? 2 (level))
+        (call-as-owner o (lambda () (options:set-local! level 1) (options:unset-file-local! level)))
+        (check-equal? 1 (level))
+        (call-as-owner o (lambda () (options:unset-local! level)))))
+    (unload-owner! o)))
+
+(test "options:set-file-local! needs a current scope and the main thread, and checks every value before setting any"
+  (let ([o (make-owner '(file checks))] [s (scopes:make)])
+    (check-raises assertion-violation? (call-as-owner o (lambda () (options:set-file-local! level 4))))
+    (check-equal? "only the main thread makes changes"
+      (in-thread (lambda () (raised-message (lambda () (call-as-owner o (lambda () (in s (lambda () (options:set-file-local! level 4))))))))))
+    (in s
+      (lambda ()
+        (call-as-owner o (lambda () (check-raises assertion-violation? (options:set-file-local! level 6 name 'not-a-string))))
+        (check-equal? '(0 "x" #f #f) (list (level) (name) (options:local? level) (options:local? name)))
+        (check-raises assertion-violation? (call-as-owner o (lambda () (options:set-file-local! level))))))
+    (unload-owner! o)))
+
+(test "on-change and options:changed are told exactly when a file-local value changes the value in effect"
+  (let ([file (make-owner '(file told))] [s (scopes:make)] [told '()])
+    (define (note option v) (when (eq? option width) (set! told (cons (list v (eq? (scopes:current) s)) told))))
+    (as-test-owner (lambda () (hooks:add! options:changed note)))
+    (set! changes '())
+    (in s
+      (lambda ()
+        (as-user (lambda () (options:set-local! width 90)))
+        (call-as-owner file (lambda () (options:set-file-local! width 80)))
+        (as-user (lambda () (options:unset-local! width)))
+        (call-as-owner file (lambda () (options:set-file-local! width 80)))
+        (call-as-owner file (lambda () (options:unset-file-local! width)))))
+    (check-equal? '((90 #t) (80 #t) (70 #t)) (reverse told))
+    (check-equal? '(90 80 70) (map car (reverse changes)))
+    (unload-owner! file)
+    (unload-owner! (as-test-owner current-owner))))
+
+(test "an owner's unload drops its file-local values in every scope and tells each scope whose value in effect changes, and only those"
+  (let ([plugin (make-owner '(unload plugin))] [file (make-owner '(unload file))] [a (scopes:make)] [b (scopes:make)] [told '()])
+    (define (note option v) (when (eq? option level) (set! told (cons (list v (scopes:current)) told))))
+    (in a (lambda () (call-as-owner file (lambda () (options:set-file-local! level 2)))))
+    (in b (lambda () (call-as-owner file (lambda () (options:set-file-local! level 3)))
+                     (call-as-owner plugin (lambda () (options:set-local! level 1)))))
+    (as-test-owner (lambda () (hooks:add! options:changed note)))
+    (unload-owner! plugin)
+    (check-equal? '() told)
+    (unload-owner! file)
+    (check-equal? '(0 0) (map car told))
+    (check (and (assq a (map reverse told)) (assq b (map reverse told)) #t))
+    (check-equal? '(0 0 #f) (list (in a level) (in b level) (in a (lambda () (options:local? level)))))
+    (unload-owner! (as-test-owner current-owner))))
+
+(test "the unload of (repl) over a file-local value tells the scope of the file's value"
+  (let ([file (make-owner '(under repl))] [s (scopes:make)] [told '()])
+    (define (note option v) (when (eq? option level) (set! told (cons v told))))
+    (in s (lambda ()
+            (call-as-owner file (lambda () (options:set-file-local! level 2)))
+            (as-user (lambda () (options:set-local! level 3)))))
+    (as-test-owner (lambda () (hooks:add! options:changed note)))
+    (unload-owner! (plugins:repl-owner))
+    (check-equal? '(2) told)
+    (check-equal? 2 (in s level))
+    (unload-owner! file)
+    (unload-owner! (as-test-owner current-owner))))
+
+(test "a reload with a new check takes back the file-local values it refuses, with a warning naming the file-local value"
+  (write-module! "margins" "#!tuna\n(import (options))\n(options:define-option margin 0 fixnum?)\n")
+  (reload-modules! '((margins)))
+  (let ([o (make-owner '(file margins))] [s (scopes:make)] [warnings '()])
+    (define (keep next c) (set! warnings (cons c warnings)))
+    (in s (lambda () (call-as-owner o (lambda () (options:set-file-local! (margin) 90)))))
+    (check-equal? 90 (in s (margin)))
+    (advice-add! report keep)
+    (write-module! "margins" "#!tuna\n(import (options))\n(options:define-option margin 0 (lambda (v) (and (fixnum? v) (< v 80))))\n")
+    (reload-modules! '((margins)))
+    (advice-remove! report keep)
+    (check-equal? 1 (length warnings))
+    (check (and (warning? (car warnings)) (string=? "the file-local value 90 of margins:margin made by (file margins) fails its check; it is taken back" (condition-message (car warnings)))))
+    (check-equal? 0 (in s (margin)))
+    (unload-owner! o)))
+
+(test "local? holds for a file-local value alone, and not once it is taken back"
+  (let ([o (make-owner '(file local?))] [s (scopes:make)])
+    (in s
+      (lambda ()
+        (call-as-owner o (lambda () (options:set-file-local! level 4)))
+        (check (options:local? level))
+        (call-as-owner o (lambda () (options:unset-file-local! level)))
+        (check (not (options:local? level)))))
+    (unload-owner! o)))
 
 (test "settings and local values outlive a reload of options"
   (let ([s (scopes:make)] [o (make-owner '(reloaded))])
@@ -285,4 +444,12 @@
     (check-equal? 8 ((margin)))
     (check-equal? 9 (parameterize ([scopes:current s]) ((margin))))
     (check (parameterize ([scopes:current s]) (options:local? (margin))))
+    (unload-owner! o)))
+
+(test "file-local values outlive a reload of options"
+  (let ([s (scopes:make)] [o (make-owner '(file reloaded))])
+    (in s (lambda () (call-as-owner o (lambda () (options:set-file-local! (margin) 7)))))
+    (reload-modules! '((options)))
+    (check-equal? 7 (in s (margin)))
+    (check (in s (lambda () (options:local? (margin)))))
     (unload-owner! o)))

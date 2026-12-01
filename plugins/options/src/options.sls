@@ -9,7 +9,7 @@
   (nongenerative)
   (sealed #t)
   (fields symbol (mutable owner) (mutable default) (mutable check) (mutable doc) (mutable on-change)
-          (mutable set) key slot (mutable setting) (mutable setting-owner) (mutable localized?)
+          (mutable set) key file-key slot (mutable setting) (mutable setting-owner) (mutable localized?) (mutable file-localized?)
           (mutable procedure)))
 
 ;; Local values are kept in the scopes, which outlive a reload of this
@@ -37,7 +37,7 @@
 
 ;; In a module, so Chez may inline these calls, as it never does a call of
 ;; a changeable procedure: a read makes several.
-(module %internals (%checked %refresh! %setting %on-main-thread? %local-in-effect %value %value-in %option-of %bind)
+(module %internals (%checked %refresh! %setting %on-main-thread? %local-in-effect %layered-local %value %value-in %option-of %bind)
   (define (%count-bound! delta)
     (let retry ()
       (let ([n (unbox %bound)])
@@ -96,8 +96,35 @@
          (loop (cdr items) (car items))]
         [else (loop (cdr items) best)])))
 
+  (define (%user? owner)
+    (let ([name (owner-name owner)])
+      (and (pair? name) (eq? (car name) 'repl) (null? (cdr name)))))
+
+  ;; The user's own local value, what a command, a key or M-: set as
+  ;; (repl), beats what a visited file specifies, which beats every other
+  ;; local value: modes' and plugins' conventions and the configuration's
+  ;; mode hooks. The layer comes from the kind of value and the owner's
+  ;; name, never from when an owner was made, so a reload of unchanged code
+  ;; gives the values before.
+  (define (%layered-local ordinary file counts?)
+    (if (and (null? file) (pair? ordinary) (null? (cdr ordinary)))
+        (and (counts? (%local-owner (car ordinary))) (car ordinary))
+        (let loop ([items ordinary] [user #f] [other #f])
+          (if (null? items)
+              (or user (%local-in-effect file counts?) other)
+              (let* ([l (car items)] [owner (%local-owner l)])
+                (cond
+                  [(not (counts? owner)) (loop (cdr items) user other)]
+                  [(%user? owner)
+                   (loop (cdr items) (if (or (not user) (owner<? (%local-owner user) owner)) l user) other)]
+                  [else
+                   (loop (cdr items) user (if (or (not other) (owner<? (%local-owner other) owner)) l other))]))))))
+
+  ;; Most options never get a file-local value, so their reads skip its key.
   (define (%scope-value o s)
-    (let* ([items (scopes:ref s (%option-key o))] [l (and items (%local-in-effect items owner-live?))])
+    (let ([l (%layered-local (or (scopes:ref s (%option-key o)) '())
+                             (or (and (%option-file-localized? o) (scopes:ref s (%option-file-key o))) '())
+                             owner-live?)])
       (if l (%local-value l) (%setting o))))
 
   (define (%value o)
@@ -162,10 +189,12 @@
       (assertion-violation 'options:define-option
         (format "the default ~s is not a valid value for ~s" default symbol)))
     (let ([o (or (hashtable-ref %options symbol #f)
-                 (let ([slot (unbox %next-slot)] [key (scopes:make-key symbol)])
+                 (let ([slot (unbox %next-slot)] [key (scopes:make-key symbol)]
+                       [file-key (scopes:make-key (string->symbol (format "~a file" symbol)))])
                    (set-box! %next-slot (fx+ slot 1))
-                   (let ([o (%make-option symbol #f default check doc on-change #f key slot default #f
-                              (pair? (scopes:holding key)) #f)])
+                   (let ([o (%make-option symbol #f default check doc on-change #f key file-key slot default #f
+                              (or (pair? (scopes:holding key)) (pair? (scopes:holding file-key)))
+                              (pair? (scopes:holding file-key)) #f)])
                      (hashtable-set! %options symbol o)
                      o)))])
       (%option-owner-set! o (current-owner))
@@ -200,14 +229,18 @@
         (rejected "the setting" (owned:entry-value e) (owned:entry-owner e))))
     (owned:key-entries (%option-set o) 'setting))
   (for-each
-    (lambda (s)
-      (let-values ([(kept failed) (partition (lambda (l) (or (not (owner-live? (%local-owner l)))
-                                                             (%accepts? (%option-check o) (%local-value l))))
-                                             (or (scopes:ref s (%option-key o)) '()))])
-        (unless (null? failed)
-          (scopes:set! s (%option-key o) kept)
-          (for-each (lambda (l) (rejected "the local value" (%local-value l) (%local-owner l))) failed))))
-    (scopes:holding (%option-key o)))
+    (lambda (key what)
+      (for-each
+        (lambda (s)
+          (let-values ([(kept failed) (partition (lambda (l) (or (not (owner-live? (%local-owner l)))
+                                                                 (%accepts? (%option-check o) (%local-value l))))
+                                                 (or (scopes:ref s key) '()))])
+            (unless (null? failed)
+              (scopes:set! s key kept)
+              (for-each (lambda (l) (rejected what (%local-value l) (%local-owner l))) failed))))
+        (scopes:holding key)))
+    (list (%option-key o) (%option-file-key o))
+    '("the local value" "the file-local value"))
   (%refresh! o))
 
 (define-syntax define-option
@@ -285,22 +318,37 @@
   (%change! 'options:unset! #f (map (lambda (o) (cons (%option-of 'options:unset! o) #f)) options)
     (lambda (p) (owned:withdraw! (%option-set (car p)) 'setting))))
 
-(define (%put-local! s o item)
+(define (%put-local! s key owner item)
+  (scopes:set! s key
+    (let ([kept (remp (lambda (l) (eq? (%local-owner l) owner)) (or (scopes:ref s key) '()))])
+      (if item (cons item kept) kept))))
+
+(define (%set-locals! who option-key mark! arguments)
+  (let ([s (%current-scope who)] [owner (%live-owner who)])
+    (%change! who s (%pairs who arguments)
+      (lambda (p)
+        (mark! (car p))
+        (%put-local! s (option-key (car p)) owner (%make-local owner (cdr p)))))))
+
+(define (%mark-local! o) (%option-localized?-set! o #t))
+
+(define (%mark-file-local! o)
   (%option-localized?-set! o #t)
-  (let ([owner (%live-owner 'options:set-local!)])
-    (scopes:set! s (%option-key o)
-      (let ([kept (remp (lambda (l) (eq? (%local-owner l) owner)) (or (scopes:ref s (%option-key o)) '()))])
-        (if item (cons item kept) kept)))))
+  (%option-file-localized?-set! o #t))
 
-(define (set-local! . arguments)
-  (let ([s (%current-scope 'options:set-local!)] [owner (%live-owner 'options:set-local!)])
-    (%change! 'options:set-local! s (%pairs 'options:set-local! arguments)
-      (lambda (p) (%put-local! s (car p) (%make-local owner (cdr p)))))))
+(define (%unset-locals! who option-key options)
+  (let ([s (%current-scope who)] [owner (%live-owner who)])
+    (%change! who s (map (lambda (o) (cons (%option-of who o) #f)) options)
+      (lambda (p) (%put-local! s (option-key (car p)) owner #f)))))
 
-(define (unset-local! . options)
-  (let ([s (%current-scope 'options:unset-local!)])
-    (%change! 'options:unset-local! s (map (lambda (o) (cons (%option-of 'options:unset-local! o) #f)) options)
-      (lambda (p) (%put-local! s (car p) #f)))))
+(define (set-local! . arguments) (%set-locals! 'options:set-local! %option-key %mark-local! arguments))
+
+(define (unset-local! . options) (%unset-locals! 'options:unset-local! %option-key options))
+
+(define (set-file-local! . arguments)
+  (%set-locals! 'options:set-file-local! %option-file-key %mark-file-local! arguments))
+
+(define (unset-file-local! . options) (%unset-locals! 'options:unset-file-local! %option-file-key options))
 
 (define (default o) (%option-default (%option-of 'options:default o)))
 
@@ -313,8 +361,10 @@
 (define (local? o)
   (let ([opt (%option-of 'options:local? o)] [s (scopes:current)])
     (and s
-         (let ([items (scopes:ref s (%option-key opt))])
-           (and items (exists (lambda (l) (owner-live? (%local-owner l))) items) #t)))))
+         (exists (lambda (key)
+                   (let ([items (scopes:ref s key)])
+                     (and items (exists (lambda (l) (owner-live? (%local-owner l))) items) #t)))
+                 (list (%option-key opt) (%option-file-key opt))))))
 
 (define (documentation o) (%option-doc (%option-of 'options:documentation o)))
 
@@ -338,22 +388,27 @@
 
 ;; Local values are not in owned's sets, so they are dropped here, after
 ;; the owner's own clean-up. A scope whose value the drop changes is
-;; told, as a take-back of a setting is.
+;; told, as a take-back of a setting is; the value before is read by the
+;; layered rule with the unloading owner still counted, since a value of
+;; its hidden by another layer changes nothing.
 (advice-add! owner-unloading
   (lambda (next owner)
     (next owner)
     (vector-for-each
       (lambda (o)
         (when (%option-localized? o)
-          (for-each
-            (lambda (s)
-              (let ([items (scopes:ref s (%option-key o))])
-                (when (exists (lambda (l) (eq? (%local-owner l) owner)) items)
-                  (let ([before (%local-in-effect items (lambda (x) (or (eq? x owner) (owner-live? x))))])
-                    (scopes:set! s (%option-key o) (remp (lambda (l) (eq? (%local-owner l) owner)) items))
-                    (when (eq? (%local-owner before) owner)
+          (let ([key (%option-key o)] [file-key (%option-file-key o)])
+            (define (owners? l) (eq? (%local-owner l) owner))
+            (for-each
+              (lambda (s)
+                (let ([items (or (scopes:ref s key) '())] [file-items (or (scopes:ref s file-key) '())])
+                  (when (or (exists owners? items) (exists owners? file-items))
+                    (let ([before (%layered-local items file-items (lambda (x) (or (eq? x owner) (owner-live? x))))])
+                      (when (exists owners? items) (scopes:set! s key (remp owners? items)))
+                      (when (exists owners? file-items) (scopes:set! s file-key (remp owners? file-items)))
                       (let ([after (%value-in o s)])
-                        (unless (eqv? (%local-value before) after)
-                          (%notify o s after))))))))
-            (scopes:holding (%option-key o)))))
+                        (unless (or (not before) (eqv? (%local-value before) after))
+                          (%notify o s after)))))))
+              (fold-left (lambda (all s) (if (memq s all) all (cons s all)))
+                         (scopes:holding key) (scopes:holding file-key))))))
       (hashtable-values %options))))

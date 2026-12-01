@@ -6,6 +6,9 @@
 (options:define-option require-final-newline #f boolean?
   "When true, saving a file buffer whose text does not end in a line break adds one, as an edit.")
 
+(options:define-option trim-trailing-whitespace? #f boolean?
+  "When true, saving a file buffer deletes the spaces and tabs ending each line and the empty lines ending the text, as edits, before files:require-final-newline adds a line break.")
+
 (options:define-option confirm-exit? #f boolean?
   "When true, files:save-buffers-kill-tuna asks before it exits, unless it has asked about modified buffers.")
 
@@ -528,6 +531,27 @@
         (entry-bom-set! e (contents-bom? read))
         (entry-crlf-set! e (contents-crlf? read)))))
 
+  ;; As Emacs's delete-trailing-whitespace, text the buffer refuses to
+  ;; change is left as it is and the rest is trimmed. Lines go last first,
+  ;; so each deletion leaves the positions of the lines above it.
+  (define (trim-trailing-whitespace! b)
+    (define (delete! start end)
+      (guard (c [(buffers:refused? c) (void)])
+        (buffers:replace! b start end "")))
+    (unless (buffers:read-only? b)
+      (let* ([doc (buffers:document b)] [end (fx- (document:length doc) 1)])
+        (let loop ([line (document:line doc end)] [line-end end])
+          (let* ([start (fxmax 1 (document:line-start doc line))]
+                 [blanks (let back ([p line-end])
+                           (if (and (fx> p start) (memv (document:token doc (fx- p 1)) '(#\space #\tab))) (back (fx- p 1)) p))])
+            (when (fx< blanks line-end) (delete! blanks line-end))
+            (when (fx> line 1) (loop (fx- line 1) (fx- start 1))))))
+      (let* ([doc (buffers:document b)] [end (fx- (document:length doc) 1)]
+             [text-end (let back ([p end])
+                         (if (and (fx> p 1) (eqv? (document:token doc (fx- p 1)) #\newline)) (back (fx- p 1)) p))])
+        (when (fx>= (fx- end text-end) 2)
+          (delete! (fx+ text-end 1) end)))))
+
   (define (add-final-newline! b)
     (let* ([doc (buffers:document b)] [n (document:length doc)])
       (when (and (fx> n 2) (not (buffers:read-only? b)) (not (eqv? (document:token doc (fx- n 2)) #\newline)))
@@ -698,6 +722,8 @@
   (define (save! who e)
     (let ([b (entry-buffer e)])
       (buffers:with-buffer b (before-save b))
+      (when (and (entry-live? e) (buffers:with-buffer b (trim-trailing-whitespace?)))
+        (trim-trailing-whitespace! b))
       (when (and (entry-live? e) (buffers:with-buffer b (require-final-newline)))
         (add-final-newline! b))
       (when (entry-live? e)

@@ -295,6 +295,34 @@
     (files:save-buffer b)
     (check-equal? '("ab" #f) (list (files-test:read-text "~/frozen.txt") (buffers:modified? b)))))
 
+(test "files:trim-trailing-whitespace?, off by default, deletes at save the blanks ending each line and the empty lines ending the text, before the final line break is added"
+  (check-equal? #f (options:default files:trim-trailing-whitespace?))
+  (files-test:write-text! "~/trim.txt" "one  \n\t\ntwo\t \n  \n\n")
+  (let ([b (files:visit "~/trim.txt")])
+    (buffers:replace! b 1 1 "#")
+    (files:save-buffer b)
+    (check-equal? "#one  \n\t\ntwo\t \n  \n\n" (files-test:read-text "~/trim.txt"))
+    (buffers:with-buffer b (options:set-local! files:trim-trailing-whitespace? #t))
+    (buffers:replace! b 1 2 "")
+    (files:save-buffer b)
+    (check-equal? '("one\n\ntwo\n" "one\n\ntwo\n" #f)
+      (list (files-test:read-text "~/trim.txt") (files-test:text b) (buffers:modified? b))))
+  (files-test:write-text! "~/trim-last.txt" "last  ")
+  (let ([b (files:visit "~/trim-last.txt")])
+    (buffers:with-buffer b (options:set-local! files:trim-trailing-whitespace? #t))
+    (buffers:replace! b 1 1 "a ")
+    (files:save-buffer b)
+    (check-equal? "a last\n" (files-test:read-text "~/trim-last.txt"))))
+
+(test "a save of a read-only buffer trims no whitespace, as Emacs's delete-trailing-whitespace-mode does not"
+  (files-test:write-text! "~/frozen-blanks.txt" "a \n")
+  (let ([b (files:visit "~/frozen-blanks.txt")])
+    (buffers:with-buffer b (options:set-local! files:trim-trailing-whitespace? #t))
+    (buffers:replace! b 1 1 "b")
+    (buffers:set-read-only! b #t)
+    (files:save-buffer b)
+    (check-equal? "ba \n" (files-test:read-text "~/frozen-blanks.txt"))))
+
 (test "a visit of a missing file in a folder the user may not write makes its buffer read-only and says so, as Emacs's does"
   (files-test:folder! "shut")
   (files-test:set-mode! "~/shut" #o555)
