@@ -43,6 +43,18 @@
   (tables:remove! auto-mode:file-names "Makefile")
   (tables:remove! auto-mode:file-names "gz"))
 
+(test "a backup's version is left out of the name, and a name that finds nothing is matched again without a .bak, .orig or .in, or a numeric version, at its end, as often as it has one"
+  (check-equal? (list python:mode python:mode python:mode python:mode python:mode python:mode python:mode python:mode #f)
+                (map (lambda (name) (auto-mode:by-file-name b name))
+                     '("/x/a.py.~1~" "/x/a.py.~1.2~" "/x/a.py.~HEAD~1~" "/x/a.py.bak" "/x/a.py.BAK" "/x/a.py.orig" "/x/a.py.in"
+                       "/x/a.py.orig.bak~" "/x/a.bak")))
+  (check-equal? (list python:mode python:mode python:mode python:mode #f #f)
+                (map (lambda (name) (auto-mode:by-file-name b name))
+                     '("/x/a.py.1.2" "/x/a.py.10.3-1" "/x/a.py.~2.0" "/x/a.py.1.2.orig" "/x/a.py.1" "/x/v1.2/a")))
+  (tables:set! auto-mode:file-names "in" text)
+  (check-equal? text (auto-mode:by-file-name b "/x/a.py.in"))
+  (tables:remove! auto-mode:file-names "in"))
+
 (test "a procedure found is called with the buffer and the name without its ~, and its result is the result, #f included"
   (let* ([seen '()] [looked (lambda (buffer name) (set! seen (cons (list buffer name) seen)) #f)])
     (tables:set! auto-mode:file-names "bak" looked)

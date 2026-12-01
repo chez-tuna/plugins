@@ -116,6 +116,10 @@
              => (lambda (name) (if (type-definer? name) 'type 'function))]
             [(and head (fx= index 1) (string=? head "let")) 'function]
             [(eq? (frame-role frame) 'library-name) 'module]
+            ;; A library's and a program's own words: (rnrs) exports none
+            ;; of them, so the names in scope may not hold them.
+            [(and (fx= index 0) (eq? (frame-role frame) 'top-level-form) (member word '("library" "import"))) 'keyword]
+            [(and (fx= index 0) (eq? (frame-role frame) 'library-clause) (member word '("export" "import"))) 'keyword]
             [(primitive-name? word) 'builtin]
             [(and names (hashtable-ref names word #f))
              => (lambda (class) (if (eq? class 'syntax) 'keyword 'builtin))]
@@ -148,6 +152,9 @@
                                       (frame-formals?-set! frame #t)
                                       (if (type-definer? name) 'type-definition 'definition))]
                                 [(and head (fx= index 1) (string=? head "library")) 'library-name]
+                                [(and head (fx<= 2 index 3) (string=? head "library") (eq? (frame-role frame) 'top-level-form))
+                                 'library-clause]
+                                [(null? (cdr frames)) 'top-level-form]
                                 [else #f])])
                    (loop (fx+ i 1) (cons (make-frame context 0 #f role #f) frames) #f))]
                 [(close)
@@ -184,8 +191,10 @@
           acc
           (let ([t (vector-ref lexemes i)])
             (loop (fx- i 1)
+                  ;; An opening's lexeme holds its prefix, as #vu8( does, and
+                  ;; only the bracket is coloured.
                   (if (memq (lexeme-kind t) '(open close))
-                      (cons (list (lexeme-start t) (lexeme-end t)
+                      (cons (list (fx- (lexeme-end t) 1) (lexeme-end t)
                                   (list (cons 'bracket
                                               (cond
                                                 [(lexeme-mismatched? t) 'mismatched]

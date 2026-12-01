@@ -1,8 +1,8 @@
 (import (tuna) (test) (test-user) (modes) (prog) (buffers) (layout) (keys) (hooks) (options) (tables) (files) (editing) (echo-area) (views) (chez-scheme) (chez-scheme-test scheme-buffers))
 
-(define (require-final-newline) (options:set-local! files:require-final-newline #t))
+(define (home-file name) (string-append (getenv "HOME") "/" name))
 
-(hooks:add! prog:mode-hook require-final-newline)
+(define (file-text name) (call-with-input-file (home-file name) get-string-all))
 
 (test "prog:mode has no parent, the keymap prog:keymap, the hook prog:mode-hook and the lighter Prog"
   (check-equal? '(prog:mode) (modes:ancestry prog:mode))
@@ -15,9 +15,14 @@
     (check-equal? (list chez-scheme:mode prog:mode) (modes:ancestry chez-scheme:mode))
     (check-equal? #t (buffers:with-buffer program (modes:derived? (modes:major-mode (buffers:current)) prog:mode)))))
 
-(test "the configuration's hook entry applies in every programming buffer"
-  (let ([program (chez-scheme-test/scheme-buffers:scheme-buffer "final.ss" "(display 1)\n")] [plain (buffers:make "plain" "x")])
-    (check-equal? '(#t #f) (list (buffers:with-buffer program (files:require-final-newline)) (buffers:with-buffer plain (files:require-final-newline))))))
+(test "saving a programming buffer adds the final line break its text lacks, as Emacs's prog-mode requires one; a Fundamental buffer gets none"
+  (for-each (lambda (name) (call-with-output-file (home-file name) (lambda (p) (put-string p "(display 1)")) 'replace))
+            '("final.ss" "final.txt"))
+  (let ([program (files:visit (home-file "final.ss"))] [plain (files:visit (home-file "final.txt"))])
+    (modes:set-major-mode chez-scheme:mode program)
+    (check-equal? '(#t #f) (map (lambda (b) (buffers:with-buffer b (files:require-final-newline))) (list program plain)))
+    (for-each (lambda (b) (buffers:replace! b 1 1 ";") (files:save-buffer b)) (list program plain))
+    (check-equal? '(";(display 1)\n" ";(display 1)") (map file-text '("final.ss" "final.txt")))))
 
 (test "prog:mode-hook runs before the language's own hook"
   (let* ([calls '()] [prog-entry (lambda () (set! calls (cons 'prog calls)))] [scheme-entry (lambda () (set! calls (cons 'scheme calls)))])

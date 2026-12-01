@@ -95,7 +95,7 @@
   (check-equal? '("buffers:insert!" buffers:insert! completion:name-category ("procedure")) (assoc "buffers:insert!" (rows)))
   (quit!))
 
-(test "at a call's head only procedures and syntax are offered; elsewhere, and after a square bracket, variables too"
+(test "at a call's head only procedures and syntax are offered; elsewhere, after a square bracket and after #(, variables too"
   (complete! " (zeppo:")
   (check-equal? '("zeppo:sing" "zeppo:%tune") (texts))
   (quit!)
@@ -104,7 +104,30 @@
   (quit!)
   (complete! " [zeppo:")
   (check-equal? '("zeppo:sing" "zeppo:%tune" "zeppo:volume") (texts))
+  (quit!)
+  (complete! " #(zeppo:")
+  (check-equal? '("zeppo:sing" "zeppo:%tune" "zeppo:volume") (texts))
   (quit!))
+
+;; Each case starts a top-level form, so no list typed before holds it.
+(define (complete-at-top! typed)
+  (buffers:replace! user 1 (- (document:length (buffers:document user)) 1) "(import (buffers) (zeppo))\n")
+  (views:set-point! (view) (- (document:length (buffers:document user)) 1))
+  (complete! typed))
+
+(test "a binding of a binding form, after the first too and in a named let, offers variables; a clause's test and a call made by a call are call heads"
+  (for-each
+    (lambda (typed)
+      (complete-at-top! typed)
+      (check-equal? (list typed '("zeppo:sing" "zeppo:%tune" "zeppo:volume")) (list typed (texts)))
+      (quit!))
+    '("(let ((zeppo:" "(let ((a 1) (zeppo:" "(let loop ((zeppo:" "(letrec* ((zeppo:" "(do ((zeppo:" "(parameterize ((zeppo:"))
+  (for-each
+    (lambda (typed)
+      (complete-at-top! typed)
+      (check-equal? (list typed '("zeppo:sing" "zeppo:%tune")) (list typed (texts)))
+      (quit!))
+    '("(cond [(zeppo:" "(cond ((zeppo:" "((zeppo:" "(f ((zeppo:" "(let ((a (zeppo:" "(f x ((zeppo:")))
 
 (test "once an import unloads, the buffer's names lose its names; loaded again, they come back"
   (unload-owner! (module-owner '(zeppo)))

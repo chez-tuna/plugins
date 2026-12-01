@@ -34,13 +34,36 @@
                      both))])
     (if head? (cdr both) (car both))))
 
+;; A binding opens as a call does; only the form around its list tells
+;; them apart, as Emacs's elisp-completion-at-point looks for let there.
+(define %binding-forms
+  '("let" "let*" "letrec" "letrec*" "let-values" "let*-values" "fluid-let" "parameterize" "do"
+    "let-syntax" "letrec-syntax" "fluid-let-syntax" "with-syntax"))
+
+(define (%bracket? doc open)
+  (and (fx= (fx- (syntax:lexeme-end open) (syntax:lexeme-start open)) 1)
+       (memv (document:token doc (syntax:lexeme-start open)) '(#\( #\[))))
+
+(define (%binding? buffer doc start)
+  (let ([holding (reverse (syntax:openings buffer start chez-scheme:mode))])
+    (and (pair? holding) (pair? (cdr holding)) (pair? (cddr holding))
+         (let ([bindings (cadr holding)] [form (caddr holding)])
+           (and (%bracket? doc bindings) (%bracket? doc form)
+                (let ([words (map (lambda (l) (document:text doc (syntax:lexeme-start l) (syntax:lexeme-end l)))
+                                  (syntax:lexemes buffer (syntax:lexeme-end form) (syntax:lexeme-start bindings) chez-scheme:mode))])
+                  (case (length words)
+                    [(1) (and (member (car words) %binding-forms) #t)]
+                    [(2) (string=? (car words) "let")]
+                    [else #f])))))))
+
 ;; A bracket quoted or written as #( opens data, not a call, and a square
 ;; bracket opens a clause or a binding, whose first symbol may be a
 ;; variable.
-(define (%head? doc start)
+(define (%head? buffer doc start)
   (and (fx> start 0)
        (eqv? (document:token doc (fx- start 1)) #\()
-       (not (and (fx> start 1) (memv (document:token doc (fx- start 2)) '(#\' #\` #\#))))))
+       (not (and (fx> start 1) (memv (document:token doc (fx- start 2)) '(#\' #\` #\#))))
+       (not (%binding? buffer doc start))))
 
 ;; In ,@name the @ belongs to the unquote, though Scheme's symbols may
 ;; hold it.
@@ -60,7 +83,7 @@
                   (let ([start (%name-start (buffers:document buffer) start end)])
                     (and (fx<= start point)
                          (completion:region start end
-                           (%sources-for buffer (%head? (buffers:document buffer) start)))))))))))
+                           (%sources-for buffer (%head? buffer (buffers:document buffer) start)))))))))))
 
 (define (%add-name-region) (hooks:add-local! completion:find-region name-region))
 

@@ -13,7 +13,7 @@
   (tables:set! syntax:bracket-users 'test (lambda (buffer) (eq? buffer k)))
   (check-equal? #t (syntax:brackets-used? k))
   (syntax-highlighting:update!)
-  (brackets-become k '((1 2 ((bracket . 1))) (4 5 ((bracket . 2))) (6 7 ((bracket . mismatched))) (8 13 ((bracket . 2)))
+  (brackets-become k '((1 2 ((bracket . 1))) (4 5 ((bracket . 2))) (6 7 ((bracket . mismatched))) (12 13 ((bracket . 2)))
                        (14 15 ((bracket . 2))) (24 25 ((bracket . 1))) (25 26 ((bracket . unmatched)))))
   (tables:remove! syntax:bracket-users 'test)
   (syntax-highlighting:update!)

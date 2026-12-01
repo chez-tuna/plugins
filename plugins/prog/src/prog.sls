@@ -1,5 +1,5 @@
 #!tuna
-(import (modes) (hooks) (tables))
+(import (modes) (files) (hooks) (options) (tables))
 
 (tables:define-table keymap
   "Keys in every buffer whose major mode derives from prog:mode, searched after the language's own keymap.")
@@ -11,3 +11,7 @@
   (lighter "Prog")
   (keymap keymap)
   (hook mode-hook))
+
+(define (%require-final-newline) (options:set-local! files:require-final-newline #t))
+
+(hooks:add! mode-hook %require-final-newline)

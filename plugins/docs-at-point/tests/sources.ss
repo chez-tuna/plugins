@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (timers) (commands) (keys) (buffers) (views)
-        (layout) (layout-split) (editing) (docs-at-point))
+        (layout) (layout-split) (editing) (minibuffer) (buffer-picker) (docs-at-point))
 
 (options:set! docs-at-point:delay 0.05)
 
@@ -238,3 +238,13 @@
     (docs-at-point:ask-sources (view))
     (wait-for-display)
     (check-equal? (list (list (view) '("local") #t)) (displayed))))
+
+(test "a command that shows another buffer, as C-x b does, asks about the place there"
+  (let ([other (buffers:make "other" "one\n")])
+    (hooks:remove! docs-at-point:sources fast)
+    (hooks:add! docs-at-point:sources at-point)
+    (test-user:press! "C-x b")
+    (test-user:type! "other")
+    (test-user:press! "RET")
+    (test-runner:wait-until (lambda () (member (list (view) '("at 1") #f) shown)))
+    (check (eq? other (views:buffer (view))))))

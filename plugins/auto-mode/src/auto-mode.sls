@@ -13,7 +13,8 @@
 (options:define-option default-mode modes:fundamental symbol?
   "The major mode auto-mode:choose returns when no chooser gives one.")
 
-(module %internals (check-buffer interpreter without-version without-tilde file-name-keys glob? glob-match-length)
+(module %internals (check-buffer interpreter without-version without-backup-version without-ignored-suffix file-name-keys glob?
+                    glob-match-length)
 
   (define (check-buffer who b)
     (unless (buffers:buffer? b)
@@ -69,11 +70,61 @@
           (loop (fx- i 1))
           (substring program 0 (if (and (fx> i 0) (char=? (string-ref program (fx- i 1)) #\-)) (fx- i 1) i)))))
 
-  (define (without-tilde name)
+  (define (version-char? c)
+    (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\: #\# #\@ #\^ #\. #\_))))
+
+  ;; Git names a relative version foo.js.~HEAD~1~.
+  (define (backup-version? body)
+    (define (version? s) (and (fx> (string-length s) 0) (for-all version-char? (string->list s))))
+    (let ([tilde (string-index #\~ body)])
+      (if tilde
+          (let ([count (substring body (fx+ tilde 1) (string-length body))])
+            (and (version? (substring body 0 tilde))
+                 (fx> (string-length count) 0)
+                 (for-all char-numeric? (string->list count))))
+          (version? body))))
+
+  (define (without-backup-version name)
     (let ([n (string-length name)])
       (if (and (fx> n 0) (char=? (string-ref name (fx- n 1)) #\~))
-          (substring name 0 (fx- n 1))
+          (let loop ([i 0])
+            (cond
+              [(fx>= i (fx- n 2)) (substring name 0 (fx- n 1))]
+              [(and (char=? (string-ref name i) #\.) (char=? (string-ref name (fx+ i 1)) #\~)
+                    (backup-version? (substring name (fx+ i 2) (fx- n 1))))
+               (substring name 0 i)]
+              [else (loop (fx+ i 1))]))
           name)))
+
+  ;; Emacs's auto-mode-alist entry "\\.~?[0-9]+\\.[0-9][-.0-9]*~?\\'", after its dot.
+  (define (numeric-version? s)
+    (let* ([n (string-length s)]
+           [a (if (and (fx> n 0) (char=? (string-ref s 0) #\~)) 1 0)]
+           [z (if (and (fx> n a) (char=? (string-ref s (fx- n 1)) #\~)) (fx- n 1) n)])
+      (let digits ([i a])
+        (if (and (fx< i z) (char-numeric? (string-ref s i)))
+            (digits (fx+ i 1))
+            (and (fx> i a) (fx< (fx+ i 1) z) (char=? (string-ref s i) #\.) (char-numeric? (string-ref s (fx+ i 1)))
+                 (let rest ([j (fx+ i 2)])
+                   (or (fx= j z)
+                       (and (let ([c (string-ref s j)]) (or (char-numeric? c) (char=? c #\-) (char=? c #\.)))
+                            (rest (fx+ j 1))))))))))
+
+  (define (without-numeric-version name)
+    (let ([n (string-length name)])
+      (let loop ([i 0])
+        (cond
+          [(fx= i n) #f]
+          [(and (char=? (string-ref name i) #\.) (numeric-version? (substring name (fx+ i 1) n))) (substring name 0 i)]
+          [else (loop (fx+ i 1))]))))
+
+  (define (without-ignored-suffix name)
+    (or (without-numeric-version name)
+        (let ([lower (string-downcase name)] [n (string-length name)])
+          (exists (lambda (extension)
+                    (let ([m (string-length extension)])
+                      (and (fx> n m) (string=? extension (substring lower (fx- n m) n)) (substring name 0 (fx- n m)))))
+                  '(".bak" ".orig" ".in")))))
 
   (define (suffixes base)
     (let ([n (string-length base)])
@@ -168,11 +219,14 @@
   (check-buffer 'auto-mode:by-file-name buffer)
   (unless (string? name)
     (assertion-violation 'auto-mode:by-file-name "not a string" name))
-  (let* ([name (without-tilde name)] [found (%user-entry name)])
-    (cond
-      [(procedure? found) (found buffer name)]
-      [found]
-      [else (%language-file-name name)])))
+  (let loop ([name (without-backup-version name)])
+    (let ([found (%user-entry name)])
+      (cond
+        [(procedure? found) (found buffer name)]
+        [found]
+        [(%language-file-name name)]
+        [(without-ignored-suffix name) => loop]
+        [else #f]))))
 
 (define choose
   (case-lambda

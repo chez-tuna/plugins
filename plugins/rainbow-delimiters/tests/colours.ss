@@ -40,7 +40,7 @@
 (test "the job sends a span per bracket with its depth, and each is drawn with the face of its depth"
   (let ([b (show! (chez-scheme-test/scheme-buffers:scheme-buffer "nested.ss" nested))])
     (depths-become b '(1 2 2 2 3 3 2 1))
-    (check-equal? '((1 2) (9 10) (13 14) (15 16) (21 23) (24 25) (25 26) (26 27))
+    (check-equal? '((1 2) (9 10) (13 14) (15 16) (22 23) (24 25) (25 26) (26 27))
                   (map (lambda (s) (list (car s) (cadr s))) (chez-scheme-test/scheme-buffers:brackets b)))
     (check-equal? '(depth-1 depth-2 depth-2 depth-2 depth-3 depth-3 depth-2 depth-1) (faces (layout:selected-view)))))
 

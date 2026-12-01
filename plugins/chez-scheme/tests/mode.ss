@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (hooks) (tables) (keys) (languages) (modes) (auto-mode) (prog) (buffers) (document) (files) (editing)
+(import (tuna) (test) (test-user) (views) (layout) (options) (hooks) (tables) (keys) (languages) (modes) (auto-mode) (prog) (buffers) (document) (files) (editing)
         (syntax) (syntax-highlighting) (ask) (chez-scheme) (chez-scheme-test scheme-buffers))
 
 ;; ask's own writer reports each message, such as the (New file) of
@@ -45,6 +45,15 @@
                          (let-values ([(start end) (syntax:symbol-bounds s (chez-scheme-test/scheme-buffers:after s word))])
                            (document:text (buffers:document s) start end)))
                        '("(buf" "list->")))))
+
+(test "M-f stops before a $, a % or an @ in a name, as Emacs's scheme-mode does"
+  (for-each
+    (lambda (word)
+      (test-user:show! (string-append "|" word " c"))
+      (modes:set-major-mode chez-scheme:mode (views:buffer (layout:selected-view)))
+      (test-user:press! "M-f")
+      (check-equal? (string-append "a|" (substring word 1 3) " c") (test-user:text)))
+    '("a$b" "a%b" "a@b")))
 
 (test "the lexer gives each kind its class; a node's opening or closing is no character, and an atom lexes as part of a symbol"
   (define (classes doc)

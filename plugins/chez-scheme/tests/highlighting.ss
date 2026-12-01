@@ -37,10 +37,10 @@
   '(("define" keyword) ("area" function) ("\"The area.\"" comment.documentation) ("*" function.builtin) ("define" keyword)
     ("pi" function) ("3.14" number) ("define-record-type" keyword) ("point" type) ("fields" keyword)
     ("define-enumeration" keyword) ("color" type) ("python" function) ("define" keyword) ("let" keyword) ("loop" function)
-    ("0" number) ("my" module) ("lib" module) ("define" keyword) ("two" function) ("\"only a string\"" string)
+    ("0" number) ("library" keyword) ("my" module) ("lib" module) ("export" keyword) ("import" keyword) ("define" keyword) ("two" function) ("\"only a string\"" string)
     ("#%car" function.builtin) ("#2%cdr" function.builtin) ("#3%map" function.builtin)))
 
-(test "definitions' names, documentation, named lets, library names and primitives; a library form gives the scope, here (rnrs)"
+(test "definitions' names, documentation, named lets, library names, a library form's own words and primitives; a library form gives the scope, here (rnrs)"
   (faces-become n n-faces))
 
 (test "a mode change to another stops the job and takes the spans away; back in the mode the buffer is highlighted again"
@@ -57,6 +57,21 @@
     (check-equal? '((bracket . 1) (bracket . 2) (bracket . 2) (bracket . 1)) (map caaddr (chez-scheme-test/scheme-buffers:brackets k)))
     (modes:set-major-mode modes:fundamental k)
     (brackets-become k '())
+    (tables:remove! syntax:bracket-users 'test)
+    (syntax-highlighting:update!)))
+
+(test "a program's import is a keyword, as a library's is, though (rnrs) binds no such name; a list headed import elsewhere is a call"
+  (let ([p (chez-scheme-test/scheme-buffers:scheme-buffer "p.sps" "(import (rnrs))\n(f (import x))\n")])
+    (faces-become p '(("import" keyword)))))
+
+(test "a bracket span covers the bracket alone, without a prefix such as #( or #vu8( holds"
+  (let ([v (chez-scheme-test/scheme-buffers:scheme-buffer "v.ss" "(a #(b) #vu8(1) '(c))")])
+    (tables:set! syntax:bracket-users 'test (lambda (buffer) (eq? buffer v)))
+    (syntax-highlighting:update!)
+    (test-runner:wait-until (lambda () (= 8 (length (chez-scheme-test/scheme-buffers:brackets v)))))
+    (check-equal? '("(" "(" ")" "(" ")" "(" ")" ")")
+                  (map (lambda (s) (document:text (buffers:document v) (car s) (cadr s)))
+                       (chez-scheme-test/scheme-buffers:brackets v)))
     (tables:remove! syntax:bracket-users 'test)
     (syntax-highlighting:update!)))
 
