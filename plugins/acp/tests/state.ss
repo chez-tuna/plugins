@@ -1,0 +1,70 @@
+(import (tuna) (test) (test-runner) (acp) (acp-test) (acp-test fake))
+
+(acp-test:use-fake!)
+
+(define s (acp-test:started (getenv "HOME")))
+
+(test "a session has the agent's modes, configuration options with choices, and commands"
+  (check-equal? '(("default" "Manual" "Always ask") ("plan" "Plan" "Plan first") ("auto" "Auto" #f))
+    (map (lambda (m) (list (acp:mode-id m) (acp:mode-name m) (acp:mode-description m))) (acp:session-modes s)))
+  (check-equal? "default" (acp:mode-id (acp:session-mode s)))
+  (check-equal? '(("model" "Model" "default") ("mode" "Mode" "default"))
+    (map (lambda (o) (list (acp:config-option-id o) (acp:config-option-name o) (acp:config-option-value o)))
+         (acp:session-config-options s)))
+  (check-equal? '(("default" "Default" #f) ("haiku" "Haiku 5.5" "Fastest"))
+    (map (lambda (c) (list (acp:config-choice-value c) (acp:config-choice-name c) (acp:config-choice-description c)))
+         (acp:config-option-choices (acp:session-model s))))
+  (test-runner:wait-until (lambda () (pair? (acp:session-commands s))))
+  (check-equal? '(("compact" "Compact the session") ("review" "Review the changes"))
+    (map (lambda (c) (list (acp:slash-command-name c) (acp:slash-command-description c))) (acp:session-commands s)))
+  (check (acp:session-takes-prompts? s))
+  (check (acp:session-steers? s)))
+
+(test "the agent's plan, usage, title and mode reach the session"
+  (acp-test:turn! s "(plan (\"Read\" \"completed\") (\"Edit\" \"in_progress\")) (usage 25284 1000000 0.41) (title \"Notes\") (mode \"plan\")")
+  (check-equal? '(("Read" completed) ("Edit" in-progress))
+    (map (lambda (e) (list (acp:plan-entry-text e) (acp:plan-entry-status e))) (acp:session-plan s)))
+  (let ([u (acp:session-usage s)])
+    (check-equal? '(25284 1000000 0.41) (list (acp:usage-used u) (acp:usage-size u) (acp:usage-cost u))))
+  (check-equal? "Notes" (acp:session-title s))
+  (check-equal? "plan" (acp:mode-id (acp:session-mode s))))
+
+(test "acp:set-mode! sets the mode; acp:saved-sessions lists the folder's sessions"
+  (acp:set-mode! s (caddr (acp:session-modes s)))
+  (check-equal? "auto" (acp:mode-id (acp:session-mode s)))
+  (let ([saved (acp:saved-sessions 'fake (getenv "HOME"))])
+    (check-equal? (list (list (acp:session-id s) "Notes")) (map (lambda (v) (list (acp:saved-session-id v) (acp:saved-session-title v))) saved))
+    (check (time? (acp:saved-session-updated (car saved))))))
+
+(test "a text sent while a turn runs goes to the agent at once and waits in the queue until the prompt before it is answered, then shows as your message"
+  (acp:send! s "(say \"m1\" \"First\") (gate \"queued\")")
+  (test-runner:wait-until (lambda () (member '(reply "First") (acp-test:transcript s))))
+  (acp:send! s "(say \"m2\" \"Second\")")
+  (check-equal? '(("(say \"m2\" \"Second\")") ()) (call-with-values (lambda () (acp:session-queue s)) list))
+  (acp-test/fake:open-gate! "queued")
+  (acp-test:idle s)
+  (check-equal? '((reply "First") (user "(say \"m2\" \"Second\")") (reply "Second")) (list-tail (acp-test:transcript s) 2))
+  (check-equal? '(() ()) (call-with-values (lambda () (acp:session-queue s)) list)))
+
+(test "acp:send-now! steers a running turn, and with none running sends the text as a prompt"
+  (acp:send! s "(say \"m3\" \"Long\") (gate \"steered\") (say \"m3\" \" never\")")
+  (test-runner:wait-until (lambda () (member '(reply "Long") (acp-test:transcript s))))
+  (acp:send-now! s "(say \"m4\" \"Steered\")")
+  (acp-test:idle s)
+  (check-equal? '((reply "Long") (user "(say \"m4\" \"Steered\")") (reply "Steered")) (list-tail (acp-test:transcript s) 6))
+  (acp:send-now! s "(say \"m5\" \"Idle\")")
+  (acp-test:idle s)
+  (check-equal? '((user "(say \"m5\" \"Idle\")") (reply "Idle")) (list-tail (acp-test:transcript s) 9)))
+
+(test "acp:fork! starts a session holding a copy of the conversation, on the same agent"
+  (let ([copy (acp:fork! s)])
+    (check (not (equal? (acp:session-id s) (acp:session-id copy))))
+    (check-equal? (acp-test:transcript s) (acp-test:transcript copy))
+    (check-equal? 'idle (acp:session-activity copy))
+    (check-equal? (acp-test:agent-pid s) (acp-test:agent-pid copy))))
+
+(test "acp:send-now! refuses while the session starts"
+  (let ([starting (acp:start 'fake (getenv "HOME"))])
+    (check-equal? 'starting (acp:session-activity starting))
+    (check-equal? '(refused "Fake is starting")
+      (guard (c [(acp:refused? c) (list 'refused (condition-message c))]) (acp:send-now! starting "now")))))
