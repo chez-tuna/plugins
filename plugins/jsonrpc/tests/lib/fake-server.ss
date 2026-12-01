@@ -1,4 +1,4 @@
-(define-values (libraries record) (apply values (command-line-arguments)))
+(define-values (libraries record framing) (apply values (command-line-arguments)))
 
 (library-directories
   (map (lambda (id)
@@ -15,8 +15,11 @@
   (put-bytevector out bytes)
   (flush-output-port out))
 
+(define lines? (string=? framing "lines"))
+
 (define (send! message)
-  (write-bytes! (body->frame (json-rpc-message->bytevector message))))
+  (let ([body (json-rpc-message->bytevector message)])
+    (write-bytes! (if lines? (body->line body) (body->frame body)))))
 
 (define (note! text)
   (call-with-port (open-file-output-port record (file-options no-fail no-truncate append)
@@ -27,7 +30,7 @@
   (let ([pair (and (list? object) (assoc key object))]) (and pair (cdr pair))))
 
 (define (read-message)
-  (let ([body (read-frame in)])
+  (let ([body (if lines? (read-line-frame in) (read-frame in))])
     (and (not (eof-object? body))
          (begin
            (note! (utf8->string body))
@@ -80,7 +83,9 @@
                  [(json-rpc-response-error reply)
                   => (lambda (e) (list (cons "error" (json-rpc-error-code e)) (cons "message" (condition-message e))))]
                  [else (list (cons "result" (json-rpc-response-result reply)))]))))]
-        [(exit) (exit (ref params "status"))]
+        [(exit)
+         (for-each (lambda (s) (write-bytes! (string->utf8 s))) (vector->list (or (ref params "texts") '#())))
+         (exit (ref params "status"))]
         [else
          (send! (make-json-rpc-error-response id
                   (make-json-rpc-error json-rpc-method-not-found-code "no such method")))]))))

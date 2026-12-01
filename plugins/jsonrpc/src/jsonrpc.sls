@@ -8,6 +8,8 @@
   "How many characters each connection's events log keeps; the oldest lines go first, and with 0 nothing is logged."
   (lambda (size) (%events-log-size-changed size)))
 
+(define-enumeration framing (content-length lines) %framings)
+
 (define-condition-type &ended &error %make-ended ended?
   (status ended-status))
 
@@ -32,46 +34,59 @@
 
 (buffers:define-kind %events (consent %refuse-edits))
 
-;; Frames are read and parsed off the main thread, and the events log's
+;; Messages are read and parsed off the main thread, and the events log's
 ;; lines made there too, since one answer can hold a project's diagnostics
 ;; or a long completion list. The job is told whether the log is on, so it
 ;; makes no line the log would drop. A piece's stray bytes are emitted
 ;; after its bodies, so the events log keeps their order within the piece
 ;; as well as it can.
-(jobs:define-worker (%reader log? emit receive)
+(jobs:define-worker (%reader settings emit receive)
   (import (json-rpc framing) (json) (jsonrpc log-lines))
+  (define log? (cdr settings))
   (define (message-of c)
     (cond
       [(not (message-condition? c)) "not JSON"]
       [(and (format-condition? c) (irritants-condition? c))
        (apply format (condition-message c) (condition-irritants c))]
       [else (condition-message c)]))
-  (let* ([stray '()]
-         [reader (make-frame-reader (lambda (bytes) (when log? (set! stray (cons bytes stray)))))])
+  (define (emit-body! x)
+    (emit
+      (cond
+        [(frame-error? x) (vector 'frame-error (condition-message x))]
+        [else
+         (let ([line (and log? (log-line "<-- " (utf8->string x)))])
+           (guard (c [(json-error? c) (vector 'not-json line (message-of c))])
+             (vector 'body line (bytevector->json x))))])))
+  (define (read-pieces! read-piece! at-end!)
     (let loop ()
       (let ([piece (receive)])
         (case piece
-          [(end) (void)]
+          [(end) (at-end!)]
           [(log-on log-off) (set! log? (eq? piece 'log-on)) (loop)]
-          [else
-           (for-each
-             (lambda (x)
-               (emit
-                 (cond
-                   [(frame-error? x) (vector 'frame-error (condition-message x))]
-                   [else
-                    (let ([line (and log? (log-line "<-- " (utf8->string x)))])
-                      (guard (c [(json-error? c) (vector 'not-json line (message-of c))])
-                        (vector 'body line (bytevector->json x))))])))
-             (frame-reader-read! reader piece))
+          [else (read-piece! piece) (loop)]))))
+  (case (car settings)
+    [(content-length)
+     (let* ([stray '()]
+            [reader (make-frame-reader (lambda (bytes) (when log? (set! stray (cons bytes stray)))))])
+       (read-pieces!
+         (lambda (piece)
+           (for-each emit-body! (frame-reader-read! reader piece))
            (unless (null? stray)
              (emit (vector 'stray (log-lines "stray: " (apply string-append (map utf8->string (reverse stray))))))
-             (set! stray '()))
-           (loop)])))))
+             (set! stray '())))
+         void))]
+    [(lines)
+     (let ([reader (make-line-reader)])
+       (read-pieces!
+         (lambda (piece) (for-each (lambda (line) (emit-body! (car line))) (line-reader-read! reader piece)))
+         (lambda ()
+           (let ([cut (line-reader-held reader)])
+             (when (and log? (fx> (bytevector-length cut) 0))
+               (emit (vector 'cut (log-line "cut: " (utf8->string cut)))))))))]))
 
 (module %internals
   (make-handlers handlers? handlers-request handlers-notification handlers-cancel handlers-exit
-   make-connection is-connection? %connection-name %connection-process %connection-process-set!
+   make-connection is-connection? %connection-name %connection-framing %connection-process %connection-process-set!
    %connection-job %connection-job-set! %connection-handlers %connection-owner
    %connection-running? %connection-running?-set! %connection-status %connection-status-set!
    %connection-pending next-id! %connection-end-sent? %connection-end-sent?-set!
@@ -91,14 +106,14 @@
 
   (define-record-type (%connection make-connection is-connection?)
     (sealed #t)
-    (fields name handlers owner pending
+    (fields name framing handlers owner pending
             (mutable process) (mutable job) (mutable running?) (mutable status)
             (mutable next-id) (mutable end-sent?) (mutable job-ended?) (mutable finished?)
             (mutable events) (mutable frame-error-reported?))
     (protocol
       (lambda (new)
-        (lambda (name handlers owner)
-          (new name handlers owner (make-eqv-hashtable) #f #f #t #f 0 #f #f #f #f #f)))))
+        (lambda (name framing handlers owner)
+          (new name framing handlers owner (make-eqv-hashtable) #f #f #t #f 0 #f #f #f #f #f)))))
 
   (define (next-id! c)
     (let ([id (fx+ (%connection-next-id c) 1)])
@@ -247,7 +262,8 @@
 (define (%send! c message)
   (let ([bytes (json-rpc-message->bytevector message)])
     (%log! c (log-line "--> " (utf8->string bytes)))
-    (processes:send! (%connection-process c) (body->frame bytes))))
+    (processes:send! (%connection-process c)
+      (if (eq? (%connection-framing c) (framing lines)) (body->line bytes) (body->frame bytes)))))
 
 (define (%call-cancel! c id)
   (let ([cancel (handlers-cancel (%connection-handlers c))])
@@ -256,27 +272,29 @@
 
 (define start
   (case-lambda
-    [(name command handlers) (start name command handlers #f)]
-    [(name command handlers options)
+    [(name command handlers) (start name command handlers (processes:options) (framing content-length))]
+    [(name command handlers options) (start name command handlers options (framing content-length))]
+    [(name command handlers options framing)
      (unless (string? name)
        (assertion-violation 'jsonrpc:start "not a string" name))
      (unless (and (list? command) (pair? command) (for-all string? command))
        (assertion-violation 'jsonrpc:start "not a list of a program and its arguments" command))
      (unless (handlers? handlers)
        (assertion-violation 'jsonrpc:start "not jsonrpc:handlers" handlers))
-     (when options
-       (unless (processes:options? options)
-         (assertion-violation 'jsonrpc:start "not processes:options" options))
-       (when (processes:options-terminal options)
-         (assertion-violation 'jsonrpc:start "a connection has no terminal" options))
-       (when (processes:options-separate-stderr options)
-         (assertion-violation 'jsonrpc:start "a connection keeps standard error apart itself" options)))
-     (let* ([c (make-connection name handlers (current-owner))]
+     (unless (processes:options? options)
+       (assertion-violation 'jsonrpc:start "not processes:options" options))
+     (when (processes:options-terminal options)
+       (assertion-violation 'jsonrpc:start "a connection has no terminal" options))
+     (when (processes:options-separate-stderr options)
+       (assertion-violation 'jsonrpc:start "a connection keeps standard error apart itself" options))
+     (unless (and (symbol? framing) (enum-set-member? framing (enum-set-universe (%framings))))
+       (assertion-violation 'jsonrpc:start "not a jsonrpc:framing" framing))
+     (let* ([c (make-connection name framing handlers (current-owner))]
             [stderr (processes:line-receiver 0
                       (lambda (line end)
                         (unless (or (eof-object? line) (%connection-finished? c)) (%log! c (log-line "stderr: " line)))))])
        (%connection-job-set! c
-         (jobs:start %reader (> (events-log-size) 0)
+         (jobs:start %reader (cons framing (> (events-log-size) 0))
            (lambda (value) (unless (%connection-finished? c) (%parsed! c value)))
            (lambda (ended) (unless (%connection-finished? c) (%job-ended! c)))))
        (remember-connection! c)
@@ -290,8 +308,8 @@
                      (jobs:send! (%connection-job c) bytes))))
              (lambda (status) (unless (%connection-finished? c) (%exited! c status)))
              (processes:options
-               [directory (and options (processes:options-directory options))]
-               [environment (and options (processes:options-environment options))])
+               [directory (processes:options-directory options)]
+               [environment (processes:options-environment options)])
              stderr)))
        (watch-owner! (current-owner))
        c)]))
@@ -362,6 +380,7 @@
      (%log! c (vector-ref value 1))
      (%log! c (log-line "not JSON: " (vector-ref value 2)))]
     [(stray) (for-each (lambda (line) (%log! c line)) (vector-ref value 1))]
+    [(cut) (%log! c (vector-ref value 1))]
     [(frame-error) (%frame-error! c (vector-ref value 1))]))
 
 ;; Only the first is reported, so a program that keeps writing stray

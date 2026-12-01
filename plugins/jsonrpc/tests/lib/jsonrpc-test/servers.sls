@@ -1,21 +1,31 @@
 #!tuna
-(import (buffers) (document) (jsonrpc) (json-rpc) (test-runner))
+(import (buffers) (document) (processes) (jsonrpc) (json-rpc) (test-runner))
 
 (define %records 0)
 
 ;; The stand-in server is a Chez script, not a test file, so it sits in
 ;; lib/; a test reaches its plugin's files in the install's copy.
-(define (start! name handlers)
+(define (%fake-server framing)
   (set! %records (+ %records 1))
   (let ([record (format "~a/record-~a" (getenv "HOME") %records)] [tuna (car (command-line))])
     (values
-      (jsonrpc:start name
-        (list tuna "--script" (string-append (path-parent tuna) "/plugins/jsonrpc/tests/lib/fake-server.ss")
-              (string-append (path-parent tuna) "/libraries") record)
-        handlers)
+      (list tuna "--script" (string-append (path-parent tuna) "/plugins/jsonrpc/tests/lib/fake-server.ss")
+            (string-append (path-parent tuna) "/libraries") record (symbol->string framing))
       record)))
 
-(define (start name handlers) (let-values ([(c record) (start! name handlers)]) c))
+(define start!
+  (case-lambda
+    [(name handlers)
+     (let-values ([(command record) (%fake-server (jsonrpc:framing content-length))])
+       (values (jsonrpc:start name command handlers) record))]
+    [(name handlers framing)
+     (let-values ([(command record) (%fake-server framing)])
+       (values (jsonrpc:start name command handlers (processes:options) framing) record))]))
+
+(define start
+  (case-lambda
+    [(name handlers) (let-values ([(c record) (start! name handlers)]) c)]
+    [(name handlers framing) (let-values ([(c record) (start! name handlers framing)]) c)]))
 
 (define (record-of path)
   (if (file-exists? path)

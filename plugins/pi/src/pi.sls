@@ -105,43 +105,25 @@
 
 ;; Pi's output is split into lines and parsed off the main thread, since
 ;; one answer holds a whole session, which reaches a hundred megabytes.
-;; Lines are split on LF only, as Pi's framing requires: U+2028 may
-;; appear inside a string.
+;; Output is followed from offset 0, so a first piece that starts later is
+;; output whose start the log no longer held, and it may begin inside a
+;; line.
 (jobs:define-worker (%parser input emit receive)
-  (import (json))
-  (define (line-of parts)
-    (let* ([n (fold-left (lambda (n p) (fx+ n (bytevector-length p))) 0 parts)]
-           [joined (make-bytevector n)])
-      (fold-left (lambda (at p) (bytevector-copy! p 0 joined at (bytevector-length p)) (fx+ at (bytevector-length p)))
-                 0 parts)
-      (if (and (fx> n 0) (fx= (bytevector-u8-ref joined (fx- n 1)) 13))
-          (let ([trimmed (make-bytevector (fx- n 1))])
-            (bytevector-copy! joined 0 trimmed 0 (fx- n 1))
-            trimmed)
-          joined)))
-  (define (part bytes start end)
-    (let ([p (make-bytevector (fx- end start))])
-      (bytevector-copy! bytes start p 0 (fx- end start))
-      p))
-  (define (emit-line! bytes end)
-    (emit (cons end (guard (c [(json-error? c) #f]) (bytevector->json bytes)))))
-  (let loop ([held '()] [first? #t] [skipping? #f])
+  (import (json-rpc framing) (json))
+  (let loop ([reader #f] [start 0])
     (let ([chunk (receive)])
       (if (eq? chunk 'end)
           (emit 'end)
-          (let* ([bytes (car chunk)] [end (cdr chunk)] [n (bytevector-length bytes)] [start (- end n)]
-                 [skipping? (if first? (> start 0) skipping?)])
-            (let scan ([i 0] [j 0] [held held] [skipping? skipping?])
-              (cond
-                [(fx= j n)
-                 (loop (if (or skipping? (fx= i n)) held (cons (part bytes i n) held)) #f skipping?)]
-                [(fx= (bytevector-u8-ref bytes j) 10)
-                 (unless skipping?
-                   (let ([line (line-of (reverse (cons (part bytes i j) held)))])
-                     (unless (fx= (bytevector-length line) 0)
-                       (emit-line! line (+ start j 1)))))
-                 (scan (fx+ j 1) (fx+ j 1) '() #f)]
-                [else (scan i (fx+ j 1) held skipping?)])))))))
+          (let* ([bytes (car chunk)]
+                 [start (if reader start (- (cdr chunk) (bytevector-length bytes)))]
+                 [reader (or reader (if (> start 0) (make-mid-stream-line-reader) (make-line-reader)))])
+            (for-each
+              (lambda (line)
+                (emit (cons (+ start (cdr line))
+                            (and (bytevector? (car line))
+                                 (guard (c [(json-error? c) #f]) (bytevector->json (car line)))))))
+              (line-reader-read! reader bytes))
+            (loop reader start))))))
 
 ;; Only the lines that name a session or hold a message are parsed, so a
 ;; long session is read without building its entries.
