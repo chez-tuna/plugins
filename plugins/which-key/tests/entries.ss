@@ -90,3 +90,15 @@
   (test-user:press! "s")
   (check-equal? #f (keys:pending (test-user:client)))
   (keys:unbind! keys:global "C-c w h <mouse-1>"))
+
+(test "a keymap bound inside itself has no entry for the key that reaches it again, and no popup shows after that key"
+  (tables:define-table looping-keymap "Loops.")
+  (keys:bind! looping-keymap "a" which-key-test:honk)
+  (keys:bind! looping-keymap "l" looping-keymap)
+  (keys:bind! keys:global "C-c w o" looping-keymap)
+  (test-user:press! "C-c w o")
+  (check-equal? '("C-c w o" ("a" "which-key-test:honk")) (which-key-test:popup))
+  (test-user:press! "l")
+  (check-equal? '("C-c w o l" #f) (list (keys:pending (test-user:client)) (which-key-test:popup)))
+  (test-user:press! "a")
+  (tables:remove! keys:global "C-c w o"))

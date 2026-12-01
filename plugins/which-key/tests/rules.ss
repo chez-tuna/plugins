@@ -156,3 +156,15 @@
     (test-user:press! "s")
     (check-equal? #f (which-key-test:popup)))
   (options:unset! echo-area:echo-keystrokes))
+
+(commands:define-command (read-keys) "Reads a key sequence with a prompt." (keys:read-key-sequence "Key: "))
+
+(keys:bind! keys:global "C-c r" read-keys)
+
+(test "while a command reads a key sequence, the popup shows for the keys read so far, and goes once the sequence is whole"
+  (test-user:press! "C-c r")
+  (test-user:press! "C-c w")
+  (shown)
+  (check-equal? "C-c w" (car (which-key-test:popup)))
+  (test-user:press! "z")
+  (check-equal? #f (which-key-test:popup)))

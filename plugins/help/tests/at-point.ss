@@ -57,6 +57,10 @@
   (show! plain 22)
   (check-equal? '("editing:forward-word" "editing:forward-word") (list (default-of "C-h f") (default-of "C-h x"))))
 
+(test "C-h w and C-h a offer the command at point, as C-h x does"
+  (show! plain 22)
+  (check-equal? '("editing:forward-word" "editing:forward-word") (list (default-of "C-h w") (default-of "C-h a"))))
+
 (test "a space after a list's opening bracket makes no call, so nothing is offered"
   (show! plain 48)
   (check-equal? '(#f #f) (list (default-of "C-h f") (default-of "C-h x"))))

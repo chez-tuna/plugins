@@ -168,12 +168,12 @@
   (for-each (lambda (key) (%press-key! page key)) (map (lambda (c) (%key->browser-key (%char-key c))) (string->list text))))
 
 ;; A page posts a press and a release, and a click runs its command at
-;; the release.
+;; the release; on an on-screen key it posts the key in their place.
 (define (click! page element)
   (%check-element 'test-browser:click! page element)
   (%send! 'test-browser:click! page
           (lambda () (element-click! element))
-          (%mouse-action? "click")
+          (lambda (item) (or ((%mouse-action? "click") item) (equal? "key" (%field item "type"))))
           "the click"))
 
 (define (%check-element who page element)

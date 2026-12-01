@@ -3,7 +3,7 @@
 ;; A form of its own, so it loads before echo-area.
 (import (echo-area-test beneath))
 
-(import (test-user) (layout) (views) (buffers) (document) (keys) (commands) (modes) (ask) (editing)
+(import (test-user) (layout) (views) (buffers) (document) (keys) (commands) (modes) (hooks) (ask) (editing)
         (echo-area) (echo-area-test))
 
 (define view echo-area-test:view)
@@ -33,3 +33,10 @@
 (test "q leaves the log"
   (test-user:press! "q")
   (check (not (eq? (views:buffer (view)) log))))
+
+(test "an entry of messages-mode-hook runs in the log each time it is made, with the log current"
+  (let ([ran '()])
+    (hooks:add! echo-area:messages-mode-hook (lambda () (set! ran (cons (buffers:name (buffers:current)) ran))))
+    (buffers:kill! (buffers:find "*Messages*"))
+    (echo-area:message! "again")
+    (check-equal? '("*Messages*") ran)))

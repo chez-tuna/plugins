@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (test-user) (test-runner) (web) (keys) (views) (commands) (buffers) (ui) (cdp) (cdp page)
+(import (tuna) (test) (test-browser) (test-user) (test-runner) (web) (keys) (views) (commands) (buffers) (ui) (haml) (cdp) (cdp page)
         (layout) (editing) (echo-area) (minibuffer) (command-picker) (completion))
 
 (define page (test-browser:open))
@@ -69,6 +69,20 @@
   (test-browser:wait-for-applied page)
   (test-browser:click! page (car (test-browser:call (lambda () (page-query page ".ui-button")))))
   (check-equal? 1 clicked))
+
+(define (draw-on-screen-key node view)
+  (haml (:button.on-screen-key ([type "button"] [data-key "<f9>"]) (views:draw-children view node))))
+
+(buffers:define-kind on-screen-key (draw draw-on-screen-key))
+
+(keys:bind! keys:global "<f9>" note-click)
+
+(test "a click on an on-screen key reaches Tuna as its key, and has run the key's command by the time click! returns"
+  (layout:switch-to-buffer (buffers:make "on-screen keys" (on-screen-key '() "n\n")))
+  (test-browser:wait-for-applied page)
+  (let ([before clicked])
+    (test-browser:click! page (car (test-browser:call (lambda () (page-query page ".on-screen-key")))))
+    (check-equal? (+ before 1) clicked)))
 
 (test "a key no keyboard has, a click on what is no element of the page, and a page test-browser did not open, raise"
   (check-raises assertion-violation? (test-browser:press! page "<mouse-1>"))

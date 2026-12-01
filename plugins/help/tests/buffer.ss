@@ -139,6 +139,12 @@
       (check (member "[<f5>]            help-test/harpo:honk" lines))
       (check (member "[g]               <buffers:revert-buffer>" lines)))))
 
+(test "C-h l puts point at the start of its title, as every description does, though the newest keys are at the end"
+  (let ([view (help-test:help-view)])
+    (views:set-point! view (- (document:length (buffers:document (help-buffer))) 1))
+    (test-user:press! "C-h l")
+    (check-equal? '("Recent keys" 2) (list (help-test:title) (views:point view)))))
+
 (test "going back to a command or a name that is gone says so, and the history goes on past it"
   (let loop ([seen '()] [n 0])
     (if (< n 8)
@@ -162,6 +168,15 @@
     (check-equal? "2" (test-user:element-attribute (car (test-user:elements help "help-heading")) "aria-level"))
     (check (pair? (test-user:elements help "help-bindings"))))
   (check-equal? "help/help.css" (tables:ref web:stylesheets 'help #f)))
+
+(test "every link in *Help* is drawn clickable, and nothing else in it is"
+  (help:describe-key "C-x o" (car (views:showing (buffers:find "*test*"))))
+  (test-user:settle)
+  (let* ([help (car (test-user:elements (test-user:screen) "help"))] [marked (test-user:elements-with help "data-click")])
+    (check-equal? (map (lambda (link) "clickable") (test-user:elements help "ui-link"))
+                  (map (lambda (e) (test-user:element-attribute e "data-click")) marked))
+    (check (pair? marked))
+    (check (for-all (lambda (e) (= 1 (length (test-user:elements e "ui-link")))) marked))))
 
 (test "*Help* derives from modes:special, whose keymap gives the keys for reading, and g refreshes through buffers:revert-buffer"
   (layout:select! (help-test:help-view))

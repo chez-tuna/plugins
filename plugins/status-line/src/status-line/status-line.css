@@ -45,9 +45,12 @@
   }
 
   /* The region's size is the longest segment on the left and the least
-     needed, so it gives way before the name and the position. */
+     needed, so it gives way before any other. A shrink factor, however
+     large, still takes a fraction of a pixel from each of the others,
+     enough to cut their text short. */
   .status-line-segment[data-segment="status-line:region-size"] {
-    flex-shrink: 100;
+    flex: 1 1 0;
+    max-inline-size: max-content;
   }
 
   .status-line-right {

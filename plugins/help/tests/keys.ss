@@ -25,6 +25,12 @@
   (check (eq? notes (views:buffer (view))))
   (check-equal? 2 (views:point (help-test:help-view))))
 
+(test "a description shows *Help* and echoes no hint of how to leave it"
+  (echo-area:message! "")
+  (test-user:press! "C-h k C-c h")
+  (check-equal? '("C-c h runs the command help-test/harpo:honk, bound by (help-test harpo)" #f)
+                (list (help-test:title) (echo-area:current-message))))
+
 (test "a binding made by the test's own owner names that owner"
   (keys:bind! help-test/harpo:keymap "C-c h" help-test/harpo:quiet)
   (help:describe-key "C-c h" (view))
@@ -75,6 +81,11 @@
         (check-equal? before (help-test:title)))
       '("C-g" "C-x C-g" "ESC"))
     (check-equal? "Quit" (echo-area:current-message))))
+
+(test "a quit key cancels C-h c, which says Quit and nothing about a binding"
+  (let ([before (help-test:title)])
+    (check-equal? '(cancelled) (report-messages (lambda () (test-user:press! "C-h c") (test-user:press! "C-g"))))
+    (check-equal? (list "Quit" before) (list (echo-area:current-message) (help-test:title)))))
 
 (test "C-h k and C-h c ask with a prompt, which the reading keys give"
   (test-user:press! "C-h k")

@@ -30,3 +30,12 @@
   (check (buffers:internal-name? (buffers:name (echo-area-test:echo-buffer))))
   (test-user:press! "C-x o")
   (check (not (eq? (echo-area-test:view) (echo-area-test:echo-view)))))
+
+(test "while C-u C-x 1 zooms to the whole screen the echo area draws nothing and a message is only logged; C-x 1 brings the echo area back, empty, since that key cleared the message"
+  (test-user:press! "C-u C-x 1")
+  (echo-area:message! "while zoomed")
+  (test-user:settle)
+  (check-equal? '("while zoomed" #f "while zoomed") (list (echo-area:current-message) (echo-area-test:element) (echo-area-test:last-logged)))
+  (test-user:press! "C-x 1")
+  (check-equal? '(#f #f) (list (echo-area:current-message) (echo-area-test:echo)))
+  (check (echo-area-test:element)))

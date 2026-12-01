@@ -713,9 +713,9 @@
 
 (keys:bind! layout:part-mode-keymap "w r" wrap-in-row)
 (keys:bind! layout:part-mode-keymap "w c" wrap-in-column)
+(keys:bind! resize-keymap "^" enlarge-vertically)
 (keys:bind! resize-keymap "}" enlarge)
 (keys:bind! resize-keymap "{" shrink)
-(keys:bind! resize-keymap "^" enlarge-vertically)
 (keys:bind! resize-keymap "v" shrink-vertically)
 (tables:set! keys:repeat-keymaps resize-keymap)
 (options:set! layout:display-action display-pop-up)

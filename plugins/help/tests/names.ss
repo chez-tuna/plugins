@@ -130,6 +130,18 @@
   (check-equal? "help-test/harpo:honk" (read-and-describe "C-h x" ""))
   (check-equal? "help-test/harpo:quiet" (read-and-describe "C-h a" "help-test/harpo:quiet")))
 
+(define (question-of keys)
+  (layout:select! notes-view)
+  (test-user:press! keys)
+  (let ([shown (map test-user:element-text (test-user:elements (test-user:screen) "minibuffer-question"))])
+    (check-equal? '(cancelled) (cancels-during (lambda () (test-user:press! "C-g"))))
+    shown))
+
+(test "C-h f, v and o ask for a name, C-h x for a command to describe, C-h w for a command's keys and C-h a for a command by its words"
+  (check-equal? '(("Describe name: ") ("Describe name: ") ("Describe name: ") ("Describe command: ") ("Where is command: ")
+                  ("Apropos command: "))
+                (map question-of '("C-h f" "C-h v" "C-h o" "C-h x" "C-h w" "C-h a"))))
+
 (test "C-h f and C-h x also match inside a name, and C-h a matches the words of a command's name in any order"
   (check-equal? "help-test/harpo:squeeze" (read-and-describe "C-h f" "squeeze"))
   (check-equal? "help-test/harpo:honk" (read-and-describe "C-h x" "honk"))
