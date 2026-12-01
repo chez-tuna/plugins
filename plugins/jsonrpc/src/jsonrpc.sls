@@ -1,6 +1,8 @@
 #!tuna
 (import (processes) (jobs) (buffers) (document) (modes) (json-rpc framing) (json-rpc) (jsonrpc log-lines) (hooks) (options) (tables) (timers) (saved))
 
+(define %self (current-owner))
+
 (options:define-option request-timeout 10 (lambda (v) (and (real? v) (>= v 0)))
   "Seconds jsonrpc:request waits by default.")
 
@@ -105,7 +107,7 @@
   (make-handlers handlers? handlers-request handlers-notification handlers-cancel handlers-orphan handlers-exit
    no-handlers make-already-answered
    make-follow follow-owner follow-handlers follow-job follow-job-set! follow-end-sent? follow-end-sent?-set!
-   follow-job-ended? follow-job-ended?-set!
+   follow-job-ended? follow-job-ended?-set! follow-inbox follow-inbox-set! follow-held? follow-held?-set!
    make-connection is-connection? %connection-name %connection-framing %connection-user?
    %connection-process %connection-process-set! %connection-follow %connection-follow-set!
    %connection-running? %connection-running?-set! %connection-status %connection-status-set!
@@ -130,16 +132,21 @@
   (define-record-type (%already-answered make-already-answered already-answered?)
     (sealed #t))
 
+  ;; Messages wait in the inbox, oldest first, while a task that handling
+  ;; a message handed work to has yet to take its turn, so the task sees
+  ;; that message's effect before any message the program wrote after it.
   (define-record-type (%follow make-follow follow?)
     (sealed #t)
     (fields (immutable owner follow-owner) (immutable handlers follow-handlers)
             (mutable job follow-job follow-job-set!)
             (mutable end-sent? follow-end-sent? follow-end-sent?-set!)
-            (mutable job-ended? follow-job-ended? follow-job-ended?-set!))
+            (mutable job-ended? follow-job-ended? follow-job-ended?-set!)
+            (mutable inbox follow-inbox follow-inbox-set!)
+            (mutable held? follow-held? follow-held?-set!))
     (protocol
       (lambda (new)
         (lambda (owner handlers)
-          (new owner handlers #f #f #f)))))
+          (new owner handlers #f #f #f '() #f)))))
 
   (define-record-type (%connection make-connection is-connection?)
     (sealed #t)
@@ -394,7 +401,7 @@
 (define (%start-reading! c f from)
   (follow-job-set! f
     (jobs:start %reader (vector (%connection-framing c) (> (events-log-size) 0) from)
-      (lambda (value) (when (following? c f) (%parsed! c value)))
+      (lambda (value) (when (following? c f) (%take! c f value)))
       (lambda (ended) (when (following? c f) (%job-ended! c f))))))
 
 (define (%output-receiver c f)
@@ -484,6 +491,34 @@
           (jobs:send! (follow-job f) (if (> size 0) 'log-on 'log-off)))))
     connections))
 
+(define (%take! c f value)
+  (follow-inbox-set! f (append (follow-inbox f) (list value)))
+  (%drain! c f))
+
+(define (%drain! c f)
+  (let loop ()
+    (when (and (pair? (follow-inbox f)) (not (follow-held? f)) (following? c f))
+      (let ([value (car (follow-inbox f))])
+        (follow-inbox-set! f (cdr (follow-inbox f)))
+        (%parsed! c value)
+        (loop))))
+  (when (following? c f) (%finish-if-done! c f)))
+
+;; The main loop runs tasks first in, first out, so the task spawned here
+;; runs after the task just woken or spawned.
+(define (%hold-for-task! c)
+  (let ([f (%connection-follow c)])
+    (when (and f (following? c f) (not (follow-held? f)))
+      (follow-held?-set! f #t)
+      (call-as-owner %self
+        (lambda ()
+          (spawn-task
+            (lambda (restore)
+              (call-with-cancellation-masked
+                (lambda (restore)
+                  (follow-held?-set! f #f)
+                  (%drain! c f))))))))))
+
 (define (%end-reading! f)
   (unless (follow-end-sent? f)
     (follow-end-sent?-set! f #t)
@@ -504,7 +539,8 @@
 ;; A user process's standard error is kept, not followed, so it is logged
 ;; once the program has ended.
 (define (%finish-if-done! c f)
-  (when (and (not (%connection-running? c)) (follow-job-ended? f) (not (%connection-finished? c)))
+  (when (and (not (%connection-running? c)) (follow-job-ended? f) (null? (follow-inbox f)) (not (follow-held? f))
+             (not (%connection-finished? c)))
     (%connection-finished?-set! c #t)
     (forget-connection! c)
     (when (%connection-user? c)
@@ -522,13 +558,15 @@
   (pending-done! p)
   (if (%pending-resume p)
       ((%pending-resume p) (lambda () value))
-      (%run-for p (%pending-on-result p) value)))
+      (%run-for p (%pending-on-result p) value))
+  (%hold-for-task! (%pending-connection p)))
 
 (define (%fail! p condition)
   (pending-done! p)
   (if (%pending-resume p)
       ((%pending-resume p) (lambda () (raise condition)))
-      (%run-for p (%pending-on-error p) condition)))
+      (%run-for p (%pending-on-error p) condition))
+  (%hold-for-task! (%pending-connection p)))
 
 ;; The procedures of an async request run for the owner that sent it; one
 ;; that has been unloaded since gets nothing.
@@ -591,7 +629,8 @@
                  (notification c (json-rpc-notification-method message) (json-rpc-notification-params message))))))))]
     [(json-rpc-request? message)
      (let ([handlers (%connection-handlers c)])
-       (call-as-owner (%connection-owner c) (lambda () (spawn-task (lambda (restore) (%answer-request! c handlers message))))))]))
+       (call-as-owner (%connection-owner c) (lambda () (spawn-task (lambda (restore) (%answer-request! c handlers message)))))
+       (%hold-for-task! c))]))
 
 (define (%answer-request! c handlers message)
   (let ([id (json-rpc-request-id message)] [method (json-rpc-request-method message)]

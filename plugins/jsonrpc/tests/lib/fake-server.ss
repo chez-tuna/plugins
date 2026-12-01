@@ -78,6 +78,20 @@
          (for-each (lambda (method) (send! (make-json-rpc-notification method '(("n" . 1)))))
                    (vector->list (ref params "methods")))
          (answer! "sent")]
+        [(ask-then-notify)
+         (set! asked (+ asked 1))
+         (let ([mine (string-append "server-" (number->string asked))])
+           (send! (make-json-rpc-request mine "question" 'null))
+           (for-each (lambda (method) (send! (make-json-rpc-notification method '(("n" . 1)))))
+                     (vector->list (ref params "methods")))
+           (let ([reply (answer-of mine)])
+             (answer! (if reply (json-rpc-response-result reply) 'null))))]
+        [(answer-then-notify fail-then-notify)
+         (if (string=? (json-rpc-request-method m) "answer-then-notify")
+             (answer! "answered")
+             (send! (make-json-rpc-error-response id (make-json-rpc-error -32000 "refused"))))
+         (for-each (lambda (method) (send! (make-json-rpc-notification method '(("n" . 1)))))
+                   (vector->list (ref params "methods")))]
         [(ask)
          (set! asked (+ asked 1))
          (let ([mine (string-append "server-" (number->string asked))])
