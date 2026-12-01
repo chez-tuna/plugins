@@ -296,6 +296,37 @@
     (when (= reports %reports)
       (echo-area:message! "Evaluated the ~a buffer" (buffers:name buffer)))))
 
+(define (%listed texts)
+  (if (null? (cdr texts))
+      (car texts)
+      (format "~{~a~^, ~} and ~a" (list-head texts (fx- (length texts) 1)) (car (last-pair texts)))))
+
+(define (%reload-message modules configuration? libraries)
+  (let ([reloaded (append (map (lambda (name) (format "~s" name)) modules)
+                          (if configuration? (list (path-last (plugins:configuration-file))) '()))]
+        [restart (map (lambda (name) (format "~s" name)) libraries)])
+    (cond
+      [(and (null? reloaded) (null? restart)) "Nothing changed"]
+      [(null? restart) (format "Reloaded ~a" (%listed reloaded))]
+      [(null? reloaded) (format "Restart Tuna to load ~a" (%listed restart))]
+      [else (format "Reloaded ~a; restart Tuna to load ~a" (%listed reloaded) (%listed restart))])))
+
+(define (%reloaded-file? buffer)
+  (let ([path (files:path buffer)])
+    (and path
+         (let ([path (%normal-path path)])
+           (or (string=? path (plugins:configuration-file))
+               (let ([module (guard (c [(error? c) #f]) (%path-module 'eval:reload path))])
+                 (and module (module-owner module) #t)))))))
+
+(commands:define-command (reload)
+  "Offers to save each modified buffer of a loaded module's file or of the configuration, then reloads every loaded module whose file changed, with its importers, in one reload, and reads the configuration again if its file changed; then says what it reloaded and which plain libraries need a restart, when nothing was reported meanwhile."
+  (files:save-some-buffers %reloaded-file?)
+  (let ([reports %reports])
+    (let-values ([(port results) (%evaluate plugins:reload!)])
+      (when (= reports %reports)
+        (echo-area:message! "~a" (apply %reload-message results))))))
+
 (keys:bind! keys:global "M-:" expression)
 (keys:bind! chez-scheme:keymap "C-c C-r" region)
 (keys:bind! chez-scheme:keymap "C-c C-k" buffer)

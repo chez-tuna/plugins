@@ -6,8 +6,11 @@
 ;; Chez finds a module stale when its source is newer than its object, and
 ;; file times step with the kernel's clock tick, 1 to 10 ms, so a rewrite
 ;; in the tick of the last compile would look unchanged.
+(define (next-file-tick)
+  (suspend (lambda (resume) (fork-task (lambda (restore) (sleep (make-time 'time-duration 10000000 0)) (resume void))))))
+
 (define (write-file! name text)
-  (suspend (lambda (resume) (fork-task (lambda (restore) (sleep (make-time 'time-duration 10000000 0)) (resume void)))))
+  (next-file-tick)
   (call-with-output-file (home-path name) (lambda (p) (put-string p text)) 'replace))
 
 ;; Tests visit, edit and reload greet.sls as a user's own module, in lib/.
