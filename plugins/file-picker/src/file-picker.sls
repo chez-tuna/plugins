@@ -1,5 +1,5 @@
 #!tuna
-(import (completion) (minibuffer) (files) (jobs) (ask) (layout) (commands) (keys) (buffers) (document) (views) (faces)
+(import (completion) (minibuffer) (files) (projects) (jobs) (ask) (layout) (commands) (keys) (buffers) (document) (views) (faces)
         (only (file-picker folders) discarded-length restarted-name) (hooks) (options) (tables) (saved))
 
 (saved:define-saved file-name-history '() (lambda (v) (and (list? v) (for-all string? v))))
@@ -7,7 +7,15 @@
 (options:define-option preview-delay 0 (lambda (v) (and (real? v) (>= v 0)))
   "Seconds the selection of a recent file must rest before the file is previewed in the selected view; 0 previews at once.")
 
+(tables:define-table keymap "Added to each prompt file-picker:read-file-name makes.")
+
 (define (%home) (or (getenv "HOME") "/"))
+
+(define (%ends-in-slash? path)
+  (let ([n (string-length path)])
+    (and (fx> n 0) (char=? (string-ref path (fx- n 1)) #\/))))
+
+(define (%with-slash path) (if (%ends-in-slash? path) path (string-append path "/")))
 
 (define (%after-last-slash input)
   (let loop ([i (string-length input)])
@@ -90,13 +98,11 @@
     [(question directory h)
      (unless (string? directory)
        (assertion-violation 'file-picker:read-file-name "not a string" directory))
-     (let* ([dir (files:expanded-path directory)]
-            [dir (if (and (fx> (string-length dir) 0) (char=? (string-ref dir (fx- (string-length dir) 1)) #\/))
-                     dir
-                     (string-append dir "/"))])
+     (let ([dir (%with-slash (files:expanded-path directory))])
        (let ([name (minibuffer:call-with-setup
                      (lambda (p)
-                       (eq-hashtable-set! %file-name-prompts p #t)
+                       (eq-hashtable-set! %file-name-prompts p dir)
+                       (minibuffer:add-keymap! p keymap)
                        (minibuffer:set-input! p (files:abbreviated-path dir)))
                      (lambda ()
                        (completion:read-or-input question
@@ -207,7 +213,7 @@
      (unless (and (list? offered) (for-all string? offered))
        (assertion-violation 'file-picker:recent-files "not a list of paths" offered))
      (unless (or (not folder)
-                 (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder (fx- (string-length folder) 1)) #\/)))
+                 (and (string? folder) (%ends-in-slash? folder)))
        (assertion-violation 'file-picker:recent-files "neither a folder ending in a slash nor #f" folder))
      (let-values ([(show end) (if display-view (completion:location-preview display-view) (values #f #f))])
        (completion:source
@@ -221,6 +227,77 @@
          (preview show end)
          (preview-delay (preview-delay))))]))
 
+(define (%check-folder who folder)
+  (unless (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder 0) #\/) (%ends-in-slash? folder))
+    (assertion-violation who "not an absolute folder ending in a slash" folder)))
+
+(define (%folder-source folders name key)
+  (completion:source
+    (candidates (list->vector (map (lambda (folder) (cons (files:abbreviated-path folder) folder)) folders)))
+    (in-order)
+    (title name)
+    (narrow key)
+    (category completion:file-category)))
+
+(define (%this-folders folder)
+  (let ([project (projects:find folder)])
+    (if (and project (not (string=? (projects:root project) folder)))
+        (list folder (projects:root project))
+        (list folder))))
+
+(define (%unlisted folders listed)
+  (remp (lambda (folder) (member folder listed)) folders))
+
+(define (this-folder-and-project folder)
+  (%check-folder 'file-picker:this-folder-and-project folder)
+  (%folder-source (%this-folders folder) "This folder and project" #\.))
+
+(define (known-projects folder)
+  (%check-folder 'file-picker:known-projects folder)
+  (%folder-source (%unlisted (projects:known-roots) (%this-folders folder)) "Projects" #\p))
+
+(define (%folders-of paths)
+  (let ([seen (make-hashtable string-hash string=?)])
+    (let loop ([paths paths] [found '()])
+      (if (null? paths)
+          (reverse found)
+          (let ([folder (substring (car paths) 0 (%after-last-slash (car paths)))])
+            (cond
+              [(hashtable-contains? seen folder) (loop (cdr paths) found)]
+              [else (hashtable-set! seen folder #t) (loop (cdr paths) (cons folder found))]))))))
+
+(define (recent-folders folder)
+  (%check-folder 'file-picker:recent-folders folder)
+  (%folder-source (%unlisted (%folders-of (files:recent-files)) (append (%this-folders folder) (projects:known-roots)))
+                  "Recent folders" #\r))
+
+(options:define-option folder-sources (list this-folder-and-project known-projects recent-folders)
+  (lambda (v) (and (list? v) (for-all procedure? v)))
+  "Procedures called by file-picker:switch-folder with the folder its file read started in, each returning a source whose values are folders.")
+
+(define (%waiting-file-read who)
+  (let ([p (minibuffer:current-prompt)])
+    (unless (and p (file-name-prompt? p))
+      (error who "no file name is read"))
+    p))
+
+(define (%read-folder)
+  (let ([start (eq-hashtable-ref %file-name-prompts (%waiting-file-read 'file-picker:switch-folder) #f)])
+    (completion:read "Switch folder: " (map (lambda (source) (source start)) (folder-sources)) file-name-history)))
+
+;; The input is kept before the folder, discarded, rather than replaced,
+;; as Emacs's file-name shadowing keeps it, so deleting the folder brings
+;; it back.
+(commands:define-command (switch-folder [folder (%read-folder)])
+  "Puts FOLDER in the waiting file read's input, before the name typed after its last slash."
+  (unless (string? folder)
+    (assertion-violation 'file-picker:switch-folder "not a string" folder))
+  (let* ([p (%waiting-file-read 'file-picker:switch-folder)]
+         [input (minibuffer:input p)]
+         [chosen (string-append (files:abbreviated-path (%with-slash folder))
+                                (substring input (%after-last-slash input) (string-length input)))])
+    (minibuffer:set-input! p (if (string=? input "") chosen (string-append input "/" chosen)))))
+
 (options:set! ask:file-name-reader read-file-name)
 (hooks:add! minibuffer:input-changed %mark-discarded)
 ;; A candidate under a folder part that does not exist carries that
@@ -228,5 +305,6 @@
 (tables:set! completion:category-styles completion:file-category (list completion:partial))
 (keys:bind! keys:global "C-x C-f" find-file)
 (keys:bind! keys:global "C-x 4 f" find-file-other-view)
+(keys:bind! keymap "C-x C-d" switch-folder)
 (keys:bind! completion:file-action-keymap "f" find-file)
 (hooks:add! completion:target-finders file-name-target -10)

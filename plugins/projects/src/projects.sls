@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (buffers) (files) (ask) (hooks) (options))
+(import (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved))
 
 (hooks:define-hook finders
   "Called with a folder ending in /; each entry returns the project holding it, or #f, and projects:find takes the first project returned.")
@@ -557,15 +557,77 @@
     (assertion-violation 'projects:root "not a project" project))
   (%project-root project))
 
+(saved:define-saved known-roots '()
+  (lambda (v) (and (list? v) (for-all (lambda (root) (and (absolute? root) (string=? root (with-slash root)))) v))))
+
+(hooks:define-hook known-excluded
+  "Called with a project before projects:remember! records its root; an entry that returns true keeps it out.")
+
+(define (remember! project)
+  (unless (project? project)
+    (assertion-violation 'projects:remember! "not a project" project))
+  (unless (exists (lambda (entry) (entry project)) (hooks:entries known-excluded))
+    (let ([root (%project-root project)])
+      (saved:set! known-roots (cons root (remove root (known-roots)))))))
+
+(define (forget! root)
+  (unless (absolute? root)
+    (assertion-violation 'projects:forget! "not an absolute path" root))
+  (saved:set! known-roots (remove (with-slash root) (known-roots))))
+
+(define (%forget-saying! root message)
+  (when (member root (known-roots))
+    (forget! root)
+    (ask:message (format message (files:abbreviated-path root)))))
+
+(define (%forget-known! root) (%forget-saying! root "Project ~a removed from known projects"))
+
+(define (%remembered project)
+  (remember! project)
+  project)
+
 (define (find-or-ask folder)
   (unless (absolute? folder)
     (assertion-violation 'projects:find-or-ask "not an absolute path" folder))
-  (or (find folder)
-      (let* ([folder (with-slash folder)]
-             [chosen (files:expanded-path (ask:file-name "Project folder: " folder) folder)])
-        (unless (file-directory? chosen)
-          (errorf 'projects:find-or-ask "~a is not a folder" (files:abbreviated-path chosen)))
-        (or (find chosen) (make-project chosen list-with-find)))))
+  (cond
+    [(find folder) => %remembered]
+    [else
+     (let* ([folder (with-slash folder)]
+            [chosen (files:expanded-path (ask:file-name "Project folder: " folder) folder)])
+       (unless (file-directory? chosen)
+         (errorf 'projects:find-or-ask "~a is not a folder" (files:abbreviated-path chosen)))
+       (cond
+         [(find chosen) => %remembered]
+         [else
+          (let ([project (make-project chosen list-with-find)])
+            (%forget-saying! (%project-root project) "Project ~a not found; removed from list")
+            project)]))]))
+
+(define (%read-known-root)
+  (let ([roots (known-roots)])
+    (when (null? roots)
+      (error 'projects:forget-project "no project is known"))
+    (ask:choice "Forget project: " (map (lambda (root) (cons (files:abbreviated-path root) root)) roots))))
+
+(commands:define-command (forget-project [root (%read-known-root)])
+  "Removes ROOT, read from projects:known-roots, from that list, and says so."
+  (unless (absolute? root)
+    (assertion-violation 'projects:forget-project "not an absolute path" root))
+  (%forget-known! (with-slash root)))
+
+(define %self (current-owner))
+
+(jobs:define-worker (%missing-folders roots emit)
+  (emit (remp file-directory? roots)))
+
+(commands:define-command (cleanup-known)
+  "Removes the roots of projects:known-roots that a job finds are no longer folders, saying so for each."
+  (call-as-owner %self
+    (lambda ()
+      (jobs:start %missing-folders (known-roots)
+        (lambda (gone)
+          (for-each %forget-known! gone)))))
+  (void))
 
 (define (make-folder-collector)
   (let ([seen (make-hashtable string-hash string=?)])
