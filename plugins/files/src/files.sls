@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (document) (jobs) (commands) (keys) (ask) (files disk) (files paths) (hooks) (options) (tables) (saved))
+(import (buffers) (document) (jobs) (commands) (keys) (ask) (processes) (files disk) (files paths) (hooks) (options) (tables)
+        (saved))
 
 (define %self (current-owner))
 
@@ -10,7 +11,10 @@
   "When true, saving a file buffer deletes the spaces and tabs ending each line and the empty lines ending the text, as edits, before files:require-final-newline adds a line break.")
 
 (options:define-option confirm-exit? #f boolean?
-  "When true, files:save-buffers-kill-tuna asks before it exits, unless it has asked about modified buffers.")
+  "When true, files:save-buffers-kill-tuna asks before it exits, unless it has asked about modified buffers or running processes.")
+
+(options:define-option confirm-kill-processes? #t boolean?
+  "When true, files:save-buffers-kill-tuna asks before it exits while a process whose processes:query-on-exit? is true runs.")
 
 (hooks:define-hook after-visit
   "Called with a buffer after it has visited a file, before files:visit returns.")
@@ -1099,14 +1103,20 @@
 (define (%unsaved-kept? buffer)
   (exists (lambda (entry) (entry buffer)) (hooks:entries unsaved-kept)))
 
+(define (%active-processes?)
+  (and (confirm-kill-processes?)
+       (exists (lambda (p) (and (processes:query-on-exit? p) (not (processes:status p)))) (processes:all))))
+
 (commands:define-command (save-buffers-kill-tuna)
-  "Exits Tuna, asking first when a modified file buffer's edits would be lost, else when files:confirm-exit? is true."
+  "Exits Tuna, asking first when a modified file buffer's edits would be lost or a process would be ended, else when files:confirm-exit? is true."
   (check-main-thread 'files:save-buffers-kill-tuna)
-  (when (if (for-all (lambda (b) (or (not (buffers:modified? b)) (%unsaved-kept? b)))
-                     (visited-buffers))
-            (or (not (confirm-exit?)) (ask:y-or-n? "Really exit Tuna? "))
-            (ask:yes-or-no? "Modified buffers exist; exit anyway? "))
-    (exit)))
+  (let ([modified? (not (for-all (lambda (b) (or (not (buffers:modified? b)) (%unsaved-kept? b)))
+                                 (visited-buffers)))])
+    (when (and (or (not modified?) (ask:yes-or-no? "Modified buffers exist; exit anyway? "))
+               (let ([active? (%active-processes?)])
+                 (and (or (not active?) (ask:yes-or-no? "Active processes exist; kill them and exit anyway? "))
+                      (or modified? active? (not (confirm-exit?)) (ask:y-or-n? "Really exit Tuna? ")))))
+      (exit))))
 
 (define (fingerprint buffer)
   (let ([e (file-entry 'files:fingerprint buffer)])

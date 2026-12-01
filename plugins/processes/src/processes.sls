@@ -494,6 +494,18 @@
   (let ([b (running:process-buffer process)])
     (and b (buffers:live? b) b)))
 
+(define (query-on-exit? process)
+  (check-process 'processes:query-on-exit? process)
+  (running:process-query-on-exit? process))
+
+(define (set-query-on-exit! process query?)
+  (check-main-thread 'processes:set-query-on-exit!)
+  (check-process 'processes:set-query-on-exit! process)
+  (unless (boolean? query?)
+    (assertion-violation 'processes:set-query-on-exit! "not a boolean" query?))
+  (running:process-query-on-exit?-set! process query?)
+  (void))
+
 (define (process? v) (running:process? v))
 
 (define (%stop-buffer-processes killed)
@@ -509,3 +521,4 @@
 (running:set-poster! (lambda (thunk) (call-as-owner %self (lambda () (spawn-task (lambda (restore) (thunk)))))))
 (running:set-log-limit! (log-size))
 (running:post-waiting-deliveries!)
+(on-unload running:wait-for-spawns!)

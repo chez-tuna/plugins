@@ -102,3 +102,16 @@
     (check-equal? '(processes:attach! "not a process") (violation (lambda () (processes:attach! 'held 0 ignore-output))))
     (check-equal? '(processes:find "not a string") (violation (lambda () (processes:find 'id))))
     (processes:stop! held)))
+
+(test "a user process asks before a quit ends it unless told not to, as Emacs's process-query-on-exit-flag; an own process does not"
+  (let ([user (processes:start-for-user "sleep" '("600"))]
+        [own (processes:start "sleep" '("600") ignore-output)])
+    (check-equal? '(#t #f) (map processes:query-on-exit? (list user own)))
+    (processes:set-query-on-exit! user #f)
+    (processes:set-query-on-exit! own #t)
+    (check-equal? '(#f #t) (map processes:query-on-exit? (list user own)))
+    (check-equal? '(processes:set-query-on-exit! "not a boolean")
+      (violation (lambda () (processes:set-query-on-exit! user 'yes))))
+    (check-equal? '(processes:query-on-exit? "not a process") (violation (lambda () (processes:query-on-exit? 'user))))
+    (processes:stop! user)
+    (processes:stop! own)))

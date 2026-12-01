@@ -4,9 +4,11 @@
     options-full-log options-with-separate-stderr
     process? process-id process-pid process-command-line process-kind process-owner
     process-status process-terminal process-buffer process-buffer-set! process-input-ended?
+    process-query-on-exit? process-query-on-exit?-set!
     output-end error-output foreground-group on-main-thread?
     start! start-run! attach! send! close-input! resize! stop! signal!
-    all-processes find-process post-waiting-deliveries! set-log-limit! set-cancel-holder! set-poster!)
+    all-processes find-process post-waiting-deliveries! set-log-limit! set-cancel-holder! set-poster!
+    watched-groups wait-for-spawns!)
   (import (except (chezscheme) process)
           (only (tuna) call-as-owner owner-live? report on-unload unloaded?)
           (prefix (process) native-))
@@ -31,6 +33,8 @@
   (define small-chunk 4096)
 
   (define one-second (make-time 'time-duration 0 1))
+
+  (define one-millisecond (make-time 'time-duration 1000000 0))
 
   (define end-of-file-character (bytevector 4))
 
@@ -144,9 +148,10 @@
         (lambda (owner on-output on-exit)
           (new owner on-output on-exit 0 #f #f)))))
 
-  ;; The fields from native to posted are shared with the process's
+  ;; The fields from native to watched? are shared with the process's
   ;; threads and change only with its mutex held; attachments, buffer,
-  ;; input-ended? and exit-delivered? belong to the main thread.
+  ;; input-ended?, exit-delivered? and query-on-exit? belong to the main
+  ;; thread.
   (define-record-type process
     (sealed #t)
     (fields id number command-line kind owner terminal full-log mutex room input-ready output errors
@@ -154,9 +159,9 @@
             (mutable status) (mutable readers) (mutable eof?) (mutable failure)
             (mutable taken) (mutable followers)
             (mutable inputs) (mutable closing?) (mutable writer?) (mutable input-closed?) (mutable input-released?)
-            (mutable stopped?) (mutable posted)
+            (mutable stopped?) (mutable posted) (mutable watched?)
             (mutable attachments) (mutable buffer) (mutable input-ended?) (mutable exit-delivered?)
-            (mutable start-reported?)
+            (mutable start-reported?) (mutable query-on-exit?)
             (mutable on-errors) (mutable errors-next) (mutable errors-eof?) (mutable errors-eof-sent?))
     (protocol
       (lambda (new)
@@ -168,9 +173,9 @@
                #f 0 #f #f
                0 0
                '() #f #f #f #f
-               #f #f
+               #f #f #f
                '() #f #f #f
-               #f
+               #f (eq? kind 'user)
                #f 0 #f #f)))))
 
   (define busy (list 'busy))
@@ -197,6 +202,91 @@
                            [else busy]))])
                 (if (eq? v busy) (retry) v)))]
            [else (with-mutex m e1 e2 ...)]))]))
+
+  ;; A program on pipes leads a group of its own, which no signal to Tuna
+  ;; reaches, so a watcher outside Tuna ends the groups it holds when Tuna
+  ;; ends, however it ends. A group is held until it is empty, not until
+  ;; its leader ends, since the leader's children may stay in it.
+  (define watcher-script
+    (let-values ([(source object found?)
+                  (default-library-search-handler 'processes '(processes running)
+                    (library-directories) (library-extensions))])
+      (and source (string-append (path-parent source) "/watcher.sh"))))
+
+  (define (start-watcher)
+    (or (and watcher-script
+             (file-regular? watcher-script)
+             (guard (c [(native-system-error? c) #f])
+               (native-process-stdin
+                 (native-spawn-process "sh" (list watcher-script)
+                   (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new])))))
+        (begin
+          (report (condition (make-warning) (make-who-condition 'processes)
+                    (make-message-condition "cannot start the watcher; programs on pipes outlive Tuna")))
+          #f)))
+
+  ;; Held for as long as Tuna runs, since the watcher's input closes when
+  ;; its port is collected.
+  (define watcher-input (start-watcher))
+
+  ;; Taken before a process's mutex, never while one is held. The list is
+  ;; replaced, never changed, so it can be read without the mutex.
+  (define watch-mutex (make-mutex))
+  (define watched '())
+
+  (define (watched-groups) (map process-pid watched))
+
+  ;; Called with watch-mutex held.
+  (define (tell-watcher! line)
+    (when watcher-input
+      (guard (c [(i/o-error? c) (set! watcher-input #f)])
+        (put-bytevector watcher-input (string->utf8 line))
+        (flush-output-port watcher-input))))
+
+  (define (watch! p)
+    (with-mutex watch-mutex
+      (set! watched (cons p watched))
+      (with-mutex (process-mutex p) (process-watched?-set! p #t))
+      (tell-watcher! (format "+~a\n" (process-pid p)))))
+
+  ;; An empty group's id may be given to a program Tuna did not start, so
+  ;; the group is let go as soon as a probe finds it empty.
+  (define (let-go-if-empty! p)
+    (with-mutex watch-mutex
+      (when (and (memq p watched) (not (native-process-group-alive? (process-native p))))
+        (set! watched (remq p watched))
+        (with-mutex (process-mutex p) (process-watched?-set! p #f))
+        (tell-watcher! (format "-~a\n" (process-pid p))))))
+
+  (define probe-interval (make-time 'time-duration 0 10))
+
+  ;; A group whose leader has ended is probed here, not through the
+  ;; registry, since stop! forgets an ended user process whose group may
+  ;; still have members.
+  (define (probe-leaderless-groups!)
+    (sleep probe-interval)
+    (for-each let-go-if-empty!
+      (with-mutex watch-mutex
+        (filter (lambda (p) (with-mutex (process-mutex p) (process-status p))) watched)))
+    (probe-leaderless-groups!))
+
+  ;; Called with the mutex held.
+  (define (spawning? p)
+    (not (or (process-terminal p) (process-status p) (process-watched? p))))
+
+  ;; Tuna can end between a program's spawn and the watcher's hold on its
+  ;; group, and a program started or stopped just before a quit would then
+  ;; run on. A spawn that has not ended within a second, such as one
+  ;; searching a hung network folder, is not waited for.
+  (define (wait-for-spawns!)
+    (let wait ([tries 1000])
+      (when (and (fx> tries 0) (exists (lambda (p) (with-process-mutex p (spawning? p))) registry))
+        (sleep one-millisecond)
+        (wait (fx- tries 1)))))
+
+  (define (group-held? p)
+    (and (with-mutex (process-mutex p) (process-watched? p))
+         (native-process-group-alive? (process-native p))))
 
   (define registry '())
 
@@ -414,7 +504,9 @@
           ;; raise before it is reported instead of ending this thread.
           (guard (c [#t (with-mutex (process-mutex p) (process-failure-set! p c))])
             (started! p native pty opened-size))
+          (unless pty (watch! p))
           (let ([status (status-of (native-process-wait native))])
+            (unless pty (let-go-if-empty! p))
             (when (with-mutex (process-mutex p)
                     (process-status-set! p status)
                     (claim-delivery! p))
@@ -466,10 +558,12 @@
                        (process-pid-set! p (native-process-id native))
                        (process-stopped? p))
                  (hang-up! p))
+               (watch! p)
                (let* ([r (native-process-communicate native input)]
                       [status (status-of (native-process-result-status r))]
                       [out (native-process-result-stdout r)]
                       [err (or (native-process-result-stderr r) (bytevector))])
+                 (let-go-if-empty! p)
                  (with-mutex (process-mutex p)
                    (process-status-set! p status)
                    (process-eof?-set! p #t))
@@ -642,7 +736,7 @@
   (define (signal! p name)
     (let ([native (with-process-mutex p
                     (cond
-                      [(process-status p) #f]
+                      [(and (process-status p) (not (process-watched? p))) #f]
                       [(process-native p)]
                       [else (process-signals-set! p (cons name (process-signals p))) #f]))])
       (when native (native-process-group-signal! native name))))
@@ -652,11 +746,13 @@
   ;; the session, which ends it.
   (define (hang-up! p)
     (let ([native (process-native p)] [pty (process-pty p)])
-      (unless (process-status p)
+      (when (with-process-mutex p (or (not (process-status p)) (process-watched? p)))
         (native-process-group-signal! native 'hup)
         (fork-thread
           (lambda ()
-            (unless (native-process-wait native one-second)
+            (when (if pty
+                      (not (native-process-wait native one-second))
+                      (begin (sleep one-second) (group-held? p)))
               (guard (c [(native-system-error? c) (void)])
                 (native-process-group-signal! native 'kill))))))
       (if pty
@@ -784,4 +880,5 @@
     (lambda (p port write)
       (fprintf port "#<process ~a ~a>" (process-number p) (car (process-command-line p)))))
 
-  (fork-thread post-late-deliveries!))
+  (fork-thread post-late-deliveries!)
+  (fork-thread probe-leaderless-groups!))
