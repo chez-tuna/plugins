@@ -11,7 +11,7 @@
 (test "?, h and C-c C-c show the dispatch menu as Magit's: each Git menu and I, then Applying changes, then Essential commands"
   (git-status-test:press! "?")
   (check-equal? '("Transient and dwim commands"
-                  (("I" "Init") ("d" "Diff") ("c" "Commit") ("f" "Fetch") ("F" "Pull") ("P" "Push"))
+                  (("I" "Init") ("d" "Diff") ("c" "Commit") ("b" "Branch") ("y" "Show Refs") ("f" "Fetch") ("F" "Pull") ("P" "Push") ("M" "Remote"))
                   ("Applying changes" ("s" "Stage") ("u" "Unstage") ("k" "Discard") ("S" "Stage all") ("U" "Unstage all"))
                   ("Essential commands" ("g" "Refresh current buffer") ("q" "Bury current buffer") ("TAB" "Toggle section at point")
                    ("RET" "Visit thing at point")))
@@ -37,8 +37,8 @@
 
 (test "keys of Magit commands Tuna lacks are undefined in a Git buffer"
   (layout:switch-to-buffer (git-status-test:status-buffer))
-  (check-equal? '("b is undefined" "z is undefined" "y is undefined")
-                (apply append (map git-status-test:press-reporting-messages! '("b" "z" "y")))))
+  (check-equal? '("l is undefined" "m is undefined" "r is undefined")
+                (apply append (map git-status-test:press-reporting-messages! '("l" "m" "r")))))
 
 (test "q quits the view, showing the buffer it showed before; C-u q also kills the buffer"
   (layout:switch-to-buffer (files:visit (git-status-test:path "repo/a.py")))

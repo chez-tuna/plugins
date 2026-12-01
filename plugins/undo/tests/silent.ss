@@ -1,4 +1,4 @@
-(import (tuna) (test) (hooks) (commands) (buffers) (document) (views) (undo) (undo-test edits))
+(import (tuna) (test) (hooks) (options) (keys) (commands) (buffers) (document) (views) (undo) (undo-test edits))
 
 (define (silently b start end text) (buffers:with-silent-edits b (buffers:replace! b start end text)))
 
@@ -188,3 +188,15 @@
     (undo-test/edits:run-in m undo:redo 2)
     (check-equal? '("one two\n" ((1 8 seen))) (list (undo-test/edits:text m) (marks-of m))))
   (undo-test/edits:take-said!))
+
+(test "a buffer whose keys are secret, as a password's, keeps no history while they are; its edits after are history again"
+  (let ([b (buffers:make "secret" "\n")])
+    (undo-test/edits:run-in b undo-test/edits:insert 1 "a")
+    (buffers:with-buffer b (options:set-local! keys:secret? #t))
+    (undo-test/edits:run-in b undo-test/edits:insert 2 "pw")
+    (buffers:with-buffer b (options:unset-local! keys:secret?))
+    (undo-test/edits:run-in b undo-test/edits:insert 4 "c")
+    (undo-test/edits:run-in b undo:undo 1)
+    (check-equal? "apw\n" (undo-test/edits:text b))
+    (check-equal? '((undo:undo "no further undo information"))
+                  (undo-test/edits:reports-during (lambda () (undo-test/edits:run-in b undo:undo 1))))))

@@ -26,6 +26,16 @@
   (test-user:press! "C-c h <f5>")
   (check-equal? '("C-c" "h" lossage-test:honk-twice "<f5>" lossage-test:honk) (since-mark)))
 
+(test "a key pressed while the selected view's buffer has keys:secret? set is not recorded, nor the command it runs"
+  (test-user:show! "|0123")
+  (views:call-with-view (layout:selected-view) (lambda () (options:set-local! keys:secret? #t)))
+  (mark!)
+  (test-user:press! "<f5>")
+  (check-equal? '() (since-mark))
+  (views:call-with-view (layout:selected-view) (lambda () (options:unset-local! keys:secret?)))
+  (test-user:press! "<f5>")
+  (check-equal? '("<f5>" lossage-test:honk) (since-mark)))
+
 (test "a mouse key is recorded by its key, without its position; mouse movements are not, though the command one runs is"
   (test-user:show! "|0123456789")
   (test-user:settle)

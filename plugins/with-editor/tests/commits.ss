@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (hooks) (timers) (buffers) (views) (layout) (files) (processes) (git) (with-editor)
+(import (tuna) (test) (test-user) (test-runner) (hooks) (timers) (buffers) (views) (layout) (files) (processes) (git) (program-requests) (with-editor)
         (with-editor-test))
 
 (define repo (with-editor-test:repository! "repo"))
@@ -32,7 +32,7 @@
       (check-equal? 0 (with-editor-test:ended commit))
       (check-equal? '(#f "First commit\n" "notes") (list (buffers:live? message) (with-editor-test:subjects repo) (with-editor-test:shown)))
       (check-equal? (list message-path) finished)
-      (check (not (with-editor:canceled? editing)))
+      (check (not (program-requests:canceled? editing)))
       (check-equal? '() (with-editor-test:request-folders)))))
 
 (test "C-c C-k answers cancel: git gives up, naming the script in one line, and the view shows the buffer it showed before"
@@ -44,12 +44,12 @@
       (with-editor-test:take-asked!)
       (test-user:press! "C-c C-k")
       (check-equal? 1 (with-editor-test:ended commit))
-      (check (with-editor:canceled? editing))
+      (check (program-requests:canceled? editing))
       (check (git:command-canceled? commit))
       (check-equal? '(#f "First commit\n" "draft") (list (buffers:live? message) (with-editor-test:subjects repo) (with-editor-test:shown)))
       (check-equal? (list message-path) canceled)
       (check-equal? '() (with-editor-test:take-asked!))
-      (check-equal? (string-append "error: there was a problem with the editor 'sh '" (with-editor-test:home-path ".cache/tuna/with-editor.sh")
+      (check-equal? (string-append "error: there was a problem with the editor ''" (with-editor-test:home-path ".cache/tuna/request-edit")
                                    "''\nPlease supply the message using either -m or -F option.\n")
                     (git:command-output commit))
       (check-equal? '() (with-editor-test:request-folders)))))
@@ -84,7 +84,7 @@
   (let-values ([(commit editing) (with-editor-test:commit! repo)])
     (buffers:kill! (with-editor-test:wait-until-shown "COMMIT_EDITMSG"))
     (check-equal? 1 (with-editor-test:ended commit))
-    (check (with-editor:canceled? editing))
+    (check (program-requests:canceled? editing))
     (check-equal? (list message-path) canceled)))
 
 (test "C-c C-c and C-c C-k in a buffer no program waits for raise"
@@ -95,9 +95,12 @@
       (buffers:with-buffer plain (with-editor:cancel #f)))))
 
 (define (committing options)
-  (let* ([editing (with-editor:output-wrapper)] [status #f]
-         [process (processes:start "git" '("commit" "-q") (editing (lambda (bytes end) (void)))
-                    (lambda (s) (set! status s)) options)])
+  (let* ([requests (program-requests:output-wrapper)] [status #f]
+         [process (if (processes:options-terminal options)
+                      (processes:start "git" '("commit" "-q") (requests (lambda (bytes end) (void)))
+                        (lambda (s) (set! status s)) options)
+                      (processes:start "git" '("commit" "-q") (requests (lambda (bytes end) (void)))
+                        (lambda (s) (set! status s)) options (requests (lambda (bytes end) (void)))))])
     (values process (lambda () status))))
 
 (define (not-answered-by! key options subject)
@@ -113,7 +116,7 @@
       (check-equal? 0 (status)))))
 
 (test "neither a newline on git's standard input nor RET typed on its terminal answers for the user"
-  (let ([folder (with-editor-test:home-path "repo")] [environment (with-editor:environment "GIT_EDITOR")])
+  (let ([folder (with-editor-test:home-path "repo")] [environment (with-editor-test:environment "GIT_EDITOR")])
     (with-editor-test:staged! repo "d.txt")
     (not-answered-by! "\n" (processes:options [directory folder] [environment environment]) "Through a pipe")
     (with-editor-test:staged! repo "e.txt")

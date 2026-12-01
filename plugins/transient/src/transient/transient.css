@@ -61,8 +61,13 @@
   }
 
   /* Forced colours replace the faces' colours, so a weight marks the
-     argument that is in. */
-  .transient-entry[aria-pressed="true"] .transient-argument {
+     argument that is in, and a variable's value. */
+  .transient-entry[aria-pressed="true"] .transient-argument,
+  .transient-value {
     font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .transient-choices {
+    white-space: nowrap;
   }
 }

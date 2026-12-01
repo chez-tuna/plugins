@@ -65,8 +65,10 @@
                (make-message-condition "a show procedure returned what is not HTML, a string or #f")
                (make-irritants-condition (list r))))]))))
 
+  ;; A module's unload takes back its show procedure and its place one
+  ;; at a time, and a line drawn in between has a place with no show.
   (define (segment-html name window)
-    (let ([content (or (shown-html name (tables:ref %shows name #f) window) (list))]
+    (let ([content (let ([show (tables:ref %shows name #f)]) (or (and show (shown-html name show window)) (list)))]
           [keymap (tables:ref %keymaps name #f)])
       (if keymap
           (haml (:button.status-line-segment ([type "button"] [tabindex "-1"] [data-segment (symbol->string name)]

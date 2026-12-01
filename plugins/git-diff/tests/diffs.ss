@@ -89,7 +89,8 @@
 
 (test "d d where nothing applies reads a range; a range git refuses says git's message and shows nothing"
   (back-to-status!)
-  (press! "M-<")
+  (git-status-test:go-to-section! '(untracked . #f))
+  (press! "C-p")
   (git-status-test:answer! "no-such-branch")
   (let ([messages (git-status-test:press-reporting! "d d")])
     (check-equal? '("Diff for range: ") (git-status-test:take-asked!))

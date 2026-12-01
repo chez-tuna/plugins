@@ -6,9 +6,9 @@
 
 (define-record-type (%spec %make-spec spec?)
   (sealed #t)
-  (fields kind range files))
+  (fields kind range files tag))
 
-(define (unstaged-spec) (%make-spec 'unstaged #f '()))
+(define (unstaged-spec) (%make-spec 'unstaged #f '() #f))
 
 (define staged-spec
   (case-lambda
@@ -16,7 +16,7 @@
     [(revision)
      (unless (or (not revision) (string? revision))
        (assertion-violation 'git-diff:staged-spec "not a string or #f" revision))
-     (%make-spec 'staged revision '())]))
+     (%make-spec 'staged revision '() #f)]))
 
 (define range-spec
   (case-lambda
@@ -26,14 +26,15 @@
        (assertion-violation 'git-diff:range-spec "not a string" range))
      (unless (and (list? files) (for-all string? files))
        (assertion-violation 'git-diff:range-spec "not a list of strings" files))
-     (%make-spec 'committed range files)]))
+     (%make-spec 'committed range files #f)]))
 
-(define (%commit-spec name files) (%make-spec 'commit name files))
+(define (%commit-spec name files tag) (%make-spec 'commit name files tag))
 
 (define (spec=? a b)
   (unless (and (spec? a) (spec? b))
     (assertion-violation 'git-diff:spec=? "not a spec" a b))
-  (and (eq? (%spec-kind a) (%spec-kind b)) (equal? (%spec-range a) (%spec-range b)) (equal? (%spec-files a) (%spec-files b))))
+  (and (eq? (%spec-kind a) (%spec-kind b)) (equal? (%spec-range a) (%spec-range b)) (equal? (%spec-files a) (%spec-files b))
+       (equal? (%spec-tag a) (%spec-tag b))))
 
 (define-enumeration header (author author-date commit commit-date) %headers)
 
@@ -240,7 +241,7 @@
       [(char=? (string-ref s i) c) (cons (substring s start i) (loop (fx+ i 1) (fx+ i 1)))]
       [else (loop start (fx+ i 1))])))
 
-(define (%with-files spec files) (%make-spec (%spec-kind spec) (%spec-range spec) files))
+(define (%with-files spec files) (%make-spec (%spec-kind spec) (%spec-range spec) files (%spec-tag spec)))
 
 (define (%show-from-menu! spec arguments)
   (let-values ([(files arguments) (%files-of arguments)])
@@ -317,7 +318,7 @@
        (assertion-violation 'git-diff:show-revision "not a string" revision))
      (%check-arguments 'git-diff:show-revision arguments)
      (%check-arguments 'git-diff:show-revision files)
-     (let* ([commit (%commit-spec (%commit-name repository revision) files)]
+     (let* ([commit (%commit-spec (%commit-name repository revision) files (and (git:tag-details repository revision) revision))]
             [made? (not (git-mode:unlocked-buffer repository revision-mode))]
             [b (%commit-buffer repository)])
        (%change! b made?
@@ -385,6 +386,17 @@
     (if (null? parents)
         (layout:select! (let ([b (show-revision repository revision (git:diff-arguments))]) (layout:display-buffer b)))
         (%show-selected! repository (range-spec (string-append revision "^.." revision)) (git:diff-arguments)))
+    #t))
+
+(define (%branch-diff section view)
+  (let* ([repository (git-mode:current-repository)] [status (git:status repository)]
+         [current (git:status-branch status)] [at (ui:section-value section)]
+         [show (lambda (range) (%show-selected! repository (range-spec range) (git:diff-arguments)))])
+    (cond
+      [(not (equal? at current)) (show (string-append (or current "HEAD") "..." at))]
+      [(git:upstream repository current) => (lambda (upstream) (show (string-append upstream "..." current)))]
+      [(pair? (git:status-entries status)) (show current)]
+      [else (layout:select! (layout:display-buffer (show-revision repository current (git:diff-arguments))))])
     #t))
 
 (define (%region-commits view)
@@ -528,7 +540,8 @@
            [details (git:commit-details repository revision)] [files (git:show repository revision arguments limit)]
            [root (document:token (buffers:document b) 0)]
            [contents (lambda (related)
-                       (append (list (%headers-section details related) (%line '() "\n") (%message-section details) (%line '() "\n"))
+                       (append (%tag-section repository (%spec-tag (%spec-of)))
+                               (list (%headers-section details related) (%line '() "\n") (%message-section details) (%line '() "\n"))
                                (%diffstat files revision)
                                (%file-sections files revision)
                                (apply append (map (lambda (entry) (entry revision)) (hooks:entries revision-sections)))
@@ -575,6 +588,14 @@
                  (%tag-row "Follows:" (and (memq 'follows (related-refs)) (git:related-follows related)))
                  (%tag-row "Precedes:" (and (memq 'precedes (related-refs)) (git:related-precedes related))))
                '()))))
+
+(define (%tag-section repository tag)
+  (let ([details (and tag (git:tag-details repository tag))])
+    (if details
+        (let ([lines (%split (git:tag-details-message details) #\newline)])
+          (list (apply git-mode:tag-section `((type . tag) (value . ,tag)) (list (%label "Tagger: ") (git:tag-details-tagger details))
+                       (append '("") lines '("")))))
+        '())))
 
 (define (%branches-row label branches)
   (if (and branches (pair? branches))
@@ -783,6 +804,8 @@
 (keys:bind! keymap "C-c C-b" back)
 (keys:bind! keymap "C-c C-f" forward)
 (keys:remap! git-mode:commit-section-keys git-mode:visit-thing visit-commit)
+(keys:remap! git-mode:branch-section-keys git-mode:visit-thing visit-commit)
+(keys:remap! git-mode:tag-section-keys git-mode:visit-thing visit-commit)
 (keys:remap! git-mode:change-list-section-keys git-mode:visit-thing visit-list)
 (keys:remap! git-mode:range-list-section-keys git-mode:visit-thing visit-list)
 (tables:set! dwim-targets 'unstaged %list-diff)
@@ -790,5 +813,6 @@
 (tables:set! dwim-targets 'unpushed %list-diff)
 (tables:set! dwim-targets 'unpulled %list-diff)
 (tables:set! dwim-targets 'commit %commit-diff)
+(tables:set! dwim-targets 'branch %branch-diff)
 (tables:set! status-line:segments heading (status-line:left 55))
 (tables:set! web:stylesheets 'git-diff "git-diff/git-diff.css")

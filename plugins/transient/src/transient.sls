@@ -40,7 +40,7 @@
 
 (define-record-type (%showing %make-showing %showing?)
   (sealed #t)
-  (fields menu view-id (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
+  (fields menu view-id (mutable scope) (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
 
 (define %stack '())
 
@@ -117,25 +117,29 @@
 
 (define-record-type (%entry %make-entry entry?)
   (sealed #t)
-  (fields key description type command command-arguments argument reader))
+  (fields key description type command command-arguments argument reader variable))
+
+(define-record-type (%variable %make-variable %variable?)
+  (sealed #t)
+  (fields value choices setter fallback))
 
 (define (command key description command . command-arguments)
   (%check-entry-parts 'transient:command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:command "not a command" command))
-  (%make-entry key description 'command command command-arguments #f #f))
+  (%make-entry key description 'command command command-arguments #f #f #f))
 
 (define (staying-command key description command . command-arguments)
   (%check-entry-parts 'transient:staying-command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:staying-command "not a command" command))
-  (%make-entry key description 'staying command command-arguments #f #f))
+  (%make-entry key description 'staying command command-arguments #f #f #f))
 
 (define (switch key description argument)
   (%check-entry-parts 'transient:switch key description)
   (unless (string? argument)
     (assertion-violation 'transient:switch "not a string" argument))
-  (%make-entry key description 'switch #f '() argument #f))
+  (%make-entry key description 'switch #f '() argument #f #f))
 
 (define (valued-switch key description argument reader)
   (%check-entry-parts 'transient:valued-switch key description)
@@ -143,7 +147,23 @@
     (assertion-violation 'transient:valued-switch "not a string" argument))
   (unless (procedure? reader)
     (assertion-violation 'transient:valued-switch "not a procedure" reader))
-  (%make-entry key description 'valued #f '() argument reader))
+  (%make-entry key description 'valued #f '() argument reader #f))
+
+(define variable
+  (case-lambda
+    [(key description value choices setter reader) (variable key description value choices setter reader #f)]
+    [(key description value choices setter reader fallback)
+     (%check-entry-parts 'transient:variable key description)
+     (for-each
+       (lambda (p)
+         (unless (procedure? p)
+           (assertion-violation 'transient:variable "not a procedure" p)))
+       (list value setter reader))
+     (unless (or (procedure? choices) (and (list? choices) (for-all string? choices)))
+       (assertion-violation 'transient:variable "neither a list of strings nor a procedure" choices))
+     (unless (or (not fallback) (procedure? fallback))
+       (assertion-violation 'transient:variable "neither a procedure nor #f" fallback))
+     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback))]))
 
 ;; Each entry and computed group is a table entry of the module that
 ;; added it, keyed by its menu and its key or heading, so unloading that
@@ -231,6 +251,8 @@
 
 (define %chosen (make-thread-parameter #f))
 
+(define %unset "(unset)")
+
 (define (arguments menu)
   (%check-menu 'transient:arguments menu)
   (let ([chosen (%chosen)])
@@ -261,8 +283,26 @@
 (define (%draw-heading node view)
   (haml (:h2.transient-heading (document:node-attribute node 'text ""))))
 
+(define (%draw-choice choice)
+  (case (cdr choice)
+    [(value) (haml (:span.transient-value (car choice)))]
+    [(warning) (haml (:span.transient-value ([data-face (symbol->string faces:warning)]) (car choice)))]
+    [else (haml (:span.transient-inactive ([data-face (symbol->string faces:shadow)]) (car choice)))]))
+
+(define (%draw-choices choices)
+  (haml
+    (:span.transient-choices
+      "["
+      (let loop ([cs choices] [acc '()])
+        (cond
+          [(null? cs) (reverse acc)]
+          [(null? acc) (loop (cdr cs) (list (%draw-choice (car cs))))]
+          [else (loop (cdr cs) (cons* (%draw-choice (car cs)) "|" acc))]))
+      "]")))
+
 (define (%draw-entry node view)
-  (let ([argument (document:node-attribute node 'argument #f)] [in (document:node-attribute node 'in 'none)])
+  (let ([argument (document:node-attribute node 'argument #f)] [in (document:node-attribute node 'in 'none)]
+        [choices (document:node-attribute node 'choices #f)])
     (haml
       (:button.ui-button.transient-entry
         ([type "button"] [tabindex "-1"] [aria-pressed (case in [(#t) "true"] [(#f) "false"] [else #f])])
@@ -271,7 +311,10 @@
         (ui:label (document:node-attribute node 'description ""))
         (when argument
           " "
-          (:span.transient-argument ([data-face (and (not (eq? in #t)) (symbol->string faces:shadow))]) argument))))))
+          (:span.transient-argument ([data-face (and (not (eq? in #t)) (symbol->string faces:shadow))]) argument))
+        (when choices
+          " "
+          (%draw-choices choices))))))
 
 (tables:define-table %root-keys)
 
@@ -316,6 +359,7 @@
     [(command) 'transient:command]
     [(staying) 'transient:staying-command]
     [(switch) 'transient:switch]
+    [(variable) 'transient:variable]
     [else 'transient:valued-switch]))
 
 (define (%entry-in? s e)
@@ -324,11 +368,30 @@
     [(valued) (and (%valued-in (%showing-arguments s) (%entry-argument e)) #t)]
     [else 'none]))
 
+;; The fallback is the value in effect while none is set, so it is drawn
+;; as the value then.
+(define (%variable-parts s var)
+  (let ([value (%call s 'transient:variable (%variable-value var) (lambda (v) (or (not v) (string? v)))
+                      "a variable's value that is neither a string nor #f")]
+        [choices (let ([choices (%variable-choices var)])
+                   (if (procedure? choices)
+                       (%call s 'transient:variable choices (lambda (v) (and (list? v) (for-all string? v)))
+                              "a variable's choices that are not a list of strings")
+                       choices))]
+        [fallback (and (%variable-fallback var)
+                       (%call s 'transient:variable (%variable-fallback var) (lambda (v) (or (not v) (string? v)))
+                              "a variable's fallback that is neither a string nor #f"))])
+    (append
+      (if (and value (not (member value (or choices '())))) (list (cons value 'warning)) '())
+      (map (lambda (c) (cons c (if (equal? c value) 'value 'inactive))) (or choices '()))
+      (if fallback (list (cons fallback (if value 'inactive 'value))) '()))))
+
 (define (%entry-datum s e description)
   (let ([in (%entry-in? s e)])
     (%entry-atom
       (append
         (list (cons 'key (%entry-key e)) (cons 'description description))
+        (if (%entry-variable e) (list (cons 'choices (%variable-parts s (%entry-variable e)))) '())
         (if (eq? in 'none)
             '()
             (list (cons 'argument (or (and (eq? (%entry-type e) 'valued) (%valued-in (%showing-arguments s) (%entry-argument e)))
@@ -497,14 +560,26 @@
       (set! %stack (filter (lambda (s) (not (memq s shown))) %stack))
       (if (null? %stack) (%hide!) (%draw!)))))
 
-(define (show! menu)
-  (%check-main-thread 'transient:show!)
-  (%check-menu 'transient:show! menu)
-  (unless (and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
-    (let ([v (layout:selected-view)])
-      (set! %stack (cons (%make-showing menu (views:id v) (%initial-arguments menu v) '() '() '()) %stack))
-      (%draw!)
-      (%display!))))
+;; As Magit's transient-scope: what the menu is shown for, such as the
+;; branch a configuration menu sets, so its entries never take it from a
+;; menu shown before.
+(define show!
+  (case-lambda
+    [(menu) (show! menu #f)]
+    [(menu scope)
+     (%check-main-thread 'transient:show!)
+     (%check-menu 'transient:show! menu)
+     (if (and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
+         (unless (equal? scope (%showing-scope (car %stack)))
+           (%showing-scope-set! (car %stack) scope)
+           (%draw!))
+         (let ([v (layout:selected-view)])
+           (set! %stack (cons (%make-showing menu (views:id v) scope (%initial-arguments menu v) '() '() '()) %stack))
+           (%draw!)
+           (%display!)))]))
+
+(define (scope)
+  (and (pair? %stack) (%showing-scope (car %stack))))
 
 (define (buffer? b)
   (unless (buffers:buffer? b)
@@ -566,6 +641,21 @@
        (if (member argument (%showing-arguments s))
            (%showing-arguments-set! s (remove argument (%showing-arguments s)))
            (%put-in! s argument)))]
+    [(variable)
+     (let* ([var (%entry-variable e)] [choices (let ([c (%variable-choices var)]) (if (procedure? c) (c) c))]
+            [current ((%variable-value var))]
+            [next (if (commands:prefix-argument)
+                      (let* ([d (%entry-description e)]
+                             [answer ((%entry-reader e) (string-append (if (procedure? d) (d) d) ": ") (append choices (list %unset)))])
+                        (unless (string? answer)
+                          (assertion-violation 'transient:press "a reader returned what is not a string" answer))
+                        (and (not (string=? answer %unset)) answer))
+                      (let ([tail (and current (member current choices))])
+                        (cond
+                          [(not current) (and (pair? choices) (car choices))]
+                          [(and tail (pair? (cdr tail))) (cadr tail)]
+                          [else #f])))])
+       ((%variable-setter var) next))]
     [(valued)
      (let* ([argument (%entry-argument e)] [have (%valued-in (%showing-arguments s) argument)])
        (if have

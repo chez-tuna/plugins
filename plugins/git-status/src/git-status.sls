@@ -18,7 +18,7 @@
   "How many commits Recent commits shows.")
 
 (hooks:define-hook headers
-  "Procedures of the repository and its status, each returning a list of header lines, each a list of inline content.")
+  "Procedures of the repository and its status, each returning a list of header lines, each a list of inline content or a section datum drawn as the line it heads.")
 
 (hooks:define-hook sections
   "Procedures of the repository and its status, each returning a list of section datums.")
@@ -77,17 +77,20 @@
     (list
       (cond
         [(not head) (list (%padded "Head:") (%label (or branch "HEAD") "git-status.branch-local") " In the beginning there was darkness")]
-        [branch (list (%padded "Head:") (%label branch "git-status.branch-local") " " (or (%summary-of repository "HEAD") ""))]
-        [else (list (%padded "Head:") (%face "git-status.hash" (substring head 0 (fxmin 7 (string-length head)))) " "
-                    (or (%summary-of repository "HEAD") ""))]))))
+        [branch (git-mode:branch-section `((type . branch) (value . ,branch))
+                  (list (%padded "Head:") (%label branch "git-status.branch-local") " " (or (%summary-of repository "HEAD") "")))]
+        [else (git-mode:commit-section `((type . commit) (value . ,head))
+                (list (%padded "Head:") (%face "git-status.hash" (substring head 0 (fxmin 7 (string-length head)))) " "
+                      (or (%summary-of repository "HEAD") "")))]))))
 
 (define (%merge-header repository status)
   (let ([upstream (git:status-upstream status)])
     (if (and upstream (git:status-head status))
-        (list (append (list (%padded "Merge:") (%label upstream "git-status.branch-remote") " " (or (%summary-of repository upstream) ""))
-                      (if (and (eqv? (git:status-ahead status) 0) (eqv? (git:status-behind status) 0))
-                          '()
-                          (list (%counts `((ahead . ,(git:status-ahead status)) (behind . ,(git:status-behind status))))))))
+        (list (git-mode:branch-section `((type . branch) (value . ,upstream))
+                (append (list (%padded "Merge:") (%label upstream "git-status.branch-remote") " " (or (%summary-of repository upstream) ""))
+                        (if (and (eqv? (git:status-ahead status) 0) (eqv? (git:status-behind status) 0))
+                            '()
+                            (list (%counts `((ahead . ,(git:status-ahead status)) (behind . ,(git:status-behind status)))))))))
         '())))
 
 (define (%push-branch repository status)
@@ -97,7 +100,8 @@
 (define (%push-header repository status)
   (let ([push (%push-branch repository status)])
     (if (and push (not (equal? push (git:status-upstream status))) (git:status-head status))
-        (list (list (%padded "Push:") (%label push "git-status.branch-remote") " " (or (%summary-of repository push) "")))
+        (list (git-mode:branch-section `((type . branch) (value . ,push))
+                (list (%padded "Push:") (%label push "git-status.branch-remote") " " (or (%summary-of repository push) ""))))
         '())))
 
 (define (%tag-header repository status)
@@ -112,8 +116,9 @@
                [count (and dash2 (let ([rest (substring described (fx+ dash2 1) (string-length described))])
                                    (string->number (let loop ([i 0]) (if (char=? (string-ref rest i) #\-) (substring rest 0 i) (loop (fx+ i 1)))))))])
           (if tag
-              (list (append (list (%padded "Tag:") (%label tag "git-status.tag"))
-                            (if (and count (> count 0)) (list (format " (~a)" count)) '())))
+              (list (git-mode:tag-section `((type . tag) (value . ,tag))
+                      (append (list (%padded "Tag:") (%label tag "git-status.tag"))
+                              (if (and count (> count 0)) (list (format " (~a)" count)) '()))))
               '()))
         '())))
 
@@ -154,10 +159,10 @@
   (%list-section git-mode:change-list-section 'staged #f "Staged changes" (%diff-files repository '("--cached")) #f))
 
 (define (stashes-section repository status)
-  (%list-section ui:section 'stashes #f "Stashes"
-    (map (lambda (s) (ui:section `((type . stash) (value . ,(car s))) (list (%face "git-status.stash" (car s)) " " (cdr s))))
+  (%list-section git-mode:stashes-section 'stashes "refs/stash" "Stashes"
+    (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(car s))) (list (%face "git-status.stash" (car s)) " " (cdr s))))
          (git:stashes repository))
-    #f))
+    #t))
 
 (define (%commit-section commit)
   (git-mode:commit-section `((type . commit) (value . ,(git:commit-name commit)))
@@ -212,7 +217,10 @@
           (map %commit-section (%commits repository (string-append "HEAD.." upstream) #f)) #t)
         '())))
 
-(define (%header-datum line) (apply %header '() (append line '("\n"))))
+(define (%header-datum line)
+  (if (and (pair? line) (symbol? (car line)))
+      line
+      (apply %header '() (append line '("\n")))))
 
 ;; The entries run in the buffer, so its own values of options such as
 ;; git:diff-arguments apply.
@@ -234,11 +242,8 @@
          [header-lines (%in-tasks b repository status (hooks:entries headers))]
          [lists (%in-tasks b repository status (hooks:entries sections))])
     (append
-      (if (null? header-lines)
-          '()
-          (list (apply ui:section '((type . headers) (value . #f)) (car header-lines)
-                       (map %header-datum (cdr header-lines)))
-                (%gap '() "\n")))
+      (map %header-datum header-lines)
+      (if (null? header-lines) '() (list (%gap '() "\n")))
       lists)))
 
 (define (%refresh! b)
@@ -263,18 +268,26 @@
 
 (define %gap-kind (buffers:kind-name (buffers:constructor-kind %gap)))
 
-(define (%top-sections b)
+(define (%top-nodes b)
   (let ([doc (buffers:document b)] [acc '()])
     (when (fx> (document:length doc) 0)
       (let ([root (document:token doc 0)])
         (document:for-each-child root (fx+ (document:node-start root) 1) (fx- (document:node-end root) 1)
           (lambda (child at)
-            (when (and (document:node? child) (not (document:atom? child)) (not (eq? (document:node-kind child) %gap-kind)))
+            (when (and (document:node? child) (not (document:atom? child)))
               (set! acc (cons child acc)))))))
     (reverse acc)))
 
+(define (%after-headers b)
+  (let ([tops (%top-nodes b)])
+    (let loop ([items tops])
+      (cond
+        [(null? items) tops]
+        [(eq? (document:node-kind (car items)) %gap-kind) (cdr items)]
+        [else (loop (cdr items))]))))
+
 (define (%place-initial! view b)
-  (let* ([tops (filter (lambda (s) (not (eq? (ui:section-type s) 'headers))) (%top-sections b))]
+  (let* ([tops (%after-headers b)]
          [choice (initial-section)]
          [target (cond
                    [(not choice) #f]
@@ -370,7 +383,7 @@
 
 (define (%list-of b section)
   (let up ([s section])
-    (and s (if (memq (ui:section-type s) '(untracked unstaged staged unpushed unpulled recent stashes headers)) s
+    (and s (if (memq (ui:section-type s) '(untracked unstaged staged unpushed unpulled recent stashes)) s
                (up (ui:section-parent s b))))))
 
 (define (%side b section)

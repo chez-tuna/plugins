@@ -23,10 +23,19 @@
   (git-status-test:press! keys)
   (test-runner:wait-until (lambda () (equal? expected (transient-test:menu)))))
 
+(define push-groups
+  '(("Push" ("o" "another branch") ("r" "explicit refspecs") ("m" "matching branches") ("T" "a tag") ("t" "all tags"))
+    ("Configure" ("C" "Set variables..."))))
+
+(define (pull-groups branch)
+  (list (list "Configure" (list "r" (string-append "branch." branch ".rebase")) '("C" "variables..."))))
+
+(define fetch-groups '(("Fetch" ("o" "another branch") ("r" "explicit refspec")) ("Configure" ("C" "variables..."))))
+
 (define (push! keys) (git-status-test:press! keys) (list (git-status-test:take-asked!) (last-command)))
 
 (test "P shows the push menu, its targets naming the push-remote's branch and the upstream when set"
-  (menu-shows! "P" (list "Push" push-arguments '("Push main to" ("p" "pushRemote, setting that") ("u" "origin/main") ("e" "elsewhere"))))
+  (menu-shows! "P" (append (list "Push" push-arguments '("Push main to" ("p" "pushRemote, setting that") ("u" "origin/main") ("e" "elsewhere"))) push-groups))
   (git-status-test:press! "C-g"))
 
 (test "P u pushes to the upstream with git-mode:start, saying Git finished, and the commits it pushed leave Unmerged into"
@@ -56,8 +65,9 @@
 
 (test "git-remotes:push-arguments sets the switches the push menu starts with"
   (options:set! git-remotes:push-arguments '("--force-with-lease"))
-  (menu-shows! "P" (list "Push" (cons "Arguments" (cons '("- f" "Force with lease" "*--force-with-lease") (cddr push-arguments)))
-                         '("Push topic to" ("p" "pushRemote, setting that") ("u" "origin/topic") ("e" "elsewhere"))))
+  (menu-shows! "P" (append (list "Push" (cons "Arguments" (cons '("- f" "Force with lease" "*--force-with-lease") (cddr push-arguments)))
+                               '("Push topic to" ("p" "pushRemote, setting that") ("u" "origin/topic") ("e" "elsewhere")))
+                         push-groups))
   (git-status-test:press! "u")
   (options:unset! git-remotes:push-arguments)
   (check-equal? '("push" "-v" "--force-with-lease" "origin" "topic:refs/heads/topic") (last-command)))
@@ -72,8 +82,9 @@
   (git! "o" "commit" "-qm" "Origin commit")
   (git! "o" "push" "-q")
   (git-mode:refresh-repository repo)
-  (menu-shows! "f" '("Fetch" ("Arguments" ("- p" "Prune deleted branches" "--prune") ("- t" "Fetch all tags" "--tags") ("- F" "Force" "--force"))
-                     ("Fetch from" ("p" "origin") ("u" "origin") ("e" "elsewhere") ("a" "all remotes"))))
+  (menu-shows! "f" (append '("Fetch" ("Arguments" ("- p" "Prune deleted branches" "--prune") ("- t" "Fetch all tags" "--tags") ("- F" "Force" "--force"))
+                             ("Fetch from" ("p" "origin") ("u" "origin") ("e" "elsewhere") ("a" "all remotes")))
+                           fetch-groups))
   (git-status-test:press! "u")
   (check-equal? '(("fetch" "origin") #t) (list (last-command) (and (member "Unpulled from origin/main (1)…" (git-status-test:status)) #t)))
   (check-equal? '(() ("fetch" "--all")) (push! "f a"))
@@ -85,8 +96,9 @@
   (git-test/repositories:write-file! "repo/o.txt" "")
   (let ([o (files:visit (git-status-test:path "repo/o.txt"))])
     (delete-file (git-status-test:path "repo/o.txt"))
-    (menu-shows! "F" '("Pull" ("Arguments" ("- f" "Fast-forward only" "--ff-only") ("- r" "Rebase local commits" "--rebase") ("- F" "Force" "--force"))
-                       ("Pull into main from" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere"))))
+    (menu-shows! "F" (append '("Pull" ("Arguments" ("- f" "Fast-forward only" "--ff-only") ("- r" "Rebase local commits" "--rebase") ("- F" "Force" "--force"))
+                               ("Pull into main from" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere")))
+                             (pull-groups "main")))
     (git-status-test:take-said!)
     (git-status-test:press! "u")
     (check-equal? '(("pull" "origin" "refs/heads/main") ("Git finished") "o\n")
@@ -119,8 +131,9 @@
   (git! "repo" "checkout" "-q" "main")
   (options:set! git-remotes:pull-arguments '("--ff-only"))
   (git! "repo" "config" "branch.main.rebase" "true")
-  (menu-shows! "F" '("Pull" ("Arguments" ("- f" "Fast-forward only" "*--ff-only") ("- r" "Rebase local commits" "--rebase") ("- F" "Force" "--force"))
-                     ("Pull into main from" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere"))))
+  (menu-shows! "F" (append '("Pull" ("Arguments" ("- f" "Fast-forward only" "*--ff-only") ("- r" "Rebase local commits" "--rebase") ("- F" "Force" "--force"))
+                             ("Pull into main from" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere")))
+                           (pull-groups "main")))
   (git-status-test:press! "u")
   (options:unset! git-remotes:pull-arguments)
   (git! "repo" "config" "--unset" "branch.main.rebase")
@@ -133,10 +146,6 @@
   (check-equal? '(("Git error: Could not read from remote repository. [Type $ for details]")
                   "GitError! Could not read from remote repository.  [Type $ for details]")
                 (list (git-status-test:take-said!) (car (git-status-test:status)))))
-
-(test "git asks for no credentials: a remote that would ask fails at once"
-  (check-equal? '(("GIT_TERMINAL_PROMPT" . "0") ("GIT_SSH_COMMAND" . "ssh -o BatchMode=yes"))
-                (map (lambda (v) (assoc v (git:environment))) '("GIT_TERMINAL_PROMPT" "GIT_SSH_COMMAND"))))
 
 (test "keys work while a command runs, and C-g does not stop it"
   (git-test/repositories:write-file! "repo/.git/hooks/pre-push" "#!/bin/sh\nsleep 1\n")
@@ -151,16 +160,16 @@
                 (list (git:command-exit (car (reverse (git:commands repo)))) (last-command))))
 
 (test "a menu shown in another repository shows placeholders until its branch is read, never the last menu's branch"
-  (menu-shows! "P" (list "Push" push-arguments '("Push main to" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere"))))
+  (menu-shows! "P" (append (list "Push" push-arguments '("Push main to" ("p" "origin/main") ("u" "origin/main") ("e" "elsewhere"))) push-groups))
   (git-status-test:press! "C-g")
   (git! "" "init" "-q" "-b" "side" "side")
   (git! "side" "-c" "user.name=s" "-c" "user.email=s@x" "commit" "-q" "--allow-empty" "-m" "one")
   (git-status:show (git:find-repository (git-status-test:path "side")))
   (git-status-test:settle!)
   (test-user:press! "P")
-  (check-equal? '("Push HEAD to" ("p" "pushRemote, setting that") ("u" "@{upstream}, setting it") ("e" "elsewhere"))
-                (car (reverse (transient-test:menu))))
-  (test-runner:wait-until (lambda () (equal? "Push side to" (car (car (reverse (transient-test:menu)))))))
-  (check-equal? '("Push side to" ("p" "pushRemote, setting that") ("u" "@{upstream}, setting it") ("e" "elsewhere"))
-                (car (reverse (transient-test:menu))))
+  (check-equal? '("Push HEAD to" ("p" "pushRemote, setting that") ("u" "@{upstream}, creating it") ("e" "elsewhere"))
+                (list-ref (transient-test:menu) 2))
+  (test-runner:wait-until (lambda () (equal? "Push side to" (car (list-ref (transient-test:menu) 2)))))
+  (check-equal? '("Push side to" ("p" "pushRemote, setting that") ("u" "@{upstream}, creating it") ("e" "elsewhere"))
+                (list-ref (transient-test:menu) 2))
   (git-status-test:press! "C-g"))

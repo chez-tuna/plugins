@@ -1,5 +1,5 @@
 #!tuna
-(import (options) (ask) (buffers) (views) (layout) (processes) (git) (with-editor) (test-runner))
+(import (options) (ask) (buffers) (views) (layout) (processes) (git) (program-requests) (with-editor) (test-runner))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))
 
@@ -29,8 +29,14 @@
 
 (define (show-buffer! name) (layout:switch-to-buffer (buffers:make (buffers:free-name name) "")))
 
+;; A program's requests go in XDG_RUNTIME_DIR, which every test shares,
+;; so the programs a test starts get the test's own folder there.
+(define (environment variable)
+  (append (with-editor:environment variable) (program-requests:environment)
+          (list (cons "XDG_RUNTIME_DIR" (getenv "TMPDIR")))))
+
 (define (request-folders)
-  (filter (lambda (name) (and (>= (string-length name) 10) (string=? "tuna-edit." (substring name 0 10))))
+  (filter (lambda (name) (and (>= (string-length name) 13) (string=? "tuna-request." (substring name 0 13))))
           (directory-list (getenv "TMPDIR"))))
 
 (define (repository! name)
@@ -46,14 +52,14 @@
 
 (define (subjects repo) (utf8->string (git:query repo '("log" "--format=%s"))))
 
-;; git commit run as git-commit runs it: the command is marked canceled
+;; git commit run as git-mode runs it: the command is marked canceled
 ;; when the user canceled its message.
 (define (commit! repo)
-  (let ([editing (with-editor:output-wrapper)])
+  (let ([requests (program-requests:output-wrapper)])
     (values
-      (git:start repo '("commit") (lambda (c) (when (with-editor:canceled? editing) (git:set-command-canceled! c)))
-                 (processes:options [environment (with-editor:environment "GIT_EDITOR")]) editing)
-      editing)))
+      (git:start repo '("commit") (lambda (c) (when (program-requests:canceled? requests) (git:set-command-canceled! c)))
+                 (processes:options [environment (environment "GIT_EDITOR")]) requests)
+      requests)))
 
 (define (ended command)
   (test-runner:wait-until (lambda () (git:command-exit command)))

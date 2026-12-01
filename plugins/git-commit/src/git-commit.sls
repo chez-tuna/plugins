@@ -169,20 +169,16 @@
 (define (%commit! repository arguments environment)
   (hashtable-set! %committing-in (git:repository-root repository)
                   (make-%committing (%commit-spec arguments) (%alternative-spec arguments) #f))
-  (let ([editing (with-editor:output-wrapper)])
-    (git-mode:start repository (cons "commit" arguments)
-      (lambda (command)
-        (%close-commit-diff! repository)
-        (cond
-          [(with-editor:canceled? editing) (git:set-command-canceled! command)]
-          [(and (not (eqv? (git:command-exit command) 0))
-                (let ([out (git:command-output command)])
-                  (exists (lambda (l) (string=? l "Aborting commit due to empty commit message.")) (%lines out))))
-           (git:set-command-canceled! command)
-           (ask:message "Commit canceled")]))
-      (append (with-editor:environment "GIT_EDITOR") environment)
-      editing)
-    (void)))
+  (git-mode:start repository (cons "commit" arguments)
+    (lambda (command)
+      (%close-commit-diff! repository)
+      (when (and (not (git:command-canceled? command)) (not (eqv? (git:command-exit command) 0))
+                 (let ([out (git:command-output command)])
+                   (exists (lambda (l) (string=? l "Aborting commit due to empty commit message.")) (%lines out))))
+        (git:set-command-canceled! command)
+        (ask:message "Commit canceled")))
+    (append (with-editor:environment "GIT_EDITOR") environment))
+  (void))
 
 ;; A task's pause leaves its continuation, so dynamic-wind would close
 ;; the view at the question's pause; this closes it once, when the

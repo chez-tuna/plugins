@@ -106,3 +106,24 @@
     (options:with ([ask:y-or-n-reader (lambda (question) #t)])
       (commands:run (commands:command-named 'ask-test/scratch:kill-scratch)))
     (check-equal? #f (buffers:find "*scratch*"))))
+
+(test "a password and a one-key choice ask their readers, which no plugin has filled until one loads"
+  (check-raises (raised? 'ask:password-reader "no reader is loaded") (ask:password "Password: "))
+  (let ([options (list (ask:option "d" "detach HEAD & delete" "--detach") (ask:option "a" "abort" #f))])
+    (check-raises (raised? 'ask:multiple-choice-reader "no reader is loaded") (ask:multiple-choice "Checked out.  " options))
+    (options:with ([ask:password-reader (lambda (question) (string-append question "s3cret"))]
+                   [ask:multiple-choice-reader (lambda (question options) (ask:option-value (car options)))])
+      (check-equal? "Password: s3cret" (ask:password "Password: "))
+      (check-equal? "--detach" (ask:multiple-choice "Checked out.  " options)))
+    (check-equal? '("d" "detach HEAD & delete" "--detach")
+                  (list (ask:option-key (car options)) (ask:option-label (car options)) (ask:option-value (car options))))
+    (check (ask:option? (car options)))
+    (check-equal? #f (ask:option? "d"))))
+
+(test "a one-key choice's options are checked: one key each, a label, no key twice"
+  (check-raises (raised? 'ask:option "not a string of one character") (ask:option "dd" "detach" 1))
+  (check-raises (raised? 'ask:option "not a string") (ask:option "d" 'detach 1))
+  (check-raises (raised? 'ask:multiple-choice "two options share a key")
+    (ask:multiple-choice "Q? " (list (ask:option "d" "one" 1) (ask:option "d" "two" 2))))
+  (check-raises (raised? 'ask:multiple-choice "not a non-empty list of ask:option values") (ask:multiple-choice "Q? " '()))
+  (check-raises (raised? 'ask:password "not a string") (ask:password 'pw)))

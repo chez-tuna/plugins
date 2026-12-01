@@ -2,7 +2,7 @@
 
 (define repo (with-editor-test:repository! "repo"))
 
-(define script (with-editor-test:home-path ".cache/tuna/with-editor.sh"))
+(define launcher (with-editor-test:home-path ".cache/tuna/request-edit"))
 
 (test "a reload keeps which buffer a waiting program is answered from: C-c C-c in a message opened before it finishes the commit"
   (let-values ([(commit editing) (with-editor-test:commit! repo)])
@@ -23,7 +23,7 @@
       (check-equal? 1 (with-editor-test:ended commit))
       (check-equal? '("First commit\n" ()) (list (with-editor-test:subjects repo) (with-editor-test:request-folders))))))
 
-(test "each load writes the script again, so a cleaned cache is filled"
-  (delete-file script)
+(test "each load writes the launcher again, so a cleaned cache is filled"
+  (delete-file launcher)
   (reload-modules! '((with-editor)))
-  (check (file-exists? script)))
+  (check (file-exists? launcher)))

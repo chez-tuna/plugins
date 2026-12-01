@@ -152,7 +152,7 @@
   (git! "fresh" "stash" "push" "-q" "--" "s.txt")
   (git-mode:refresh-repository repo)
   (check-equal? '("Stashes (1)…") (lines-starting "Stashes"))
-  (ui:show-section! (git-status-test:view) (git-status-test:section '(stashes . #f)))
+  (ui:show-section! (git-status-test:view) (git-status-test:section '(stashes . "refs/stash")))
   (check-equal? (list "Stashes (1)" (string-append "stash@{0} WIP on main: " (short-name repo "HEAD") " long"))
                 (list-head (member "Stashes (1)" (git-status-test:status)) 2))
   (check-equal? '("stash@{0}") (face-texts "git-status.stash")))

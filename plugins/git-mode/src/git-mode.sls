@@ -1,13 +1,14 @@
 #!tuna
 (import (git) (diff) (diff-sections) (processes) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands)
-        (transient) (files) (browse-url) (web) (ask) (status-line) (hooks) (options) (tables))
+        (transient) (files) (browse-url) (web) (ask) (status-line) (program-requests) (askpass) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
 (define-enumeration saving (ask save never) %savings)
 
 (define-enumeration confirmation
-  (discard trash delete resurrect rename reverse stage-all-changes unstage-all-changes kill-process set-and-push)
+  (discard trash delete resurrect rename reverse stage-all-changes unstage-all-changes kill-process set-and-push
+   delete-unmerged-branch delete-branch-on-remote pop-stash drop-stash drop-stashes stash-apply-3way prune-stale-refspecs)
   %confirmations)
 
 (define (%one-of names) (lambda (v) (and (memq v (enum-set->list (enum-set-universe names))) #t)))
@@ -306,27 +307,83 @@
   "Refreshes every Git buffer of the repository."
   (refresh-repository (current-repository)))
 
-(define (confirm action question)
+(define (%check-confirmation who action question)
   (unless (memq action (enum-set->list (enum-set-universe (%confirmations))))
-    (assertion-violation 'git-mode:confirm "not a git-mode:confirmation" action))
+    (assertion-violation who "not a git-mode:confirmation" action))
   (unless (string? question)
-    (assertion-violation 'git-mode:confirm "not a string" question))
-  (unless (or (memq action (no-confirm)) (ask:y-or-n? question))
+    (assertion-violation who "not a string" question)))
+
+(define (confirmed? action question)
+  (%check-confirmation 'git-mode:confirmed? action question)
+  (or (and (memq action (no-confirm)) #t) (ask:y-or-n? question)))
+
+(define (confirm action question)
+  (%check-confirmation 'git-mode:confirm action question)
+  (unless (confirmed? action question)
     (error 'git-mode:confirm "Abort")))
 
 ;; A background command says when it ends, as Magit's asynchronous ones
 ;; do; a command a caller waits for tells the caller.
 (define %background (make-weak-eq-hashtable))
 
+;; Every command goes through one wrapper, which serves each request it
+;; makes, an edit or a question. Its requests close when it ends, as a
+;; stopped command's output, which would end them, is no longer read;
+;; one the user refused marks the command canceled before on-end, so its
+;; failure says no Git error.
+(define (%requests-ended requests on-end)
+  (lambda (command)
+    (program-requests:program-ended! requests)
+    (when (program-requests:canceled? requests) (git:set-command-canceled! command))
+    (on-end command)))
+
+(define (%requests-options environment)
+  (processes:options [environment (append environment (program-requests:environment) (askpass:environment))]))
+
 (define start
   (case-lambda
-    [(repository arguments on-end) (start repository arguments on-end '() #f)]
-    [(repository arguments on-end environment) (start repository arguments on-end environment #f)]
-    [(repository arguments on-end environment wrapper)
-     (let ([command (git:start repository arguments on-end
-                               (and (pair? environment) (processes:options [environment environment])) wrapper)])
+    [(repository arguments on-end) (start repository arguments on-end '())]
+    [(repository arguments on-end environment)
+     (unless (procedure? on-end)
+       (assertion-violation 'git-mode:start "not a procedure" on-end))
+     (unless (processes:environment? environment)
+       (assertion-violation 'git-mode:start "not an environment" environment))
+     (let* ([requests (program-requests:output-wrapper)]
+            [command (git:start repository arguments (%requests-ended requests on-end) (%requests-options environment) requests)])
        (eq-hashtable-set! %background command #t)
        command)]))
+
+(define (run repository arguments)
+  (let ([requests (program-requests:output-wrapper)])
+    (git:run repository arguments #f (%requests-options '()) requests (%requests-ended requests (lambda (command) (void))))))
+
+(define (ls-remote repository remote patterns)
+  (let ([requests (program-requests:output-wrapper)])
+    (git:ls-remote repository remote patterns (%requests-options '()) requests (%requests-ended requests (lambda (command) (void))))))
+
+;; A failure the caller handles, as of a step Magit tries before another,
+;; is logged as every command is, but says no Git error and leaves the
+;; error header, as a refusal does; it is no refusal, so the command is
+;; not marked canceled.
+(define %handled (make-weak-eq-hashtable))
+
+(define (handle-failure! command)
+  (unless (git:command? command)
+    (assertion-violation 'git-mode:handle-failure! "not a command" command))
+  (eq-hashtable-set! %handled command #t))
+
+(define try
+  (case-lambda
+    [(repository arguments) (try repository arguments #f)]
+    [(repository arguments input)
+     (unless (git:repository? repository)
+       (assertion-violation 'git-mode:try "not a repository" repository))
+     (let* ([requests (program-requests:output-wrapper)] [ran #f]
+            [on-end (%requests-ended requests (lambda (command) (set! ran command) (handle-failure! command)))])
+       (guard (c [(and (git:failed-condition? c) (eq? (git:failure-command c) ran))
+                  (values (git:command-exit ran) (git:command-output ran))])
+         (git:run repository arguments input (%requests-options '()) requests on-end)
+         (values 0 (git:command-output ran))))]))
 
 (define %last-errors (make-hashtable string-hash string=?))
 
@@ -356,6 +413,7 @@
   (let ([exit (git:command-exit command)])
     (cond
       [(git:command-canceled? command) (void)]
+      [(and (eq-hashtable-ref %handled command #f) (not (eqv? exit 0))) (void)]
       [(eqv? exit 0)
        (hashtable-delete! %last-errors (%root repository))
        (when (eq-hashtable-ref %background command #f)
@@ -493,6 +551,54 @@
     (assertion-violation 'git-mode:section-side "not a view" view))
   (buffers:with-buffer (views:buffer view) ((side) section view)))
 
+(define (question prompt default)
+  (unless (string? prompt)
+    (assertion-violation 'git-mode:question "not a string" prompt))
+  (unless (or (not default) (string? default))
+    (assertion-violation 'git-mode:question "not a string or #f" default))
+  (if default (string-append prompt " (default " default "): ") (string-append prompt ": ")))
+
+(define (question-with-items items question)
+  (unless (and (list? items) (for-all string? items))
+    (assertion-violation 'git-mode:question-with-items "not a list of strings" items))
+  (unless (string? question)
+    (assertion-violation 'git-mode:question-with-items "not a string" question))
+  (fold-right (lambda (item acc) (string-append item "\n" acc)) (string-append "\n" question) items))
+
+(define (default-remote repository)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-mode:default-remote "not a repository" repository))
+  (let ([remotes (git:remotes repository)])
+    (or (let ([at (value-at-point '(remote))]) (and at (member at remotes) at))
+        (let* ([branch (git:status-branch (git:status repository))]
+               [remote (and branch (git:config repository (string-append "branch." branch ".remote")))])
+          (and remote (member remote remotes) remote)))))
+
+(define (read-remote prompt)
+  (unless (string? prompt)
+    (assertion-violation 'git-mode:read-remote "not a string" prompt))
+  (let* ([repository (current-repository)] [remotes (git:remotes repository)] [default (default-remote repository)])
+    (when (null? remotes)
+      (error 'git-mode:read-remote "No remote"))
+    (ask:choice (question prompt default)
+                (map (lambda (r) (cons r r)) (if default (cons default (remove default remotes)) remotes)))))
+
+(define (value-at-point types)
+  (unless (and (list? types) (for-all symbol? types))
+    (assertion-violation 'git-mode:value-at-point "not a list of section types" types))
+  (let* ([v (views:current)] [b (and v (views:buffer v))])
+    (and b (%git-buffer? b)
+         (let up ([s (ui:section-at v)])
+           (and s (if (memq (ui:section-type s) types) (ui:section-value s) (up (ui:section-parent s b))))))))
+
+(define (region-values type)
+  (unless (symbol? type)
+    (assertion-violation 'git-mode:region-values "not a section type" type))
+  (let* ([v (views:current)] [selection (and v (views:buffer v) (%git-buffer? (views:buffer v)) (ui:section-selection v))])
+    (if (and selection (for-all (lambda (s) (eq? (ui:section-type s) type)) selection))
+        (map ui:section-value selection)
+        '())))
+
 (ui:define-section-kind file-section)
 
 (ui:define-section-kind change-list-section)
@@ -500,6 +606,16 @@
 (ui:define-section-kind commit-section)
 
 (ui:define-section-kind range-list-section)
+
+(ui:define-section-kind branch-section)
+
+(ui:define-section-kind tag-section)
+
+(ui:define-section-kind remote-section)
+
+(ui:define-section-kind stash-section)
+
+(ui:define-section-kind stashes-section)
 
 (commands:define-command (visit-thing)
   "RET where no section's keymap gives it a meaning: opens the URL at point, else says There is no thing at point that could be visited."
@@ -644,7 +760,7 @@
 (keys:bind! file-section-keys "C-j" visit-worktree-file)
 (keys:bind! file-section-keys "C-RET" visit-worktree-file)
 (for-each (lambda (key) (keys:bind! keymap key keys:undefined))
-          '("b" "d" "D" "l" "L" "m" "M" "r" "t" "v" "V" "x" "X" "y" "z" "A" "a" "i" "K" "R" "w" "W" "Z" "!" "+"
+          '("d" "D" "l" "L" "m" "r" "v" "V" "x" "X" "A" "a" "i" "K" "R" "w" "W" "Z" "!" "+"
             "C-w" "M-w" "j" "J"))
 (keys:bind! commands-keymap "k" stop-command)
 (keys:bind! commands-keymap "g" keys:undefined)

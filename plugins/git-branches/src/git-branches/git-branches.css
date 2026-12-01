@@ -1,0 +1,73 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .git-branches-counts {
+    margin-inline-start: 1ch;
+  }
+
+  .git-branches-counts > span + span {
+    margin-inline-start: 0.5ch;
+  }
+}
+
+@layer defaults.faces {
+  [data-face="git-branches.refs-focus"] {
+    color: var(--git-branches-refs-focus-color, var(--tuna-warning));
+    background-color: var(--git-branches-refs-focus-background, revert-layer);
+    font-weight: var(--git-branches-refs-focus-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-branches-refs-focus-font-style, revert-layer);
+    font-family: var(--git-branches-refs-focus-font-family, revert-layer);
+    font-size: var(--git-branches-refs-focus-font-size, revert-layer);
+    text-decoration: var(--git-branches-refs-focus-text-decoration, revert-layer);
+  }
+
+  [data-face="git-branches.branch-current"] {
+    color: var(--git-branches-branch-current-color, var(--tuna-info));
+    background-color: var(--git-branches-branch-current-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-branches-branch-current-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-branches-branch-current-font-style, revert-layer);
+    font-family: var(--git-branches-branch-current-font-family, revert-layer);
+    font-size: var(--git-branches-branch-current-font-size, revert-layer);
+    text-decoration: var(--git-branches-branch-current-text-decoration, revert-layer);
+  }
+
+  [data-face="git-branches.branch-remote-head"] {
+    color: var(--git-branches-branch-remote-head-color, var(--tuna-success));
+    background-color: var(--git-branches-branch-remote-head-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-branches-branch-remote-head-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-branches-branch-remote-head-font-style, revert-layer);
+    font-family: var(--git-branches-branch-remote-head-font-family, revert-layer);
+    font-size: var(--git-branches-branch-remote-head-font-size, revert-layer);
+    text-decoration: var(--git-branches-branch-remote-head-text-decoration, revert-layer);
+  }
+
+  [data-face="git-branches.upstream-gone"] {
+    color: var(--git-branches-upstream-gone-color, var(--tuna-error));
+    background-color: var(--git-branches-upstream-gone-background, revert-layer);
+    font-weight: var(--git-branches-upstream-gone-font-weight, revert-layer);
+    font-style: var(--git-branches-upstream-gone-font-style, revert-layer);
+    font-family: var(--git-branches-upstream-gone-font-family, revert-layer);
+    font-size: var(--git-branches-upstream-gone-font-size, revert-layer);
+    text-decoration: var(--git-branches-upstream-gone-text-decoration, revert-layer);
+  }
+
+  [data-face="git-branches.counts"] {
+    color: var(--git-branches-counts-color, var(--tuna-text-muted));
+    background-color: var(--git-branches-counts-background, revert-layer);
+    font-weight: var(--git-branches-counts-font-weight, revert-layer);
+    font-style: var(--git-branches-counts-font-style, revert-layer);
+    font-family: var(--git-branches-counts-font-family, revert-layer);
+    font-size: var(--git-branches-counts-font-size, revert-layer);
+    text-decoration: var(--git-branches-counts-text-decoration, revert-layer);
+  }
+
+  [data-face="git-branches.description"] {
+    color: var(--git-branches-description-color, revert-layer);
+    background-color: var(--git-branches-description-background, revert-layer);
+    font-weight: var(--git-branches-description-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-branches-description-font-style, revert-layer);
+    font-family: var(--git-branches-description-font-family, revert-layer);
+    font-size: var(--git-branches-description-font-size, revert-layer);
+    text-decoration: var(--git-branches-description-text-decoration, revert-layer);
+  }
+}

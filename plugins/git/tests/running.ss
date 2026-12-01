@@ -75,8 +75,19 @@
     (guard (c [(assertion-violation? c) (condition-message c)])
       (git:start repo '("status") (lambda (c) (void)) (processes:options [directory "/"])))))
 
-(test "by default git fails at once rather than ask for a password"
-  (check-equal? "0" (cdr (assoc "GIT_TERMINAL_PROMPT" (git:environment)))))
+(test "by default git and ssh fail at once rather than ask for a password, and no ssh command is set"
+  (check-equal? '(("GIT_TERMINAL_PROMPT" . "0") ("SSH_ASKPASS" . "false") ("SSH_ASKPASS_REQUIRE" . "force") #f)
+                (map (lambda (v) (assoc v (git:environment))) '("GIT_TERMINAL_PROMPT" "SSH_ASKPASS" "SSH_ASKPASS_REQUIRE" "GIT_SSH_COMMAND"))))
+
+(test "a repository's core.sshCommand is used, and a passphrase it asks for fails at once rather than wait on a terminal"
+  (git-test/repositories:run! "" "ssh-keygen" "-q" "-t" "ed25519" "-N" "s3cret" "-f" (git-test/repositories:path "key"))
+  (git-test/repositories:write-file! "ssh.sh"
+    (string-append "#!/bin/sh\necho configured >> " (git-test/repositories:path "ssh-ran") "\nexec ssh-keygen -y -f " (git-test/repositories:path "key") " </dev/null\n"))
+  (git-test/repositories:run! "" "chmod" "+x" "ssh.sh")
+  (git-test/repositories:git! "repo" "config" "core.sshCommand" (git-test/repositories:path "ssh.sh"))
+  (check-raises git:failed-condition? (git:query repo '("ls-remote" "nobody@localhost:x.git")))
+  (check-equal? "configured" (call-with-input-file (git-test/repositories:path "ssh-ran") get-line))
+  (git-test/repositories:git! "repo" "config" "--unset" "core.sshCommand"))
 
 (test "git:stop! ends a running command, which fails with the signal's status, and raises for one that has ended"
   (let ([sleeper (git:start repo '("-c" "alias.nap=!sleep 30" "nap") (lambda (c) (void)))])
@@ -156,3 +167,27 @@
     (check-equal? 127 (git:command-exit command))
     (check-equal? "cannot run no-such-git: No such file or directory\n" (git:command-output command))
     (check-equal? '("cannot run no-such-git: No such file or directory") (map condition-message reported))))
+
+(test "git:run takes an environment, a wrapper and an on-end, as git:start does; the wrapper takes standard error too, and on-end runs before git:command-ended"
+  (let* ([seen '()]
+         [wrapper (lambda (receiver)
+                    (lambda (bytes end)
+                      (unless (eof-object? bytes) (set! seen (cons (utf8->string bytes) seen)))
+                      (receiver bytes end)))])
+    (check-equal? "my-editor\n"
+                  (utf8->string (git:run repo '("var" "GIT_EDITOR") #f (processes:options [environment '(("GIT_EDITOR" . "my-editor"))]) wrapper)))
+    (check (member "my-editor\n" seen))
+    (set! seen '())
+    (check-raises git:failed-condition? (git:run repo '("rev-parse" "--verify" "no-such-ref") #f #f wrapper))
+    (check (exists (lambda (s) (and (>= (string-length s) 6) (string=? "fatal:" (substring s 0 6)))) seen)))
+  (let* ([order '()] [note (lambda (r c) (set! order (cons 'hook order)))])
+    (hooks:add! git:command-ended note)
+    (check-raises git:failed-condition?
+      (git:run repo '("rev-parse" "--verify" "no-such-ref") #f #f #f
+               (lambda (c) (git:set-command-canceled! c) (set! order (cons 'on-end order)))))
+    (hooks:remove! git:command-ended note)
+    (check-equal? '(on-end hook) (reverse order))
+    (check (git:command-canceled? (car (reverse (git:commands repo))))))
+  (check-equal? "git:run takes an environment only"
+    (guard (c [(assertion-violation? c) (condition-message c)])
+      (git:run repo '("status") #f (processes:options [directory "/"])))))

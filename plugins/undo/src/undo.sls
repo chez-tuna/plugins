@@ -683,7 +683,9 @@
            (let ([edits (buffers:edits-since b (eq-hashtable-ref seen-versions b 0))])
              (when (and edits (for-all buffers:edit-silent? edits))
                (note-seen! b)))]
-          [(eqv? (limit) 0) (if h (drop! h) (note-seen! b))]
+          ;; A buffer whose keys are secret, as a password's, keeps no
+          ;; history, which would hold every character typed.
+          [(or (eqv? (limit) 0) (keys:secret?)) (if h (drop! h) (note-seen! b))]
           [(eq-hashtable-contains? attaching b) (note-seen! b)]
           [else
            (let ([version (buffers:edit-version e)] [h (or h (start-history! b))])

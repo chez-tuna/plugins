@@ -869,6 +869,9 @@
 (options:define-option quit-keys '("C-g" "ESC") quit-keys?
   "The keys that quit as they arrive, stopping the running command before the keys queued ahead of them run.")
 
+(options:define-option secret? #f boolean?
+  "Whether keys typed while a view of this buffer is selected are secret, set locally in a buffer that reads a password; a plugin that records keys or what they type, as lossage and undo do, records none of it.")
+
 (define (bind! keymap keys binding)
   (check-main-thread 'keys:bind!)
   (check-keymap 'keys:bind! keymap)

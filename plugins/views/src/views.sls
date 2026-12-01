@@ -1874,8 +1874,7 @@
       (if (document:grapheme-boundary? doc q) q (loop (fx+ q 1)))))
 
   ;; A cluster that a span's replace value hides draws no text to put the
-  ;; cursor on, so its cursor is a bar, which the line puts after the
-  ;; replacement.
+  ;; cursor on, so its cursor is a bar.
   (define (on-shown-character? doc replacing p)
     (and (on-character? doc p)
          (let ([q (cluster-after doc p)])
@@ -2819,6 +2818,11 @@
           [cursors (cursors-in ctx rs re)]
           [anchors (let ([at (context-marker ctx)] [as (anchors-in ctx rs re)])
                      (if (and at (fx<= rs at re)) (cons (cons at view-place-html) as) as))])
+      ;; A bar cursor where hidden text starts goes before its replacement,
+      ;; as between two characters each replaced alone; one inside the
+      ;; text goes after it.
+      (define (replaced-from? p)
+        (exists (lambda (s) (and (span-entry-replace s) (fx= (span-entry-start s) p) (fx< p (span-entry-end s)))) spans))
       (cond
         [(and (null? spans) (null? cursors) (null? anchors))
          (let loop ([items items] [acc '()])
@@ -2864,7 +2868,9 @@
                                                    acc)))
                                            '() spans)
                                          (map (lambda (m) (make-insertion (car m) 3 (lambda () (cdr m)) #f)) anchors)
-                                         (map (lambda (m) (make-insertion (car m) 3 (lambda () (cursor-html (cdr m))) #f)) cursors))))]
+                                         (map (lambda (m)
+                                                (make-insertion (car m) (if (replaced-from? (car m)) 0 3) (lambda () (cursor-html (cdr m))) #f))
+                                              cursors))))]
                 [solid (filter (lambda (s) (fx< (span-entry-start s) (span-entry-end s))) spans)]
                 [pieces '()])
             (define shown (by-rank (filter span-entry-open solid)))

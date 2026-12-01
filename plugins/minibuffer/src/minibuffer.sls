@@ -628,6 +628,157 @@
          answer]
         [else (loop "Please answer y or n")]))))
 
+(tables:define-table password-keymap "Added to the prompt of each password question.")
+
+;; While a secret prompt is open the minibuffer's keys are secret, which
+;; also keeps them from its undo history.
+(define %secrets (make-weak-eq-hashtable))
+
+(define (%secret-prompts) (filter (lambda (p) (eq-hashtable-contains? %secrets p)) prompts))
+
+(define (%keep-secrets! on?)
+  (buffers:with-buffer buffer
+    (if on?
+        (options:set-local! keys:secret? #t)
+        (options:unset-local! keys:secret?))))
+
+(modes:define-minor-mode password-mode
+  "Whether point is in a prompt that reads a password."
+  (state ()
+    (let ([p (%prompt-holding-point)])
+      (and p (eq-hashtable-contains? %secrets p)))))
+
+(define (%password-prompt who)
+  (let ([p (%prompt-holding-point)])
+    (if (and p (eq-hashtable-contains? %secrets p))
+        p
+        (or (find (lambda (p) (eq-hashtable-contains? %secrets p)) prompts)
+            (assertion-violation who "no password question waits")))))
+
+(commands:define-command (toggle-password-shown)
+  "Shows the password question's input, or hides it again."
+  (let ([p (%password-prompt 'minibuffer:toggle-password-shown)])
+    (eq-hashtable-set! %secrets p (not (eq-hashtable-ref %secrets p #f)))))
+
+(commands:define-command (clear-password)
+  "Clears the password question's input."
+  (set-input! (%password-prompt 'minibuffer:clear-password) ""))
+
+;; The input is erased before the prompt ends, so an ended prompt, which
+;; keeps its last input for prompt-ended's entries, keeps none.
+(commands:define-command (exit-password)
+  "Ends the password question with its input as the answer, erasing the input."
+  (let* ([p (%password-prompt 'minibuffer:exit-password)] [text (input-text p)])
+    (set-input! p "")
+    (exit! p text)))
+
+;; Drawn in place of each character, so the text never reaches the page,
+;; and each character is a span of its own, so the cursor stands between
+;; dots as between characters.
+(define (%password-spans view client start end)
+  (if (eq? (views:buffer view) buffer)
+      (fold-left
+        (lambda (acc p)
+          (if (eq-hashtable-ref %secrets p #f)
+              acc
+              (let-values ([(s e) (input-range p)])
+                (let loop ([q (fxmax s start)] [acc acc])
+                  (if (fx< q (fxmin e end))
+                      (loop (fx+ q 1) (cons (list q (fx+ q 1) '((replace . "\x2022;"))) acc))
+                      acc)))))
+        '() (%secret-prompts))
+      '()))
+
+(define (read-password question)
+  (unless (string? question)
+    (assertion-violation 'minibuffer:read-password "not a string" question))
+  (let ([taken #f])
+    (dynamic-wind
+      void
+      (lambda ()
+        (call-with-setup
+          (lambda (p)
+            (set! taken p)
+            (eq-hashtable-set! %secrets p #f)
+            (%keep-secrets! #t)
+            (add-keymap! p password-keymap))
+          (lambda () (%read question #f #f))))
+      (lambda ()
+        (when (and taken (prompt-ended? taken))
+          (eq-hashtable-delete! %secrets taken)
+          (when (null? (%secret-prompts)) (%keep-secrets! #f)))))))
+
+(tables:define-table multiple-choice-keymap "Added to the prompt of each one-key choice.")
+
+(define %choices (make-weak-eq-hashtable))
+
+(modes:define-minor-mode multiple-choice-mode
+  "Whether point is in a prompt that waits for a one-key choice."
+  (state ()
+    (let ([p (%prompt-holding-point)])
+      (and p (eq-hashtable-contains? %choices p)))))
+
+(define (%choice-prompt who)
+  (let ([p (%prompt-holding-point)])
+    (if (and p (eq-hashtable-contains? %choices p))
+        p
+        (or (find (lambda (p) (eq-hashtable-contains? %choices p)) prompts)
+            (assertion-violation who "no one-key choice waits")))))
+
+(define (%marked-label option)
+  (let* ([key (ask:option-key option)] [label (ask:option-label option)]
+         [at (let loop ([i 0])
+               (cond
+                 [(fx= i (string-length label)) #f]
+                 [(char=? (string-ref label i) (string-ref key 0)) i]
+                 [else (loop (fx+ i 1))]))])
+    (if at
+        (string-append (substring label 0 at) "[" key "]" (substring label (fx+ at 1) (string-length label)))
+        (string-append "[" key "] " label))))
+
+(define (%choices-text options)
+  (let ([labels (map %marked-label options)])
+    (if (null? (cdr labels))
+        (car labels)
+        (let loop ([ls labels] [acc ""])
+          (if (null? (cdr ls))
+              (string-append acc ", or " (car ls))
+              (loop (cdr ls) (if (string=? acc "") (car ls) (string-append acc ", " (car ls)))))))))
+
+(define (%keys-text options)
+  (let ([keys (map ask:option-key options)])
+    (if (null? (cdr keys))
+        (car keys)
+        (let loop ([ks keys] [acc ""])
+          (if (null? (cdr ks))
+              (string-append acc " or " (car ks))
+              (loop (cdr ks) (if (string=? acc "") (car ks) (string-append acc ", " (car ks)))))))))
+
+(commands:define-command (answer-multiple-choice)
+  "Answers the one-key choice with the option of the key typed, or says which keys answer."
+  (let* ([p (%choice-prompt 'minibuffer:answer-multiple-choice)] [options (eq-hashtable-ref %choices p '())]
+         [typed (keys:command-keys)]
+         [chosen (find (lambda (o) (equal? (ask:option-key o) typed)) options)])
+    (if chosen
+        (exit! p chosen)
+        (message! p (string-append "Please answer " (%keys-text options))))))
+
+(define (read-multiple-choice question options)
+  (unless (string? question)
+    (assertion-violation 'minibuffer:read-multiple-choice "not a string" question))
+  (unless (and (list? options) (pair? options) (for-all ask:option? options))
+    (assertion-violation 'minibuffer:read-multiple-choice "not a non-empty list of ask:option values" options))
+  (let* ([full (string-append question (%choices-text options) " ")]
+         [chosen (call-with-setup
+                   (lambda (p)
+                     (eq-hashtable-set! %choices p options)
+                     (add-keymap! p multiple-choice-keymap))
+                   (lambda () (%read full #f #f)))])
+    (unless (ask:option? chosen)
+      (assertion-violation 'minibuffer:read-multiple-choice "the choice was answered with no option" chosen))
+    (echo-area:message! "~a~a" full (ask:option-key chosen))
+    (ask:option-value chosen)))
+
 (define (%input-edited b e)
   (when (and (eq? b buffer) (not (buffers:edit-silent? e)))
     (let ([p (prompt-holding (buffers:edit-start e))])
@@ -747,13 +898,24 @@
   (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list exit abort previous-history next-history mouse-set-point))
 (tables:set! commands:command-modes answer-yes (list y-or-n-mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list password-mode)))
+          (list toggle-password-shown clear-password exit-password))
+(tables:set! commands:command-modes answer-multiple-choice (list multiple-choice-mode))
 (tables:set! commands:command-modes answer-no (list y-or-n-mode))
 (hooks:add! keys:find-keymaps %prompt-keymaps 40)
 (options:set! ask:line-reader %ask-line)
 (options:set! ask:number-reader read-number)
 (options:set! ask:yes-or-no-reader ask-yes-or-no)
 (options:set! ask:y-or-n-reader ask-y-or-n)
+(options:set! ask:password-reader read-password)
+(options:set! ask:multiple-choice-reader read-multiple-choice)
+(keys:bind! password-keymap "TAB" toggle-password-shown)
+(keys:bind! password-keymap "C-u" clear-password)
+(keys:remap! password-keymap exit exit-password)
+(keys:bind! multiple-choice-keymap "<printing-char>" answer-multiple-choice)
+(keys:remap! multiple-choice-keymap exit answer-multiple-choice)
 (tables:set! web:stylesheets 'minibuffer "minibuffer/minibuffer.css")
+(tables:set! views:span-sources %password-spans 0)
 (tables:set! views:span-sources %keys-prompt-spans 0)
 (hooks:add! buffers:after-edit %input-edited)
 (hooks:add! buffers:kill-queries %keep-buffer)

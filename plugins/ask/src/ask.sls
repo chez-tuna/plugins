@@ -25,6 +25,12 @@
 (options:define-option y-or-n-reader (%no-reader 'ask:y-or-n-reader) procedure?
   "A procedure of a question that asks for y or n and returns true for y.")
 
+(options:define-option password-reader (%no-reader 'ask:password-reader) procedure?
+  "A procedure of a question that reads a secret and returns it, showing no character typed, keeping it in no history and letting no key typed reach a key record, as Emacs's read-passwd.")
+
+(options:define-option multiple-choice-reader (%no-reader 'ask:multiple-choice-reader) procedure?
+  "A procedure of a question and a list of ask:option values that reads one key and returns the value of its option, as Emacs's read-multiple-choice.")
+
 (options:define-option message-writer
   (lambda (text)
     (raise-continuable (condition (make-warning) (make-who-condition 'ask:message) (make-message-condition text))))
@@ -89,6 +95,47 @@
 (define (y-or-n? question)
   (%check-question 'ask:y-or-n? question)
   ((y-or-n-reader) question))
+
+(define (password question)
+  (%check-question 'ask:password question)
+  ((password-reader) question))
+
+(define-record-type (%option %make-option option?)
+  (sealed #t)
+  (fields key label value))
+
+(define (option key label value)
+  (unless (and (string? key) (fx= (string-length key) 1))
+    (assertion-violation 'ask:option "not a string of one character" key))
+  (unless (string? label)
+    (assertion-violation 'ask:option "not a string" label))
+  (%make-option key label value))
+
+(define (option-key option)
+  (unless (option? option)
+    (assertion-violation 'ask:option-key "not an ask:option" option))
+  (%option-key option))
+
+(define (option-label option)
+  (unless (option? option)
+    (assertion-violation 'ask:option-label "not an ask:option" option))
+  (%option-label option))
+
+(define (option-value option)
+  (unless (option? option)
+    (assertion-violation 'ask:option-value "not an ask:option" option))
+  (%option-value option))
+
+(define (multiple-choice question options)
+  (%check-question 'ask:multiple-choice question)
+  (unless (and (list? options) (pair? options) (for-all option? options))
+    (assertion-violation 'ask:multiple-choice "not a non-empty list of ask:option values" options))
+  (let loop ([keys (map %option-key options)])
+    (when (pair? keys)
+      (when (member (car keys) (cdr keys))
+        (assertion-violation 'ask:multiple-choice "two options share a key" (car keys)))
+      (loop (cdr keys))))
+  ((multiple-choice-reader) question options))
 
 (define (message text)
   (unless (string? text)

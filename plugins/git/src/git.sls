@@ -11,9 +11,9 @@
   "Arguments put before every subcommand, so a user's git configuration cannot change the output git parses.")
 
 (options:define-option environment
-  '(("GIT_TERMINAL_PROMPT" . "0") ("GIT_SSH_COMMAND" . "ssh -o BatchMode=yes") ("LC_ALL" . "C.UTF-8"))
+  '(("GIT_TERMINAL_PROMPT" . "0") ("SSH_ASKPASS" . "false") ("SSH_ASKPASS_REQUIRE" . "force") ("LC_ALL" . "C.UTF-8"))
   processes:environment?
-  "Variables added to git's environment.")
+  "Variables added to git's environment: git and ssh fail at once rather than ask on a terminal Tuna does not have, and a repository's core.sshCommand applies.")
 
 (options:define-option diff-arguments '() (lambda (v) (and (list? v) (for-all string? v)))
   "The diff switches the user wants, such as \"--histogram\" or \"-w\", which a caller passes to git:diff; a Git buffer sets it locally.")
@@ -55,8 +55,26 @@
 
 (define-enumeration branch-scope (local all mixed) %branch-scopes)
 
+(define-record-type (%branch %make-branch branch?)
+  (sealed #t)
+  (fields name full-name current? upstream gone? ahead behind subject symbolic?))
+
+(define-record-type (%tag %make-tag tag?)
+  (sealed #t)
+  (fields name subject annotated?))
+
+(define-record-type (%tag-details %make-tag-details tag-details?)
+  (sealed #t)
+  (fields tagger date message))
+
+(define-enumeration file-state (up-to-date modified added conflict removed missing) %file-states)
+
+(define-enumeration stash-part (both index worktree) %stash-parts)
+
+(define-enumeration stash-including (tracked untracked ignored) %stash-includings)
+
 (module %internals
-  (check-repository check-arguments check-paths repository-vector call-git logged-command start-command
+  (check-repository check-arguments check-paths check-start-options repository-vector call-git logged-command start-command
    failure-condition summary-of output-of bytes-join split-bytes lines text with-slash
    status-of untracked-of commits-of refs-of starts-with? first-commit? paths-input stop-command! state-of log-of)
 
@@ -69,6 +87,18 @@
   (define (check-arguments who v)
     (unless (and (list? v) (for-all string? v))
       (assertion-violation who "not a list of strings" v)))
+
+  ;; git runs in the repository's root with its own streams, so a caller
+  ;; may add to its environment only.
+  (define (check-start-options who options wrapper)
+    (unless (or (not wrapper) (procedure? wrapper))
+      (assertion-violation who "not a procedure or #f" wrapper))
+    (when options
+      (unless (processes:options? options)
+        (assertion-violation who "not processes:options" options))
+      (when (or (processes:options-directory options) (processes:options-terminal options)
+                (processes:options-separate-stderr options) (processes:options-full-log options))
+        (assertion-violation who (format "~a takes an environment only" who) options))))
 
   (define (check-paths who v)
     (unless (and (list? v) (pair? v) (for-all (lambda (p) (or (string? p) (bytevector? p))) v))
@@ -207,13 +237,14 @@
             (if (%command-stopped? command)
                 (end! state command -1 on-end)
                 (let* ([log-output (lambda (bytes end) (note-output! command bytes #t))]
+                       [log-errors (lambda (bytes end) (note-output! command bytes #f))]
                        [process
                         (guard (c [(not (cancelled? c)) (end! state command c on-end) #f])
                           (processes:start (program) (append (global-arguments) arguments)
                             (if wrapper (wrapper log-output) log-output)
                             (lambda (status) (end! state command status on-end))
                             (processes:options [directory root] [environment (environment-with extra-environment)])
-                            (lambda (bytes end) (note-output! command bytes #f))))])
+                            (if wrapper (wrapper log-errors) log-errors)))])
                   (when process
                     (%command-process-set! command process)
                     (updated command)
@@ -221,11 +252,12 @@
                     (processes:close-input! process)))))))
       command))
 
-  (define (logged-command repository arguments input)
+  (define (logged-command repository arguments input extra-environment wrapper on-end)
     (suspend
       (lambda (resume)
-        (start-command repository arguments input '() #f
+        (start-command repository arguments input extra-environment wrapper
           (lambda (command)
+            (on-end command)
             (resume
               (lambda ()
                 (if (eqv? (%command-exit command) 0)
@@ -381,14 +413,22 @@
            (let ([command (%make-command repository arguments status (list err out) (list out) #f #f #f)])
              (raise (failure-condition command)))))]))
 
+(define (%ignore-command command) (void))
+
 (define run
   (case-lambda
-    [(repository arguments) (run repository arguments #f)]
-    [(repository arguments input)
+    [(repository arguments) (run repository arguments #f #f #f %ignore-command)]
+    [(repository arguments input) (run repository arguments input #f #f %ignore-command)]
+    [(repository arguments input options) (run repository arguments input options #f %ignore-command)]
+    [(repository arguments input options wrapper) (run repository arguments input options wrapper %ignore-command)]
+    [(repository arguments input options wrapper on-end)
      (check-repository 'git:run repository)
      (check-arguments 'git:run arguments)
      (%check-input 'git:run input)
-     (logged-command repository arguments input)]))
+     (check-start-options 'git:run options wrapper)
+     (unless (procedure? on-end)
+       (assertion-violation 'git:run "not a procedure" on-end))
+     (logged-command repository arguments input (or (and options (processes:options-environment options)) '()) wrapper on-end)]))
 
 (define start
   (case-lambda
@@ -399,14 +439,7 @@
      (check-arguments 'git:start arguments)
      (unless (procedure? on-end)
        (assertion-violation 'git:start "not a procedure" on-end))
-     (unless (or (not wrapper) (procedure? wrapper))
-       (assertion-violation 'git:start "not a procedure or #f" wrapper))
-     (when options
-       (unless (processes:options? options)
-         (assertion-violation 'git:start "not processes:options" options))
-       (when (or (processes:options-directory options) (processes:options-terminal options)
-                 (processes:options-separate-stderr options) (processes:options-full-log options))
-         (assertion-violation 'git:start "git:start takes an environment only" options)))
+     (check-start-options 'git:start options wrapper)
      (start-command repository arguments #f
                     (or (and options (processes:options-environment options)) '())
                     wrapper on-end)]))
@@ -828,6 +861,259 @@
   (or (config repository (string-append "branch." branch ".pushRemote"))
       (config repository "remote.pushDefault")))
 
+(define (current-remote repository)
+  (check-repository 'git:current-remote repository)
+  (let* ([remote-names (remotes repository)] [branch (status-branch (status repository))]
+         [from-upstream (and branch (config repository (string-append "branch." branch ".remote")))])
+    (cond
+      [(and from-upstream (member from-upstream remote-names)) from-upstream]
+      [(and (pair? remote-names) (null? (cdr remote-names))) (car remote-names)]
+      [(member "upstream" remote-names) "upstream"]
+      [(member "origin" remote-names) "origin"]
+      [else #f])))
+
 (define (user repository)
   (check-repository 'git:user repository)
   (values (config repository "user.name") (config repository "user.email")))
+
+(define (%check-string who v)
+  (unless (string? v)
+    (assertion-violation who "not a string" v)))
+
+(define (%without-prefix s prefix)
+  (if (starts-with? s prefix) (substring s (string-length prefix) (string-length s)) s))
+
+;; for-each-ref's track field reads "[ahead 1, behind 2]", "[gone]" or
+;; nothing.
+(define (%track-counts track)
+  (define (count-after word)
+    (let ([at (let loop ([i 0])
+                (cond
+                  [(fx> (fx+ i (string-length word)) (string-length track)) #f]
+                  [(string=? word (substring track i (fx+ i (string-length word)))) (fx+ i (string-length word))]
+                  [else (loop (fx+ i 1))]))])
+      (if at
+          (let loop ([end at])
+            (if (and (fx< end (string-length track)) (char-numeric? (string-ref track end)))
+                (loop (fx+ end 1))
+                (string->number (substring track at end))))
+          0)))
+  (values (string=? track "[gone]") (count-after "ahead ") (count-after "behind ")))
+
+(define branches
+  (case-lambda
+    [(repository namespace) (branches repository namespace '())]
+    [(repository namespace arguments)
+     (check-repository 'git:branches repository)
+     (%check-string 'git:branches namespace)
+     (check-arguments 'git:branches arguments)
+     (let ([prefix (with-slash namespace)])
+       (map (lambda (line)
+              (let* ([fields (map text (split-bytes (string->utf8 line) 0))]
+                     [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))]
+                     [full (field 0)] [symref (field 4)])
+                (let-values ([(gone? ahead behind) (%track-counts (field 3))])
+                  (%make-branch (%without-prefix full prefix) full (string=? (field 1) "*")
+                                (cond
+                                  [(not (string=? symref "")) (%without-prefix symref "refs/remotes/")]
+                                  [(string=? (field 2) "") #f]
+                                  [else (field 2)])
+                                gone? ahead behind (field 5) (not (string=? symref ""))))))
+            (filter (lambda (l) (not (string=? l "")))
+                    (lines (query repository
+                                  (append '("for-each-ref" "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(symref)%00%(subject)")
+                                          arguments (list namespace)))))))]))
+
+(define (branch-name branch) ((%checked 'git:branch-name branch? "not a branch" %branch-name) branch))
+
+(define (branch-full-name branch) ((%checked 'git:branch-full-name branch? "not a branch" %branch-full-name) branch))
+
+(define (branch-current? branch) ((%checked 'git:branch-current? branch? "not a branch" %branch-current?) branch))
+
+(define (branch-upstream branch) ((%checked 'git:branch-upstream branch? "not a branch" %branch-upstream) branch))
+
+(define (branch-gone? branch) ((%checked 'git:branch-gone? branch? "not a branch" %branch-gone?) branch))
+
+(define (branch-ahead branch) ((%checked 'git:branch-ahead branch? "not a branch" %branch-ahead) branch))
+
+(define (branch-behind branch) ((%checked 'git:branch-behind branch? "not a branch" %branch-behind) branch))
+
+(define (branch-subject branch) ((%checked 'git:branch-subject branch? "not a branch" %branch-subject) branch))
+
+(define (branch-symbolic? branch) ((%checked 'git:branch-symbolic? branch? "not a branch" %branch-symbolic?) branch))
+
+(define (tags repository)
+  (check-repository 'git:tags repository)
+  (map (lambda (line)
+         (let ([fields (map text (split-bytes (string->utf8 line) 0))])
+           (%make-tag (car fields) (if (fx> (length fields) 2) (list-ref fields 2) "") (string=? (cadr fields) "tag"))))
+       (filter (lambda (l) (not (string=? l "")))
+               (lines (query repository '("for-each-ref" "--format=%(refname:strip=2)%00%(objecttype)%00%(contents:subject)" "refs/tags"))))))
+
+(define (tag-name tag) ((%checked 'git:tag-name tag? "not a tag" %tag-name) tag))
+
+(define (tag-subject tag) ((%checked 'git:tag-subject tag? "not a tag" %tag-subject) tag))
+
+(define (tag-annotated? tag) ((%checked 'git:tag-annotated? tag? "not a tag" %tag-annotated?) tag))
+
+(define (tag-details repository tag)
+  (check-repository 'git:tag-details repository)
+  (%check-string 'git:tag-details tag)
+  (let ([fields (split-bytes (query repository (list "for-each-ref" "--format=%(objecttype)%00%(taggername) %(taggeremail)%00%(taggerdate)%00%(contents)"
+                                                     (string-append "refs/tags/" tag)))
+                             0)])
+    (and (pair? fields) (string=? (text (car fields)) "tag")
+         (%make-tag-details (text (list-ref fields 1)) (text (list-ref fields 2))
+                            (%without-final-newlines (text (list-ref fields 3)))))))
+
+(define (tag-details-tagger details) ((%checked 'git:tag-details-tagger tag-details? "not a tag's details" %tag-details-tagger) details))
+
+(define (tag-details-date details) ((%checked 'git:tag-details-date tag-details? "not a tag's details" %tag-details-date) details))
+
+(define (tag-details-message details) ((%checked 'git:tag-details-message tag-details? "not a tag's details" %tag-details-message) details))
+
+(define (previous-branch repository)
+  (check-repository 'git:previous-branch repository)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) '("rev-parse" "--symbolic-full-name" "@{-1}") #f)])
+    (and (eqv? status 0)
+         (let ([ls (lines out)])
+           (and (pair? ls) (starts-with? (car ls) "refs/heads/") (%without-prefix (car ls) "refs/heads/"))))))
+
+(define (merged? repository branch target)
+  (check-repository 'git:merged? repository)
+  (%check-string 'git:merged? branch)
+  (%check-string 'git:merged? target)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) (list "merge-base" "--is-ancestor" branch target) #f)])
+    (case status
+      [(0) #t]
+      [(1) #f]
+      [else (raise (failure-condition (%make-command repository (list "merge-base" "--is-ancestor" branch target) status (list err out) (list out) #f #f #f)))])))
+
+(define (config-all repository key)
+  (check-repository 'git:config-all repository)
+  (%check-string 'git:config-all key)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) (list "config" "--get-all" key) #f)])
+    (if (eqv? status 0) (filter (lambda (l) (not (string=? l ""))) (lines out)) '())))
+
+(define (output-lines bytes)
+  (unless (bytevector? bytes)
+    (assertion-violation 'git:output-lines "not a bytevector" bytes))
+  (filter (lambda (l) (not (string=? l ""))) (lines bytes)))
+
+(define ls-remote
+  (case-lambda
+    [(repository remote patterns) (ls-remote repository remote patterns #f #f %ignore-command)]
+    [(repository remote patterns options) (ls-remote repository remote patterns options #f %ignore-command)]
+    [(repository remote patterns options wrapper) (ls-remote repository remote patterns options wrapper %ignore-command)]
+    [(repository remote patterns options wrapper on-end)
+     (check-repository 'git:ls-remote repository)
+     (%check-string 'git:ls-remote remote)
+     (check-arguments 'git:ls-remote patterns)
+     (map (lambda (line)
+            (let ([tab (let loop ([i 0]) (if (char=? (string-ref line i) #\tab) i (loop (fx+ i 1))))])
+              (cons (substring line (fx+ tab 1) (string-length line)) (substring line 0 tab))))
+          (filter (lambda (l) (not (string=? l "")))
+                  (lines (run repository (append (list "ls-remote" remote) patterns) #f options wrapper on-end))))]))
+
+(define (file-states repository paths)
+  (check-repository 'git:file-states repository)
+  (unless (and (list? paths) (for-all string? paths))
+    (assertion-violation 'git:file-states "not a list of strings" paths))
+  (if (null? paths)
+      '()
+      (let ([changed (status-of (query repository (append '("status" "--porcelain=v2" "-z" "--untracked-files=no" "--") paths)) '())]
+            [tracked (map text (split-bytes (query repository (append '("ls-files" "-z" "--") paths)) 0))])
+        (map (lambda (path)
+               (cons path
+                     (let ([entry (find (lambda (e) (string=? path (text (%entry-path-bytes e)))) (%status-entries changed))])
+                       (cond
+                         [entry
+                          (let ([index (%entry-index entry)] [worktree (%entry-worktree entry)])
+                            (cond
+                              [(eq? index 'unmerged) 'conflict]
+                              [(eq? index 'added) 'added]
+                              [(eq? index 'deleted) 'removed]
+                              [(eq? worktree 'deleted) 'missing]
+                              [(eq? worktree 'added) 'added]
+                              [else 'modified]))]
+                         [(member path tracked) 'up-to-date]
+                         [else #f]))))
+             paths))))
+
+;; Each stash commit is made from a tree written from an index of its own,
+;; as git stash does, so the user's index is never written. The file is
+;; taken out once the task is done with it, and not at each pause.
+(define (%with-temporary-index repository tree body)
+  (let* ([file (format "~aindex.tuna.~a" (vector-ref repository 2) (random 1000000000))]
+         [options (processes:options [environment (list (cons "GIT_INDEX_FILE" file))])]
+         [t (current-task)])
+    (dynamic-wind
+      void
+      (lambda ()
+        (when tree (run repository (list "read-tree" "-m" tree) #f options))
+        (body options))
+      (lambda ()
+        (unless (memq (task-state t) '(paused woken))
+          (when (file-exists? file) (delete-file file)))))))
+
+(define (%line-of bytes) (let ([ls (lines bytes)]) (if (pair? ls) (car ls) "")))
+
+(define (%commit-tree repository message tree parents options)
+  (%line-of (run repository (append '("commit-tree" "--no-gpg-sign" "-m") (list message)
+                                    (fold-right (lambda (p acc) (cons* "-p" p acc)) '() parents)
+                                    (list tree))
+                 #f options)))
+
+(define (%write-tree repository options) (%line-of (run repository '("write-tree") #f options)))
+
+(define (%changed? repository arguments)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) arguments #f)])
+    (eqv? status 1)))
+
+(define (%untracked-paths repository ignored?)
+  (split-bytes (query repository (append '("ls-files" "--others" "-z") (if ignored? '() '("--exclude-standard")))) 0))
+
+(define (stash-create repository message part including)
+  (check-repository 'git:stash-create repository)
+  (%check-string 'git:stash-create message)
+  (unless (memq part (enum-set->list (enum-set-universe (%stash-parts))))
+    (assertion-violation 'git:stash-create "not a git:stash-part" part))
+  (unless (memq including (enum-set->list (enum-set-universe (%stash-includings))))
+    (assertion-violation 'git:stash-create "not a git:stash-including" including))
+  (when (first-commit? repository)
+    (error 'git:stash-create "You do not have the initial commit yet"))
+  (let* ([index? (memq part '(both index))] [worktree? (memq part '(both worktree))]
+         [untracked (if (eq? including 'tracked) '() (%untracked-paths repository (eq? including 'ignored)))])
+    (and (or (and index? (%changed? repository '("diff" "--cached" "--quiet")))
+             (and worktree? (%changed? repository '("diff" "--quiet")))
+             (pair? untracked))
+         (let* ([branch (status-branch (status repository))]
+                [summary (string-append (or branch "(no branch)") ": " (%line-of (query repository '("log" "-1" "--format=%h %s"))))]
+                [head (if index?
+                          "HEAD"
+                          (%commit-tree repository "pre-stash index" (%line-of (run repository '("write-tree"))) '("HEAD") #f))]
+                [index-commit (%commit-tree repository (string-append "index on " summary) (%line-of (run repository '("write-tree"))) (list head) #f)]
+                [untracked-commit
+                 (and (pair? untracked)
+                      (%with-temporary-index repository #f
+                        (lambda (options)
+                          (run repository '("update-index" "--add" "-z" "--stdin") (paths-input untracked) options)
+                          (%commit-tree repository (string-append "untracked files on " summary) (%write-tree repository options) '() options))))])
+           (%with-temporary-index repository index-commit
+             (lambda (options)
+               (when worktree?
+                 (let ([changed (split-bytes (query repository (list "diff" "-z" "--name-only" head "--")) 0)])
+                   (unless (null? changed)
+                     (run repository '("update-index" "--add" "--remove" "-z" "--stdin") (paths-input changed) options))))
+               (%commit-tree repository message (%write-tree repository options)
+                             (if untracked-commit (list head index-commit untracked-commit) (list head index-commit))
+                             options)))))))
+
+(define (stash-store repository commit message)
+  (check-repository 'git:stash-store repository)
+  (%check-string 'git:stash-store commit)
+  (%check-string 'git:stash-store message)
+  (let ([old (let-values ([(status out err) (call-git (vector-ref repository 1) '("rev-parse" "--verify" "-q" "refs/stash") #f)])
+               (if (eqv? status 0) (%line-of out) ""))])
+    (run repository (list "update-ref" "--create-reflog" "-m" message "refs/stash" commit old))
+    (void)))

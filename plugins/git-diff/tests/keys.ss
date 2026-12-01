@@ -56,7 +56,8 @@
 (define asked-choices '())
 
 (test "SPC with no revision at point asks Show commit: "
-  (press! "M-<")
+  (git-status-test:go-to-section! '(untracked . #f))
+  (press! "C-p")
   (git-status-test:answer! "HEAD~2")
   (press! "SPC")
   (check-equal? '("Show commit: ") (git-status-test:take-asked!))

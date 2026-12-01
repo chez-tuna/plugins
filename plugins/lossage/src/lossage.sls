@@ -27,16 +27,20 @@
     (and (fx>= start 0)
          (string=? (substring key start (string-length key)) %mouse-movement))))
 
+;; A key and the command it runs are pressed with the selected view's
+;; buffer current, so keys:secret? reads that buffer's value. The command
+;; is left out too: a run of self-insert-command tells a password's length.
 (define (%record-key press client key)
   (let ([name (if (pair? key) (car key) key)])
-    (when (and (string? name) (not (%mouse-movement? name)))
+    (when (and (string? name) (not (%mouse-movement? name)) (not (keys:secret?)))
       (%record! name)))
   (press client key))
 
 ;; By name, since a command's procedure cannot be named once its module
 ;; has unloaded.
 (define (%record-command command)
-  (%record! (commands:command-name command)))
+  (unless (keys:secret?)
+    (%record! (commands:command-name command))))
 
 (advice-add! keys:press! %record-key)
 (hooks:add! commands:before-command %record-command)
