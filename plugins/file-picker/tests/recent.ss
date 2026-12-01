@@ -125,3 +125,31 @@
         (completion-test/picking:choices)
         (check-equal? '("Buffers") (remove-duplicates (map (lambda (m) (completion:title s m)) (completion-test/sessions:matches s)))))
       (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+
+(test "file-picker:recent-files given paths offers those alone, in their order, less those a buffer visits"
+  (write! "c.txt" "c\n")
+  (for-each (lambda (name) (buffers:kill! (files:visit (home name)))) '("a.txt" "b.txt" "c.txt"))
+  (let ([b (files:visit (home "b.txt"))])
+    (options:set! buffer-picker:sources
+      (list buffer-picker:buffers
+            (lambda (display-view) (file-picker:recent-files display-view (map home '("a.txt" "b.txt" "c.txt"))))))
+    (test-user:press! "C-x b")
+    (test-user:type! "f ")
+    (check-equal? '("~/a.txt" "~/c.txt") (completion-test/picking:choices))
+    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (options:unset! buffer-picker:sources)
+    (buffers:kill! b))
+  (check-raises assertion-violation? (file-picker:recent-files #f (list 'a.txt))))
+
+(test "file-picker:recent-files given a folder writes each row from it"
+  (write! "c.txt" "c\n")
+  (for-each (lambda (name) (buffers:kill! (files:visit (home name)))) '("a.txt" "c.txt"))
+  (options:set! buffer-picker:sources
+    (list buffer-picker:buffers
+          (lambda (display-view) (file-picker:recent-files display-view (map home '("a.txt" "c.txt")) (home "")))))
+  (test-user:press! "C-x b")
+  (test-user:type! "f ")
+  (check-equal? '("a.txt" "c.txt") (completion-test/picking:choices))
+  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (options:unset! buffer-picker:sources)
+  (check-raises assertion-violation? (file-picker:recent-files #f (list (home "a.txt")) 'home)))

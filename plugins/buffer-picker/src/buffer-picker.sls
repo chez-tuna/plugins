@@ -1,44 +1,94 @@
 #!tuna
-(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (options) (saved))
+(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (hooks) (options) (saved))
 
 (saved:define-saved buffer-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
 (define (%current-buffer)
   (let ([v (views:current)]) (and v (views:buffer v))))
 
+(hooks:define-hook excluded
+  "Called with a buffer by buffer-picker:buffers and buffer-picker:modified-buffers; an entry that returns true keeps it out, and buffer-picker:excluded-buffers lists it.")
+
+(define (internal-buffer? buffer)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'buffer-picker:internal-buffer? "not a buffer" buffer))
+  (buffers:internal-name? (buffers:name buffer)))
+
+(define (%excluded? buffer) (exists (lambda (entry) (entry buffer)) (hooks:entries excluded)))
+
+;; The buffer used last that is not on screen comes first, so RET alone
+;; returns to the buffer left last.
+(define (%in-switch-order listed?)
+  (let* ([current (%current-buffer)]
+         [live (filter (lambda (b) (and (not (eq? b current)) (listed? b))) (buffers:all))]
+         [on-screen (map views:buffer (layout:views))])
+    (append (remp (lambda (b) (memq b on-screen)) live)
+            (filter (lambda (b) (memq b on-screen)) live)
+            (if (and current (listed? current)) (list current) '()))))
+
+(define (%candidates listed) (list->vector (map (lambda (b) (cons (buffers:name b) b)) listed)))
+
+(define (%check-display-view who display-view)
+  (unless (or (not display-view) (procedure? display-view))
+    (assertion-violation who "neither a procedure nor #f" display-view)))
+
+(define (%preview display-view)
+  (if display-view
+      (let ([shown #f])
+        (values (lambda (b)
+                  (cond
+                    [b (set! shown (display-view b)) (views:preview-buffer! shown b)]
+                    [shown (views:end-preview! shown)]))
+                (lambda (chosen) (when shown (views:end-preview! shown)))))
+      (values #f #f)))
+
 (define buffers
   (case-lambda
     [(display-view) (buffers display-view (buffers:all))]
     [(display-view offered)
-     (unless (or (not display-view) (procedure? display-view))
-       (assertion-violation 'buffer-picker:buffers "neither a procedure nor #f" display-view))
+     (%check-display-view 'buffer-picker:buffers display-view)
      (unless (and (list? offered) (for-all buffers:buffer? offered))
        (assertion-violation 'buffer-picker:buffers "not a list of buffers" offered))
-     (let* ([current (%current-buffer)] [shown #f]
-            [given (let ([t (make-eq-hashtable)]) (for-each (lambda (b) (eq-hashtable-set! t b #t)) offered) t)]
-            [live (filter (lambda (b)
-                            (and (eq-hashtable-contains? given b) (not (eq? b current)) (not (buffers:internal-name? (buffers:name b)))))
-                          (buffers:all))]
-            [on-screen (map views:buffer (layout:views))]
-            [ordered (append (remp (lambda (b) (memq b on-screen)) live)
-                             (filter (lambda (b) (memq b on-screen)) live)
-                             (if (and current (eq-hashtable-contains? given current) (not (buffers:internal-name? (buffers:name current))))
-                                 (list current)
-                                 '()))])
-       (completion:source
-         (candidates (list->vector (map (lambda (b) (cons (buffers:name b) b)) ordered)))
-         (in-order)
-         (title "Buffers")
-         (narrow #\b)
-         (category completion:buffer-category)
-         (preview (and display-view (lambda (b)
-                                      (cond
-                                        [b (set! shown (display-view b)) (views:preview-buffer! shown b)]
-                                        [shown (views:end-preview! shown)])))
-                  (and display-view (lambda (chosen) (when shown (views:end-preview! shown)))))))]))
+     (let ([given (make-eq-hashtable)])
+       (for-each (lambda (b) (eq-hashtable-set! given b #t)) offered)
+       (let-values ([(show end) (%preview display-view)])
+         (completion:source
+           (candidates (%candidates (%in-switch-order (lambda (b) (and (eq-hashtable-contains? given b) (not (%excluded? b)))))))
+           (in-order)
+           (title "Buffers")
+           (narrow #\b)
+           (category completion:buffer-category)
+           (preview show end))))]))
 
-(options:define-option sources (list (lambda (display-view) (buffers #f))) (lambda (v) (and (list? v) (for-all procedure? v)))
-  "Procedures called by buffer-picker:switch-to-buffer, each returning a source, with the procedure layout:call-with-display-view gives, of a buffer, that returns the view the switch shows it in; buffer-picker:buffers given it previews there.")
+;; An internal buffer belongs to the plugin that made it, which may show
+;; it in a part of its own, as the minibuffer shows its prompts; a preview
+;; would show it in a second view.
+(define (excluded-buffers display-view)
+  (%check-display-view 'buffer-picker:excluded-buffers display-view)
+  (completion:source
+    (candidates (%candidates (%in-switch-order %excluded?)))
+    (in-order)
+    (title "Excluded buffers")
+    (narrow #\space)
+    (hidden)
+    (category completion:buffer-category)))
+
+(define (modified-buffers display-view)
+  (%check-display-view 'buffer-picker:modified-buffers display-view)
+  (let-values ([(show end) (%preview display-view)])
+    (completion:source
+      (candidates (%candidates (%in-switch-order (lambda (b) (and (buffers:modified? b) (files:path b) (not (%excluded? b)))))))
+      (in-order)
+      (title "Modified buffers")
+      (narrow #\*)
+      (hidden)
+      (category completion:buffer-category)
+      (preview show end))))
+
+(options:define-option sources
+  (list (lambda (display-view) (buffers #f)) excluded-buffers (lambda (display-view) (modified-buffers #f)))
+  (lambda (v) (and (list? v) (for-all procedure? v)))
+  "Procedures called by buffer-picker:switch-to-buffer, each returning a source, with the procedure layout:call-with-display-view gives, of a buffer, that returns the view the switch shows it in; buffer-picker:buffers and buffer-picker:modified-buffers given it preview there.")
 
 (define read-buffer
   (case-lambda
@@ -47,7 +97,7 @@
     [(question h default)
      (unless (or (not default) (buffers:buffer? default))
        (assertion-violation 'buffer-picker:read-buffer "neither a buffer nor #f" default))
-     (completion:read question (list (buffers #f)) h (and default (buffers:name default)))]))
+     (completion:read question (list (buffers #f) (excluded-buffers #f)) h (and default (buffers:name default)))]))
 
 (define (%read-switch)
   (layout:call-with-display-view
@@ -82,6 +132,7 @@
   (buffers:kill! buffer)
   (void))
 
+(hooks:add! excluded internal-buffer?)
 (keys:bind! keys:global "C-x b" switch-to-buffer)
 (keys:bind! keys:global "C-x 4 b" switch-to-buffer-other-view)
 (keys:bind! keys:global "C-x k" kill-buffer)

@@ -199,6 +199,98 @@
     (quit! r))
   (keys:unbind! completion:narrowing-keymap "<"))
 
+(define spaced-like (completion:source (candidates (vector (cons " inner" 'inner) (cons "*log*" 'log))) (title "Excluded") (narrow #\space) (hidden)
+                                      (styles (list completion:substring))))
+
+(define starred-like (completion:source (candidates (vector "draft")) (title "Modified") (narrow #\*) (hidden)))
+
+(define (hiding) (minibuffer-test/reading:start! (lambda () (completion:read-or-input "? " (list buffers-like files-like spaced-like starred-like) #f))))
+
+(test "a hidden source shows no rows until the read is narrowed to its character, and DEL on the empty input hides it again"
+  (let* ([r (hiding)] [s (completion-test/sessions:session)])
+    (check-equal? (list '("todo" "notes" "init.ss" "notes.txt") '(#f #f))
+                  (list (completion-test/sessions:texts s) (completion:session-categories s)))
+    (test-user:type! "* ")
+    (check-equal? (list "" "Modified" '("draft")) (list (minibuffer-test/reading:input) (completion:narrowed s) (completion-test/sessions:texts s)))
+    (test-user:press! "DEL")
+    (check-equal? (list #f '("todo" "notes" "init.ss" "notes.txt")) (list (completion:narrowed s) (completion-test/sessions:texts s)))
+    (test-user:type! "draf")
+    (check-equal? '() (completion-test/sessions:texts s))
+    (quit! r)))
+
+(test "a hidden source's narrow character is listed with the others"
+  (let ([r (hiding)])
+    (check-equal? '((#\b . "Buffers") (#\f . "Files") (#\space . "Excluded") (#\* . "Modified"))
+      (completion:narrow-characters (completion-test/sessions:session)))
+    (quit! r)))
+
+(test "SPC on an empty input narrows to the sources whose narrow character is a space, narrowed or not; a read with none types the space"
+  (let* ([r (hiding)] [s (completion-test/sessions:session)])
+    (test-user:press! "SPC")
+    (check-equal? (list "" "Excluded" '("*log*" " inner")) (list (minibuffer-test/reading:input) (completion:narrowed s) (completion-test/sessions:texts s)))
+    (test-user:type! "in")
+    (check-equal? '(" inner") (completion-test/sessions:texts s))
+    (test-user:press! "DEL DEL DEL")
+    (test-user:type! "f ")
+    (check-equal? "Files" (completion:narrowed s))
+    (test-user:press! "SPC")
+    (check-equal? (list "" "Excluded") (list (minibuffer-test/reading:input) (completion:narrowed s)))
+    (test-user:type! "in")
+    (test-user:press! "RET")
+    (check-equal? 'inner (minibuffer-test/reading:result r)))
+  (let ([r (narrowable)])
+    (test-user:press! "SPC")
+    (check-equal? (list " " #f) (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/sessions:session))))
+    (quit! r)))
+
+(test "a prefix bound to completion:narrow-key-keymap then SPC narrows to the space's sources and keeps the input"
+  (keys:bind! completion:narrowing-keymap "<" completion:narrow-key-keymap)
+  (let* ([r (hiding)] [s (completion-test/sessions:session)])
+    (test-user:type! "lo")
+    (test-user:press! "< SPC")
+    (check-equal? (list "lo" "Excluded" '("*log*")) (list (minibuffer-test/reading:input) (completion:narrowed s) (completion-test/sessions:texts s)))
+    (quit! r))
+  (keys:unbind! completion:narrowing-keymap "<"))
+
+(test "the whole text of a hidden source's candidate, typed in a read not narrowed to it, names no candidate"
+  (let ([r (hiding)])
+    (test-user:type! "*log*")
+    (test-user:press! "RET")
+    (check-equal? "*log*" (minibuffer-test/reading:result r))))
+
+(test "a read of one hidden source shows its rows, since it cannot be narrowed"
+  (let ([r (reading (list starred-like))])
+    (check-equal? '("draft") (completion-test/sessions:texts (completion-test/sessions:session)))
+    (quit! r)))
+
+(test "completion:hidden-source gives the source hidden under another narrow character with a label, keeping its title"
+  (let* ([r (minibuffer-test/reading:start!
+              (lambda () (completion:read-or-input "? " (list buffers-like (completion:hidden-source files-like #\p "Project")) #f)))]
+         [s (completion-test/sessions:session)])
+    (check-equal? '("todo" "notes") (completion-test/sessions:texts s))
+    (check-equal? '((#\b . "Buffers") (#\p . "Project")) (completion:narrow-characters s))
+    (test-user:type! "p ")
+    (check-equal? (list "Project" '("init.ss" "notes.txt")) (list (completion:narrowed s) (completion-test/sessions:texts s)))
+    (check-equal? '("Files" "Files") (titles s))
+    (quit! r)))
+
+(test "a narrow character's label is the narrow clause's, or else the source's title; sources sharing a character show it over their own titles"
+  (let* ([labelled (completion:source (candidates (vector "notes.txt")) (title "Files") (narrow #\f "Recent"))]
+         [shared-a (completion:source (candidates (vector "a.ss")) (title "Buffers") (narrow #\p "Project"))]
+         [shared-b (completion:source (candidates (vector "b.ss")) (title "Files") (narrow #\p "Project"))]
+         [r (minibuffer-test/reading:start! (lambda () (completion:read-or-input "? " (list buffers-like labelled shared-a shared-b) #f)))]
+         [s (completion-test/sessions:session)])
+    (check-equal? '((#\b . "Buffers") (#\f . "Recent") (#\p . "Project")) (completion:narrow-characters s))
+    (test-user:type! "f ")
+    (check-equal? "Recent" (completion:narrowed s))
+    (test-user:press! "DEL")
+    (test-user:type! "b ")
+    (check-equal? "Buffers" (completion:narrowed s))
+    (test-user:press! "DEL")
+    (test-user:type! "p ")
+    (check-equal? (list "Project" '("Buffers" "Files")) (list (completion:narrowed s) (titles s)))
+    (quit! r)))
+
 (test "a read's categories are its sources', and a narrowed read's those of the sources it shows"
   (let ([r (narrowable)])
     (check-equal? '(#f #f) (completion:session-categories (completion-test/sessions:session)))

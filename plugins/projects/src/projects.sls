@@ -592,16 +592,23 @@
     (assertion-violation 'projects:name "not a project" project))
   (%project-name project))
 
+(define (%holds-folder? project folder)
+  (let ([root (%project-root project)] [folder (with-slash folder)])
+    (and (starts-with? folder root 0)
+         (let ([found (find folder)])
+           (or (not found) (string=? (%project-root found) root))))))
+
+(define (holds-folder? project folder)
+  (unless (project? project)
+    (assertion-violation 'projects:holds-folder? "not a project" project))
+  (unless (absolute? folder)
+    (assertion-violation 'projects:holds-folder? "not an absolute path" folder))
+  (%holds-folder? project folder))
+
 (define (buffers project)
   (unless (project? project)
     (assertion-violation 'projects:buffers "not a project" project))
-  (let ([root (%project-root project)])
-    (filter (lambda (b)
-              (let* ([folder (files:directory b)] [found (find folder)])
-                (if found
-                    (string=? (%project-root found) root)
-                    (starts-with? folder root 0))))
-            (buffers:all))))
+  (filter (lambda (b) (%holds-folder? project (files:directory b))) (buffers:all)))
 
 (define (list-files project on-files)
   (unless (project? project)

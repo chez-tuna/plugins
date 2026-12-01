@@ -43,7 +43,7 @@
 
 (tables:define-table narrow-key-keymap "Narrows by the character typed; a prefix key in completion:narrowing-keymap leads to it.")
 
-(tables:define-table narrow-keymap "Searched in a read while its input is one of its sources' narrow characters.")
+(tables:define-table narrow-keymap "Searched in a read while its input is one of its sources' narrow characters, or is empty while one of them is a space.")
 
 (tables:define-table widen-keymap "Searched in a narrowed read while its input is empty.")
 
@@ -134,10 +134,10 @@
 (define-record-type (%source %make-source source?)
   (sealed #t)
   (fields candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay exit styles
-          group row narrow faces prefix lookup))
+          group row narrow narrow-label hidden? faces prefix lookup))
 
 (define (%check-source candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay
-                       exit styles group row narrow faces prefix lookup)
+                       exit styles group row narrow narrow-label hidden? faces prefix lookup)
   (define who 'completion:source)
   (unless (or (not category) (symbol? category))
     (assertion-violation who "not a category" category))
@@ -164,12 +164,18 @@
     (assertion-violation who "not a procedure" group))
   (unless (or (not row) (procedure? row))
     (assertion-violation who "neither a procedure nor #f" row))
-  (unless (or (not narrow) (and (char? narrow) (not (char=? narrow #\space))))
-    (assertion-violation who "neither a character other than a space nor #f" narrow))
+  (unless (or (not narrow) (char? narrow))
+    (assertion-violation who "neither a character nor #f" narrow))
+  (unless (or (not narrow-label) (string? narrow-label))
+    (assertion-violation who "neither a string nor #f" narrow-label))
+  (when (and narrow-label (not narrow))
+    (assertion-violation who "a narrow label needs a narrow character"))
+  (when (and hidden? (not narrow))
+    (assertion-violation who "a hidden source needs a narrow character"))
   (for-each (lambda (p) (unless (or (not p) (procedure? p)) (assertion-violation who "not a procedure" p)))
             (list faces prefix lookup))
   (%make-source candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay exit
-                styles group row narrow faces prefix lookup))
+                styles group row narrow narrow-label hidden? faces prefix lookup))
 
 (define (%candidates-clause candidates)
   (unless (or (procedure? candidates) (%candidates? candidates))
@@ -209,7 +215,7 @@
                                 #,(given-or-false 'in-order) #,(given-or-false 'own-matching) #,(given-or-false 'rank) #,(given-or-false 'preview)
                                 #,(given-or-false 'preview-end) #,(given-or-false 'preview-delay)
                                 #,(given-or-false 'exit) #,(given-or-false 'styles) #,(given-or-false 'group) #,(given-or-false 'row)
-                                #,(given-or-false 'narrow) #,(given-or-false 'faces) #,(given-or-false 'prefix)
+                                #,(given-or-false 'narrow) #,(given-or-false 'narrow-label) #,(given-or-false 'hidden) #,(given-or-false 'faces) #,(given-or-false 'prefix)
                                 #,(given-or-false 'lookup)))
              (let* ([c (car clauses)]
                     [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
@@ -221,8 +227,13 @@
                (loop (cdr clauses)
                      (append
                        (case name
-                         [(candidates stream category title split rank preview-delay exit styles narrow faces prefix lookup)
+                         [(candidates stream category title split rank preview-delay exit styles faces prefix lookup)
                           (syntax-case c () [(_ e) (list (cons name #'e))] [_ (invalid c)])]
+                         [(narrow)
+                          (syntax-case c ()
+                            [(_ e) (list (cons 'narrow #'e))]
+                            [(_ e l) (list (cons 'narrow #'e) (cons 'narrow-label #'l))]
+                            [_ (invalid c)])]
                          [(preview)
                           (syntax-case c () [(_ show end) (list (cons 'preview #'show) (cons 'preview-end #'end))] [_ (invalid c)])]
                          [(group)
@@ -231,7 +242,7 @@
                             [(_ t r) (list (cons 'group #'t) (cons 'row #'r))]
                             [_ (invalid c)])]
                          [(job) (syntax-case c () [(_ w i) (list (cons name #'(%job-stream w i)))] [_ (invalid c)])]
-                         [(in-order own-matching) (syntax-case c () [(_) (list (cons name #'#t))] [_ (invalid c)])]
+                         [(in-order own-matching hidden) (syntax-case c () [(_) (list (cons name #'#t))] [_ (invalid c)])]
                          [else (invalid c)])
                        given)))))])))
 
@@ -256,6 +267,20 @@
                        (set! job #f)
                        (emit 'done)))))))
            (jobs:send! job prefix)])))))
+
+(define (hidden-source source char label)
+  (define who 'completion:hidden-source)
+  (unless (source? source)
+    (assertion-violation who "not a source" source))
+  (unless (char? char)
+    (assertion-violation who "not a character" char))
+  (unless (string? label)
+    (assertion-violation who "not a string" label))
+  (%make-source (%source-candidates source) (%source-stream source) (%source-category source) (%source-title source)
+                (%source-split source) (%source-in-order? source) (%source-own-matching? source) (%source-rank source)
+                (%source-preview source) (%source-preview-end source) (%source-preview-delay source) (%source-exit source)
+                (%source-styles source) (%source-group source) (%source-row source) char label #t (%source-faces source)
+                (%source-prefix source) (%source-lookup source)))
 
 (define (prefix query) (if (string=? query "") '() (list (list 'starts query))))
 
@@ -377,7 +402,7 @@
    session-record-states session-categories-of session-record-accept session-record-default sessions open-session!
    start-session! end-session! input-of rematch! select-match! match-text match-value match-title match-category
    match-row-text match-spans match-annotation match-whole-text match-exit match-faces match-prefix match-answer busy? query-start find-named! sole-match?
-   common-input-start narrow-chars session-record-narrowed narrowed-title source-title-of narrow! combine!
+   common-input-start narrow-chars session-record-narrowed narrowed-label narrow-label-of narrow! combine!
    match-list? make-match-list match-list-count match-list-ref match-list-index no-matches candidate-valued
    choose! choose-match!)
 
@@ -988,11 +1013,14 @@
     (exists (lambda (st) (and (state-prefers-input? st) (string=? (state-query st) "")))
             (shown-states s)))
 
+  ;; A read of one source cannot be narrowed, so hiding its source would
+  ;; leave nothing to show.
   (define (shown-states s)
-    (let ([c (session-record-narrowed s)])
-      (if c
-          (filter (lambda (st) (eqv? (%source-narrow (state-source st)) c)) (session-record-states s))
-          (session-record-states s))))
+    (let ([c (session-record-narrowed s)] [sts (session-record-states s)])
+      (cond
+        [c (filter (lambda (st) (eqv? (%source-narrow (state-source st)) c)) sts)]
+        [(and (pair? sts) (pair? (cdr sts))) (remp (lambda (st) (%source-hidden? (state-source st))) sts)]
+        [else sts])))
 
   ;; Narrowing chooses among a read's sources, so a read of one source
   ;; keeps its narrow character's key for typing.
@@ -1003,17 +1031,17 @@
                       '() sts)
           '())))
 
-  (define (source-title-of s c)
+  (define (narrow-label-of s c)
     (exists (lambda (st) (let ([source (state-source st)])
-                           (and (eqv? (%source-narrow source) c) (%source-title source))))
+                           (and (eqv? (%source-narrow source) c) (or (%source-narrow-label source) (%source-title source)))))
             (session-record-states s)))
 
-  (define (narrowed-title s)
+  (define (narrowed-label s)
     (let ([c (session-record-narrowed s)])
-      (and c (or (source-title-of s c) (string c)))))
+      (and c (or (narrow-label-of s c) (string c)))))
 
-  ;; Hidden sources go on matching, so widening shows their matches at
-  ;; once.
+  ;; The sources a read does not show go on matching, so widening or
+  ;; narrowing to them shows their matches at once.
   (define (narrow! s c)
     (session-record-narrowed-set! s (and (memv c (narrow-chars s)) c))
     (session-record-dirty?-set! s #t))
@@ -1436,11 +1464,11 @@
 
 (define (narrowed s)
   (check-session 'completion:narrowed s)
-  (narrowed-title s))
+  (narrowed-label s))
 
 (define (narrow-characters s)
   (check-session 'completion:narrow-characters s)
-  (map (lambda (c) (cons c (source-title-of s c))) (narrow-chars s)))
+  (map (lambda (c) (cons c (narrow-label-of s c))) (narrow-chars s)))
 
 (define (%check-match who s m)
   (check-session who s)
@@ -2089,13 +2117,20 @@
     (narrow! s c)
     (combine! s)))
 
+(define (%input-narrow-char s input)
+  (let ([chars (narrow-chars s)])
+    (cond
+      [(and (fx= (string-length input) 1) (memv (string-ref input 0) chars)) (string-ref input 0)]
+      [(and (string=? input "") (memv #\space chars)) #\space]
+      [else #f])))
+
 (commands:define-command (narrow-by-input)
-  "Narrows the read to its sources whose narrow character is its input's one character, and clears the input."
+  "Narrows the read to its sources whose narrow character is its input's one character, or a space when its input is empty, and clears the input."
   (let* ([r (%current-read 'completion:narrow-by-input)] [s (%read-state-session r)]
-         [input (minibuffer:input (%read-state-prompt r))])
-    (unless (and (fx= (string-length input) 1) (memv (string-ref input 0) (narrow-chars s)))
+         [input (minibuffer:input (%read-state-prompt r))] [c (%input-narrow-char s input)])
+    (unless c
       (assertion-violation 'completion:narrow-by-input "the input is not one narrow character" input))
-    (narrow! s (string-ref input 0))
+    (narrow! s c)
     (minibuffer:set-input! (%read-state-prompt r) "")
     (combine! s)))
 
@@ -2122,10 +2157,8 @@
   (let* ([s (and (not posn) (current-session))] [r (and s (%read-of s))])
     (if (and r (not (session-record-ended? s)) (pair? (narrow-chars s)))
         (let ([input (minibuffer:input (%read-state-prompt r))])
-          (cond
-            [(and (fx= (string-length input) 1) (memv (string-ref input 0) (narrow-chars s))) (list narrow-keymap)]
-            [(and (string=? input "") (session-record-narrowed s)) (list widen-keymap)]
-            [else '()]))
+          (append (if (%input-narrow-char s input) (list narrow-keymap) '())
+                  (if (and (string=? input "") (session-record-narrowed s)) (list widen-keymap) '())))
         '())))
 
 ;; An entry is recalled by its place, as M-p recalls it, so a read-entry
@@ -2323,6 +2356,7 @@
 (keys:bind! narrow-keymap "SPC" narrow-by-input)
 (keys:bind! widen-keymap "DEL" widen)
 (keys:bind! narrow-key-keymap "<printing-char>" narrow)
+(keys:bind! narrow-key-keymap "SPC" narrow)
 (keys:bind! keys:global "C-M-i" complete-at-point)
 (keys:bind! keys:global "M-TAB" complete-at-point)
 (hooks:add! editing:tab-functions complete-at-point)

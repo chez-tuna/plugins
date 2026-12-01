@@ -165,8 +165,8 @@
   (emit 'done)
   (let loop () (receive) (loop)))
 
-(define (%recent-items value-of paths)
-  (map (lambda (path) (vector path (files:abbreviated-path path) (value-of path))) paths))
+(define (%recent-items value-of text-of paths)
+  (map (lambda (path) (vector path (text-of path) (value-of path))) paths))
 
 (define (%no-line path) (cons path (cons #f #f)))
 
@@ -179,7 +179,7 @@
         (let-values ([(show end) (completion:file-preview display-view)])
           (completion:read "Find recent file: "
             (list (completion:source
-                    (job %existing-files (cons #t (%recent-items values recent)))
+                    (job %existing-files (cons #t (%recent-items values files:abbreviated-path recent)))
                     (in-order)
                     (category completion:file-category)
                     (preview show end)
@@ -190,18 +190,36 @@
   "Visits PATH, read from files:recent-files, and shows its buffer in the selected view."
   (find-file path))
 
-(define (recent-files display-view)
-  (unless (or (not display-view) (procedure? display-view))
-    (assertion-violation 'file-picker:recent-files "neither a procedure nor #f" display-view))
-  (let-values ([(show end) (if display-view (completion:location-preview display-view) (values #f #f))])
-    (completion:source
-      (job %existing-files (cons #f (%recent-items %no-line (remp files:buffer-visiting (files:recent-files)))))
-      (in-order)
-      (title "Recent files")
-      (narrow #\f)
-      (category completion:location-category)
-      (preview show end)
-      (preview-delay (preview-delay)))))
+(define (%from folder)
+  (let ([n (string-length folder)])
+    (lambda (path)
+      (if (and (fx< n (string-length path)) (string=? folder (substring path 0 n)))
+          (substring path n (string-length path))
+          (files:abbreviated-path path)))))
+
+(define recent-files
+  (case-lambda
+    [(display-view) (recent-files display-view (files:recent-files))]
+    [(display-view offered) (recent-files display-view offered #f)]
+    [(display-view offered folder)
+     (unless (or (not display-view) (procedure? display-view))
+       (assertion-violation 'file-picker:recent-files "neither a procedure nor #f" display-view))
+     (unless (and (list? offered) (for-all string? offered))
+       (assertion-violation 'file-picker:recent-files "not a list of paths" offered))
+     (unless (or (not folder)
+                 (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder (fx- (string-length folder) 1)) #\/)))
+       (assertion-violation 'file-picker:recent-files "neither a folder ending in a slash nor #f" folder))
+     (let-values ([(show end) (if display-view (completion:location-preview display-view) (values #f #f))])
+       (completion:source
+         (job %existing-files
+              (cons #f (%recent-items %no-line (if folder (%from folder) files:abbreviated-path)
+                                      (remp files:buffer-visiting offered))))
+         (in-order)
+         (title "Recent files")
+         (narrow #\f)
+         (category completion:location-category)
+         (preview show end)
+         (preview-delay (preview-delay))))]))
 
 (options:set! ask:file-name-reader read-file-name)
 (hooks:add! minibuffer:input-changed %mark-discarded)

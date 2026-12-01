@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (keys) (commands) (buffers) (views) (layout) (files)
         (completion) (completion-list) (file-picker) (buffer-picker) (command-picker) (dired) (runs) (shell-commands)
-        (projects) (project-commands) (completion-test picking) (shell-commands-test) (projects-test trees))
+        (projects) (project-commands) (completion-test sessions) (completion-test picking) (shell-commands-test) (projects-test trees))
+
+(define (remove-duplicates xs) (fold-right (lambda (x kept) (if (member x kept) kept (cons x kept))) '() xs))
 
 (projects-test/trees:make!)
 
@@ -91,6 +93,71 @@
   (test-user:type! "READ")
   (completion-test/picking:press-until-ended! "RET" project-commands:switch-to-buffer)
   (check-equal? (path "src/app/README") (shown-path)))
+
+(define (titled-choices)
+  (let* ([s (completion-test/picking:session)] [texts (completion-test/picking:choices)])
+    (map (lambda (m text) (cons (completion:title s m) text)) (completion-test/sessions:matches s) texts)))
+
+(test "with the current project's sources in buffer-picker:sources, C-x b hides them until p SPC, which lists the project's buffers and recent files"
+  (for-each (lambda (name) (let ([b (files:buffer-visiting (path name))]) (when b (buffers:kill! b))))
+            '("src/app/lib/deep/b.ss" "notes/n.txt"))
+  (for-each (lambda (name) (buffers:kill! (files:visit (path name)))) '("src/app/lib/deep/b.ss" "notes/n.txt"))
+  (files:visit (path "src/app/README"))
+  (visit! "src/app/lib/a.ss")
+  (options:set! buffer-picker:sources
+    (list buffer-picker:buffers project-commands:current-project-buffers project-commands:current-project-recent-files))
+  (test-user:press! "C-x b")
+  (check-equal? '("Buffers") (remove-duplicates (map car (titled-choices))))
+  (test-user:type! "p ")
+  (check-equal? "Project" (completion:narrowed (completion-test/picking:session)))
+  (let ([groups (titled-choices)])
+    (check (member '("Buffers" . "README") groups))
+    (check-equal? '("Buffers" . "a.ss") (car (last-pair (filter (lambda (g) (equal? (car g) "Buffers")) groups))))
+    (check-equal? '(("Recent files" . "lib/deep/b.ss"))
+                  (filter (lambda (g) (equal? (car g) "Recent files")) groups)))
+  (test-user:type! "deep")
+  (completion-test/picking:choices)
+  (completion-test/picking:press-until-ended! "RET" buffer-picker:switch-to-buffer)
+  (check-equal? (path "src/app/lib/deep/b.ss") (shown-path))
+  (options:unset! buffer-picker:sources))
+
+(test "outside a project the current project's sources are empty, and C-x b asks for no project"
+  (visit! "notes/n.txt")
+  (options:set! buffer-picker:sources
+    (list buffer-picker:buffers project-commands:current-project-buffers project-commands:current-project-recent-files))
+  (test-user:press! "C-x b")
+  (check-equal? "Switch to buffer: " (question))
+  (test-user:type! "p ")
+  (check-equal? (list "Project" '()) (list (completion:narrowed (completion-test/picking:session)) (completion-test/picking:choices)))
+  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (options:unset! buffer-picker:sources)
+  (check-raises assertion-violation? (project-commands:current-project-buffers 'view))
+  (check-raises assertion-violation? (project-commands:current-project-recent-files 'view)))
+
+(test "p SPC places a recent file by the rule that places a buffer: a nested project's file is that project's, open or closed"
+  (let ([inner (path "src/app/libs/lib/lib.ss")] [open (path "src/app/libs/lib/vendor/inner/inner.ss")])
+    (let ([b (files:buffer-visiting inner)]) (when b (buffers:kill! b)))
+    (buffers:kill! (files:visit inner))
+    (files:visit open)
+    (visit! "src/app/lib/a.ss")
+    (options:set! buffer-picker:sources
+      (list buffer-picker:buffers project-commands:current-project-buffers project-commands:current-project-recent-files))
+    (let ([p-rows (lambda ()
+                    (test-user:press! "C-x b")
+                    (test-user:type! "p ")
+                    (let ([rows (titled-choices)])
+                      (check-equal? '(cancelled) (completion-test/picking:quit!))
+                      rows))])
+      (let ([rows (p-rows)])
+        (check (member '("Recent files" . "libs/lib/lib.ss") rows))
+        (check (member '("Buffers" . "inner.ss") rows)))
+      (options:set! projects:merge-submodules? #f)
+      (let ([rows (p-rows)])
+        (check (not (member '("Recent files" . "libs/lib/lib.ss") rows)))
+        (check (not (member '("Buffers" . "inner.ss") rows))))
+      (options:unset! projects:merge-submodules?))
+    (options:unset! buffer-picker:sources)
+    (buffers:kill! (files:buffer-visiting open))))
 
 (define (compile-pwd! keys)
   (visit! "src/app/lib/a.ss")

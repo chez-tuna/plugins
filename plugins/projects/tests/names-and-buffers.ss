@@ -31,3 +31,15 @@
     (check-equal? (list n p) (filter (lambda (b) (memq b (list n p))) (projects:buffers notes)))
     (check-equal? (list n p) (filter (lambda (b) (memq b (list n p))) (projects:buffers home)))
     (check-equal? '() (filter (lambda (b) (memq b (list n p))) (projects:buffers (project-of "src/app"))))))
+
+(test "projects:holds-folder? is the rule projects:buffers places a buffer's folder by: under the root, and in no other project"
+  (let ([app (project-of "src/app")] [in (lambda (name) (projects-test/trees:path name))])
+    (check (projects:holds-folder? app (in "src/app/lib/deep")))
+    (check (projects:holds-folder? app (in "src/app/libs/lib/")))
+    (check (not (projects:holds-folder? app (in "hg-thing/sub"))))
+    (check (not (projects:holds-folder? app (in "src"))))
+    (options:with ([projects:merge-submodules? #f])
+      (check (not (projects:holds-folder? (project-of "src/app") (in "src/app/libs/lib")))))
+    (check (projects:holds-folder? (projects:make-project (in "notes") projects:list-with-find) (in "notes/proj")))
+    (check-raises assertion-violation? (projects:holds-folder? "app" (in "src/app")))
+    (check-raises assertion-violation? (projects:holds-folder? app "src/app"))))

@@ -51,15 +51,32 @@
           (lambda () (completion:source (candidates (vector "a")) (group 1)))
           (lambda () (completion:source (candidates (vector "a")) (group values 2)))
           (lambda () (completion:source (candidates (vector "a")) (narrow "b")))
-          (lambda () (completion:source (candidates (vector "a")) (narrow #\space)))
+          (lambda () (completion:source (candidates (vector "a")) (hidden)))
           (lambda () (completion:source (candidates (vector "a")) (own-matching))))
     '("neither a vector of candidates nor a procedure" "neither a vector of candidates nor a procedure"
       "not a vector of fixnums, one for each candidate" "not a procedure" "not a procedure" "not a worker"
       "not a list of styles" "not a procedure" "not a procedure" "neither a procedure nor #f"
-      "neither a character other than a space nor #f" "neither a character other than a space nor #f"
+      "neither a character nor #f" "a hidden source needs a narrow character"
       "own-matching needs a procedure, job or stream source"))
-  (check (completion:source? (completion:source (candidates (vector "a")))))
+  (check (completion:source? (completion:source (candidates (vector "a")) (narrow #\space) (hidden))))
   (check (not (completion:source? (vector "a")))))
+
+(test "completion:hidden-source checks its arguments"
+  (let ([source (completion:source (candidates (vector "a")))])
+    (check-raises (raised? 'completion:hidden-source "not a source") (completion:hidden-source (vector "a") #\p "P"))
+    (check-raises (raised? 'completion:hidden-source "not a character") (completion:hidden-source source "p" "P"))
+    (check-raises (raised? 'completion:hidden-source "not a string") (completion:hidden-source source #\p 'p))
+    (check-raises (raised? 'completion:hidden-source "not a string") (completion:hidden-source source #\p #f))
+    (check (completion:source? (completion:hidden-source source #\p "P")))))
+
+(test "a narrow clause's label is a string, and needs a narrow character"
+  (check-raises (raised? 'completion:source "neither a string nor #f") (completion:source (candidates (vector "a")) (narrow #\p 'p)))
+  (check-raises (raised? 'completion:source "a narrow label needs a narrow character") (completion:source (candidates (vector "a")) (narrow #f "P")))
+  (check (completion:source? (completion:source (candidates (vector "a")) (narrow #\p "P")))))
+
+(test "completion:narrow-keymap says it is found on an empty input when a narrow character is a space"
+  (check-equal? "Searched in a read while its input is one of its sources' narrow characters, or is empty while one of them is a space."
+                (tables:documentation completion:narrow-keymap)))
 
 (test "the reading procedures and the session's readers check their arguments"
   (check-raises (raised? 'completion:read "not a list of sources") (completion:read "? " (list 1)))

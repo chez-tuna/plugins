@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (keys) (jobs) (buffers) (views) (layout) (layout-split)
+(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (keys) (jobs) (buffers) (views) (layout) (layout-split)
         (files) (minibuffer) (completion) (completion-list) (buffer-picker) (completion-test sessions) (minibuffer-test reading) (minibuffer-test screen) (completion-test picking))
 
 (define (check-eq? a b) (check (eq? a b)))
@@ -15,6 +15,8 @@
 (define (only! . names)
   (for-each buffers:kill! (user-buffers))
   (map (lambda (name) (buffers:make name (string-append name "\n"))) names))
+
+(define (internal!) (or (buffers:find " hidden") (buffers:make " hidden" "h\n")))
 
 (define (home-file name text)
   (let ([path (string-append (getenv "HOME") "/" name)])
@@ -117,15 +119,99 @@
         (check-equal? '(cancelled) (completion-test/picking:quit!)))))
   (check-raises assertion-violation? (buffer-picker:buffers #f (list "one"))))
 
-(test "C-x b leaves out a buffer whose name starts with a space, which its whole name typed still reaches"
+(test "C-x b leaves out a buffer whose name starts with a space; SPC first lists it among the excluded buffers, and RET shows it"
   (only! "notes")
-  (buffers:make " hidden" "h\n")
+  (internal!)
   (test-user:press! "C-x b")
   (check-equal? '("notes") (completion-test/picking:choices))
-  (test-user:type! " hidden")
-  (check-equal? '() (completion-test/picking:choices))
+  (test-user:press! "SPC")
+  (check-equal? "Excluded buffers" (completion:narrowed (completion-test/picking:session)))
+  (check (member " hidden" (completion-test/picking:choices)))
+  (test-user:type! "hidd")
+  (check-equal? '(" hidden") (completion-test/picking:choices))
   (test-user:press! "RET")
   (check-equal? " hidden" (shown-name)))
+
+(test "by default C-x b narrows by b, by a space to the excluded buffers and by * to the modified ones"
+  (only! "notes")
+  (test-user:press! "C-x b")
+  (check-equal? '((#\b . "Buffers") (#\space . "Excluded buffers") (#\* . "Modified buffers"))
+    (completion:narrow-characters (completion-test/picking:session)))
+  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+
+(test "an entry of buffer-picker:excluded that answers true keeps a buffer out of C-x b and C-x k, and lists it among the excluded buffers"
+  (only! "notes" "log")
+  (let ([log? (lambda (b) (string=? "log" (buffers:name b)))])
+    (hooks:add! buffer-picker:excluded log?)
+    (test-user:press! "C-x b")
+    (check-equal? '("notes") (remove "*Messages*" (completion-test/picking:choices)))
+    (test-user:press! "SPC")
+    (check (member "log" (completion-test/picking:choices)))
+    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (test-user:press! "C-x k")
+    (check-equal? '("notes") (remove "*Messages*" (completion-test/picking:choices)))
+    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (hooks:remove! buffer-picker:excluded log?)))
+
+(test "buffer-picker:internal-buffer? is buffer-picker:excluded's own entry: with it removed, C-x b lists internal buffers"
+  (only! "notes")
+  (internal!)
+  (check (buffer-picker:internal-buffer? (buffers:find " hidden")))
+  (check (not (buffer-picker:internal-buffer? (buffers:find "notes"))))
+  (check-raises assertion-violation? (buffer-picker:internal-buffer? " hidden"))
+  (let ([mover (make-owner '(mover))])
+    (call-as-owner mover (lambda () (hooks:remove! buffer-picker:excluded buffer-picker:internal-buffer?)))
+    (test-user:press! "C-x b")
+    (check (member " hidden" (completion-test/picking:choices)))
+    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (unload-owner! mover)))
+
+(test "the excluded buffers preview nothing, even given the view"
+  (with-sources (list buffer-picker:buffers buffer-picker:excluded-buffers)
+    (lambda ()
+      (let ([bs (only! "notes")])
+        (layout:switch-to-buffer (car bs))
+        (internal!)
+        (let ([v (view)])
+          (test-user:press! "C-x b SPC")
+          (test-user:type! "hidd")
+          (check-equal? '(" hidden") (completion-test/picking:choices))
+          (check-equal? (list "notes" #f) (list (buffers:name (views:buffer v)) (views:previewing? v))))
+        (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+  (check-raises assertion-violation? (buffer-picker:excluded-buffers 'view)))
+
+(test "* SPC in C-x b lists the modified buffers that visit a file, in C-x b's order, and RET shows the one chosen"
+  (only! "scratch")
+  (let ([a (files:visit (home-file "modified-a.txt" "a\n"))] [b (files:visit (home-file "modified-b.txt" "b\n"))]
+        [c (files:visit (home-file "modified-c.txt" "c\n"))])
+    (for-each (lambda (x) (buffers:set-modified! x #t)) (list a c (buffers:find "scratch")))
+    (layout:switch-to-buffer c)
+    (layout:switch-to-buffer a)
+    (test-user:press! "C-x b")
+    (completion-test/picking:choices)
+    (test-user:type! "* ")
+    (check-equal? (list "Modified buffers" '("modified-c.txt" "modified-a.txt"))
+                  (list (completion:narrowed (completion-test/picking:session)) (completion-test/picking:choices)))
+    (test-user:press! "RET")
+    (check-equal? "modified-c.txt" (shown-name))
+    (for-each (lambda (x) (buffers:set-modified! x #f)) (list a c (buffers:find "scratch"))))
+  (check-raises assertion-violation? (buffer-picker:modified-buffers 'view)))
+
+(test "with buffer-picker:modified-buffers given the view, * SPC previews the selected buffer there"
+  (with-sources (list buffer-picker:buffers buffer-picker:modified-buffers)
+    (lambda ()
+      (let* ([bs (only! "notes")] [m (files:visit (home-file "modified-p.txt" "p\n"))])
+        (layout:switch-to-buffer (car bs))
+        (buffers:set-modified! m #t)
+        (let ([v (view)])
+          (test-user:press! "C-x b")
+          (completion-test/picking:choices)
+          (test-user:type! "* ")
+          (check-equal? '("modified-p.txt") (completion-test/picking:choices))
+          (check-equal? (list "modified-p.txt" #t) (list (buffers:name (views:buffer v)) (views:previewing? v))))
+        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? "notes" (shown-name))
+        (buffers:set-modified! m #f)))))
 
 (test "C-x k kills the buffer chosen, the current one by default"
   (only! "notes" "other")
@@ -134,6 +220,19 @@
   (check-equal? "notes" (completion-test/picking:selected))
   (test-user:press! "RET")
   (check-equal? '("other") (map buffers:name (user-buffers))))
+
+(test "C-x k reads the excluded buffers too, hidden until SPC first lists them, as Emacs lists internal buffers once the input starts with a space"
+  (only! "notes")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (let ([internal (internal!)])
+    (test-user:press! "C-x k")
+    (check-equal? '("notes") (remove "*Messages*" (completion-test/picking:choices)))
+    (test-user:press! "SPC")
+    (check-equal? "Excluded buffers" (completion:narrowed (completion-test/picking:session)))
+    (test-user:type! "hidd")
+    (check-equal? '(" hidden") (completion-test/picking:choices))
+    (test-user:press! "RET")
+    (check (not (buffers:live? internal)))))
 
 (test "buffer-picker:read-buffer returns the buffer chosen, its default first"
   (let* ([bs (only! "notes" "other")]
@@ -193,14 +292,12 @@
 
 (test "the buffers narrow by b only in a read of more sources: alone, b SPC types a space"
   (only! "notes")
-  (test-user:press! "C-x b")
-  (test-user:type! "b ")
-  (check-equal? (list "b " #f) (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/picking:session))))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
-  (test-user:press! "C-x k")
-  (test-user:type! "b ")
-  (check-equal? (list "b " #f) (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/picking:session))))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (with-sources (list buffer-picker:buffers)
+    (lambda ()
+      (test-user:press! "C-x b")
+      (test-user:type! "b ")
+      (check-equal? (list "b " #f) (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/picking:session))))
+      (check-equal? '(cancelled) (completion-test/picking:quit!))))
   (with-sources (list buffer-picker:buffers notes-source)
     (lambda ()
       (test-user:press! "C-x b")

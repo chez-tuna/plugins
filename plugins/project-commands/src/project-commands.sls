@@ -1,5 +1,5 @@
 #!tuna
-(import (projects) (shell-commands) (command-picker) (buffer-picker) (status-line) (replace) (search) (completion) (files)
+(import (projects) (shell-commands) (command-picker) (buffer-picker) (file-picker) (status-line) (replace) (search) (completion) (files)
         (buffers) (views) (layout) (web) (commands) (keys) (options) (tables) (saved))
 
 (tables:define-table keymap "The project commands, bound to C-x p.")
@@ -20,10 +20,13 @@
   (unless (projects:project? project)
     (assertion-violation who "not a project" project)))
 
-(define (%check-source-arguments who project display-view)
-  (%check-project who project)
+(define (%check-display-view who display-view)
   (unless (or (not display-view) (procedure? display-view))
     (assertion-violation who "neither a procedure nor #f" display-view)))
+
+(define (%check-source-arguments who project display-view)
+  (%check-project who project)
+  (%check-display-view who display-view))
 
 (define (%listing project first candidates)
   (lambda (emit)
@@ -60,6 +63,27 @@
 (define (buffers project display-view)
   (%check-source-arguments 'project-commands:buffers project display-view)
   (buffer-picker:buffers display-view (projects:buffers project)))
+
+;; C-x b makes its sources before its read starts, so asking for a
+;; project there would put a question before the one the user asked for.
+(define (%current-project-without-asking) (projects:find (files:directory)))
+
+(define (current-project-buffers display-view)
+  (%check-display-view 'project-commands:current-project-buffers display-view)
+  (let ([project (%current-project-without-asking)])
+    (completion:hidden-source (buffer-picker:buffers display-view (if project (projects:buffers project) '()))
+                              #\p "Project")))
+
+(define (current-project-recent-files display-view)
+  (%check-display-view 'project-commands:current-project-recent-files display-view)
+  (let ([project (%current-project-without-asking)])
+    (completion:hidden-source
+      (if project
+          (file-picker:recent-files display-view
+            (filter (lambda (path) (projects:holds-folder? project (path-parent path))) (files:recent-files))
+            (projects:root project))
+          (file-picker:recent-files display-view '()))
+      #\p "Project")))
 
 (define (%sources? v) (and (list? v) (for-all procedure? v)))
 
