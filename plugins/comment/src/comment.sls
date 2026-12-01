@@ -76,7 +76,7 @@
         (let ([doc (buffers:document b)])
           (cond
             [(%has-text? b line)
-             (unless (string=? end "") (buffers:replace! b (%line-end b line) (%line-end b line) end))
+             (buffers:replace! b (%line-end b line) (%line-end b line) end)
              (let ([at (let back ([q (%text-start b line)]) (if (fx> (indentation:column b q) column) (back (fx- q 1)) q))])
                (buffers:replace! b at at start))]
             [(empty-lines)

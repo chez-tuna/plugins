@@ -68,9 +68,9 @@
                   ((buffers-test/md:para () "\n")))
     (deletes sheet '((13 . 15) (2 . 13) (3 . 14) (9 . 20) (13 . 20) (2 . 21)))))
 
-(test "a deletion that fits to nothing makes an edit that changes nothing, and fitting a fitted range changes nothing"
+(test "a deletion that fits to nothing makes no version, and fitting a fitted range changes nothing"
   (let ([b (sheet)])
-    (check-equal? 1 (buffers:edit-version (buffers:replace! b 10 13 "")))
+    (check-equal? 0 (buffers:edit-version (buffers:replace! b 10 13 "")))
     (check-equal? (buffers-test:children (sheet)) (buffers-test:children b))
     (check-equal? '(#t #t #t #t #t #t)
       (map (lambda (r) (equal? (fit b (car r) (cdr r)) (list r))) '((1 . 6) (9 . 10) (6 . 20) (13 . 14) (19 . 20) (1 . 21))))))

@@ -77,9 +77,22 @@
     (check-equal? '(buffers-test/md:doc () (buffers-test/md:para () "O\n") (buffers-test/md:para () "Two.\n") (buffers-test/md:para () "ne.\n") (buffers-test/md:para () "Two.\n")) (buffers-test:root q))
     (check-raises (buffers-test:raised? 'buffers:insert! "not a position in the buffer") (buffers:insert! q 99 "x"))))
 
-(test "an edit that replaces nothing by nothing is an edit, and moves nothing"
-  (let* ([e (buffers-test:fresh "abc\n")] [a (buffers:anchor-after e 2)] [edit (buffers:replace! e 2 2 "")])
-    (check-equal? '(1 2 #f) (list (buffers:version e) (buffers:anchor-position a) (buffers:edit-moves? edit)))))
+(test "an edit that removes nothing and inserts nothing makes no version, calls no after-edit, leaves the modified flag and is refused by nothing; replace! returns an edit of nothing at the buffer's version"
+  (let* ([e (buffers-test:fresh '(buffers-test/md:doc () (buffers-test/md:para () "abc\n")))]
+         [a (buffers:anchor-after e 2)] [heard '()] [note (lambda (b edit) (set! heard (cons edit heard)))])
+    (buffers:replace! e 2 2 "x")
+    (buffers:set-modified! e #f)
+    (buffers:with-buffer e (hooks:add-local! buffers:after-edit note))
+    (let ([edit (buffers:replace! e 2 2 "")])
+      (check-equal? '(1 2 0 0 #f) (list (buffers:edit-version edit) (buffers:edit-start edit)
+                                        (buffers:piece-length (buffers:edit-removed edit)) (buffers:piece-length (buffers:edit-inserted edit))
+                                        (buffers:edit-moves? edit))))
+    (check-equal? '(() 2) (list (buffers:fitted-ranges e 6 7) (buffers:insert! e 2 "")))
+    (buffers:replace! e 6 7 "")
+    (buffers:set-read-only! e #t)
+    (buffers:replace! e 2 2 "")
+    (buffers:with-buffer e (hooks:remove-local! buffers:after-edit note))
+    (check-equal? '(1 #f () () 3) (list (buffers:version e) (buffers:modified? e) (buffers:edits-since e 1) heard (buffers:anchor-position a)))))
 
 (test "replacing a million rows by a new set moves every position inside them to the start; by the same rows moves none"
   (let* ([rows (lambda (generation n)

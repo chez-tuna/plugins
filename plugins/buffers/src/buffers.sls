@@ -1247,72 +1247,79 @@
                 [(document? content) content]
                 [(string? content) (string->document content)]
                 [else (document:from-datum content)])]
-           [replacing? (and (fx< start end) (fx> (document:length c) 0))]
-           ;; Only an insertion right after a block's final line break can
-           ;; leave that block without one.
-           [breaking? (or replacing?
-                          (and (fx= start end) (fx> (document:length c) 0) (final-line-break? d0 (fx- start 1))))]
            [ranges (cond
                      [(fx= (document:length c) 0) (fitted-deletion b d0 start end)]
                      [(fx< start end) (list (cons start end))]
-                     [else '()])]
-           [range-ancestors (map (lambda (r) (cons (ancestors-in b d0 (car r)) (ancestors-in b d0 (cdr r)))) ranges)]
-           [anc-s (if (pair? ranges) (caar range-ancestors) (ancestors-in b d0 start))])
-      (refuse-undefined! who anc-s)
-      (for-each (lambda (a) (refuse-undefined! who (cdr a))) range-ancestors)
-      (if (fx> (document:length c) 0)
-          (refuse-read-only! who b start end #t)
-          (for-each (lambda (r) (refuse-read-only! who b (car r) (cdr r) #f)) ranges))
-      (when (and replacing? (crosses-edge? anc-s (cdar range-ancestors)))
-        (refuse who "the edit would cross an isolating node's edge" start end))
-      (let*-values ([(d1 deleted) (let loop ([rs (reverse ranges)] [doc d0] [steps '()])
-                                    (if (null? rs)
-                                        (values doc steps)
-                                        (let-values ([(d st) (deletion doc (caar rs) (cdar rs)
-                                                                       (ancestors-in b doc (caar rs)) (ancestors-in b doc (cdar rs)))])
-                                          (loop (cdr rs) d (append steps (list st))))))]
-                    [(asks) (apply append (map (lambda (a) (deletion-asks (car a) (cdr a))) range-ancestors))])
-        (define (proposed inserted)
-          (let ([version (fx+ (buffer-version b) 1)] [silent? (silent-now? b)])
-            (cond
-              [(or replacing? (null? ranges))
-               (make-edit b version start (if replacing? (document:slice d0 start end) empty-document) inserted '() '() silent?)]
-              [(null? (cdr ranges))
-               (make-edit b version (caar ranges) (document:slice d0 (caar ranges) (cdar ranges)) empty-document '() '() silent?)]
-              [else
-               (let-values ([(lo hi-old hi-new) (compose deleted)])
-                 (make-edit b version lo (document:slice d0 lo hi-old) (document:slice d1 lo hi-new) '() '() silent?))])))
-        ;; Only content inserted directly is the edit's inserted tokens:
-        ;; fitting adds openings and closings around it.
-        (define (finish doc steps place inserted)
-          (let-values ([(lo hi-old hi-new) (compose (if (null? steps) (list (plain-step start start start)) steps))])
-            (check-result who doc lo hi-old (document:length d0))
-            (when (and breaking? (not (keeps-line-breaks? d0 doc lo hi-new (if replacing? (cdar range-ancestors) anc-s))))
-              (refuse who "the edit would leave a block without its final line break" start end))
-            (when commit?
-              (commit! b doc lo hi-old hi-new
-                (if (fx= lo hi-old) empty-document (document:slice d0 lo hi-old))
-                (if (and (null? deleted) (eq? inserted c) (fx= lo start)) c (document:slice doc lo hi-new))
-                (if (or (exists step-moves? steps) (and (pair? deleted) (pair? (cdr deleted))))
-                    (moved-travelling-spans b steps place start end (document:length c) carried lo hi-old)
-                    (absolute-carried carried place))))))
-        (let try ([alternatives (insertion-alternatives c)] [refusal #f] [misfit? #f])
-          (cond
-            [(pair? alternatives)
-             (let ([outcome
-                    (guard (r [(or (refused-condition? r) (misfit-condition? r)) r])
-                      (let-values ([(doc steps place inserted parents) ((car alternatives) d1 start c anc-s)])
-                        (ask! who (append asks parents) (lambda () (proposed inserted)))
-                        (list doc (append deleted steps) place (and (eq? (car alternatives) insert-directly) inserted))))])
+                     [else '()])])
+      ;; Committing an edit of nothing would mark the buffer modified and
+      ;; give undo a step that changes nothing, so, as Emacs's insertion
+      ;; and deletion of nothing return at once, it is not made.
+      (cond
+        [(and (null? ranges) (fx= (document:length c) 0))
+         (make-edit b (buffer-version b) start empty-document empty-document '() '() (silent-now? b))]
+        [else
+         (let* ([replacing? (and (fx< start end) (fx> (document:length c) 0))]
+                ;; Only an insertion right after a block's final line break can
+                ;; leave that block without one.
+                [breaking? (or replacing?
+                               (and (fx= start end) (fx> (document:length c) 0) (final-line-break? d0 (fx- start 1))))]
+                [range-ancestors (map (lambda (r) (cons (ancestors-in b d0 (car r)) (ancestors-in b d0 (cdr r)))) ranges)]
+                [anc-s (if (pair? ranges) (caar range-ancestors) (ancestors-in b d0 start))])
+           (refuse-undefined! who anc-s)
+           (for-each (lambda (a) (refuse-undefined! who (cdr a))) range-ancestors)
+           (if (fx> (document:length c) 0)
+               (refuse-read-only! who b start end #t)
+               (for-each (lambda (r) (refuse-read-only! who b (car r) (cdr r) #f)) ranges))
+           (when (and replacing? (crosses-edge? anc-s (cdar range-ancestors)))
+             (refuse who "the edit would cross an isolating node's edge" start end))
+           (let*-values ([(d1 deleted) (let loop ([rs (reverse ranges)] [doc d0] [steps '()])
+                                         (if (null? rs)
+                                             (values doc steps)
+                                             (let-values ([(d st) (deletion doc (caar rs) (cdar rs)
+                                                                            (ancestors-in b doc (caar rs)) (ancestors-in b doc (cdar rs)))])
+                                               (loop (cdr rs) d (append steps (list st))))))]
+                         [(asks) (apply append (map (lambda (a) (deletion-asks (car a) (cdr a))) range-ancestors))])
+             (define (proposed inserted)
+               (let ([version (fx+ (buffer-version b) 1)] [silent? (silent-now? b)])
+                 (cond
+                   [(or replacing? (null? ranges))
+                    (make-edit b version start (if replacing? (document:slice d0 start end) empty-document) inserted '() '() silent?)]
+                   [(null? (cdr ranges))
+                    (make-edit b version (caar ranges) (document:slice d0 (caar ranges) (cdar ranges)) empty-document '() '() silent?)]
+                   [else
+                    (let-values ([(lo hi-old hi-new) (compose deleted)])
+                      (make-edit b version lo (document:slice d0 lo hi-old) (document:slice d1 lo hi-new) '() '() silent?))])))
+             ;; Only content inserted directly is the edit's inserted tokens:
+             ;; fitting adds openings and closings around it.
+             (define (finish doc steps place inserted)
+               (let-values ([(lo hi-old hi-new) (compose (if (null? steps) (list (plain-step start start start)) steps))])
+                 (check-result who doc lo hi-old (document:length d0))
+                 (when (and breaking? (not (keeps-line-breaks? d0 doc lo hi-new (if replacing? (cdar range-ancestors) anc-s))))
+                   (refuse who "the edit would leave a block without its final line break" start end))
+                 (when commit?
+                   (commit! b doc lo hi-old hi-new
+                     (if (fx= lo hi-old) empty-document (document:slice d0 lo hi-old))
+                     (if (and (null? deleted) (eq? inserted c) (fx= lo start)) c (document:slice doc lo hi-new))
+                     (if (or (exists step-moves? steps) (and (pair? deleted) (pair? (cdr deleted))))
+                         (moved-travelling-spans b steps place start end (document:length c) carried lo hi-old)
+                         (absolute-carried carried place))))))
+             (let try ([alternatives (insertion-alternatives c)] [refusal #f] [misfit? #f])
                (cond
-                 [(refused-condition? outcome) (try (cdr alternatives) outcome misfit?)]
-                 [(misfit-condition? outcome) (try (cdr alternatives) refusal #t)]
-                 [else (apply finish outcome)]))]
-            [refusal (raise refusal)]
-            [misfit? (does-not-fit who)]
-            [else
-             (ask! who asks (lambda () (proposed empty-document)))
-             (finish d1 deleted (lambda (x end?) start) empty-document)])))))
+                 [(pair? alternatives)
+                  (let ([outcome
+                         (guard (r [(or (refused-condition? r) (misfit-condition? r)) r])
+                           (let-values ([(doc steps place inserted parents) ((car alternatives) d1 start c anc-s)])
+                             (ask! who (append asks parents) (lambda () (proposed inserted)))
+                             (list doc (append deleted steps) place (and (eq? (car alternatives) insert-directly) inserted))))])
+                    (cond
+                      [(refused-condition? outcome) (try (cdr alternatives) outcome misfit?)]
+                      [(misfit-condition? outcome) (try (cdr alternatives) refusal #t)]
+                      [else (apply finish outcome)]))]
+                 [refusal (raise refusal)]
+                 [misfit? (does-not-fit who)]
+                 [else
+                  (ask! who asks (lambda () (proposed empty-document)))
+                  (finish d1 deleted (lambda (x end?) start) empty-document)]))))])))
 
   (define (crosses-edge? anc-s anc-e)
     (let ([is (filter isolating? anc-s)] [ie (filter isolating? anc-e)])

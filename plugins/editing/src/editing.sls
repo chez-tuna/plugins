@@ -367,14 +367,13 @@
     (for-each (lambda (r) (let-values ([(s e) (range-bounds r)]) (delete-fitted! b s e))) (reverse (cdr ranges)))
     (let-values ([(s e) (range-bounds (car ranges))]) (or (delete-fitted! b s e) otherwise)))
 
-  ;; A deletion that fits to nothing is no edit, so its buffer is not
-  ;; marked modified. A fitted start can lie past text the fitting keeps,
-  ;; as a --- or the next cell, which the cursor must not jump.
+  ;; A fitted start can lie past text the fitting keeps, as a --- or the
+  ;; next cell, which the cursor must not jump.
   (define (delete-fitted! b start end)
     (let ([ranges (buffers:fitted-ranges b start end)])
+      (buffers:replace! b start end "")
       (and (pair? ranges)
            (let ([from (fxmin start (caar ranges))])
-             (buffers:replace! b start end "")
              (or (buffers:stop b from) from)))))
 
   ;; A kill is what a deletion of its range would remove, so a copy and a
@@ -382,6 +381,8 @@
   (define (ranges-kill b ranges)
     (apply kill-ring:join (map (lambda (r) (buffers:piece b (car r) (cdr r))) ranges)))
 
+  ;; A cursor where nothing went in keeps its place and region, as
+  ;; Emacs's insertion of nothing never deactivates the mark.
   (define (insert-at-cursors! view content delete-selection? after-insert)
     (let ([b (views:buffer view)] [selected (replaced-ranges view delete-selection?)])
       (each-cursor view
@@ -389,11 +390,11 @@
           (let* ([rs (eq-hashtable-ref selected c #f)]
                  [at (if rs (delete-ranges! b rs p) p)]
                  [edit (buffers:replace! b at at content)]
-                 [start (buffers:edit-start edit)])
-            (forget-temporary! c)
-            (place-kept! view c
-              (after-insert start (fx+ start (buffers:piece-length (buffers:edit-inserted edit))))
-              #f))))))
+                 [start (buffers:edit-start edit)]
+                 [inserted (buffers:piece-length (buffers:edit-inserted edit))])
+            (when (or rs (fx> inserted 0))
+              (forget-temporary! c)
+              (place-kept! view c (after-insert start (fx+ start inserted)) #f)))))))
 
   (define (replace-region-or! view delete-selection? otherwise)
     (let ([b (views:buffer view)] [selected (replaced-ranges view delete-selection?)])
@@ -810,9 +811,7 @@
       (delete-selection) (lambda (start end) end))))
 
 (define (%delete-blanks-before! b break)
-  (let ([from (indentation:blanks-start (buffers:document b) 0 break)])
-    (when (fx< from break)
-      (buffers:replace! b from break ""))))
+  (buffers:replace! b (indentation:blanks-start (buffers:document b) 0 break) break ""))
 
 ;; A line of blanks loses them all to the deletion that follows, so it
 ;; is not reindented, sparing the indenter a lex.
@@ -1899,8 +1898,7 @@
     (for-each
       (lambda (new old)
         (let ([at (fx+ (cadr new) (caddr new))])
-          (unless (fx= (car old) (cdr old))
-            (buffers:replace! b at (fx+ at (fx- (cdr old) (car old))) ""))))
+          (buffers:replace! b at (fx+ at (fx- (cdr old) (car old))) "")))
       (reverse placed) (reverse olds))
     (void)))
 

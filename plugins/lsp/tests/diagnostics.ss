@@ -75,7 +75,6 @@
   (tables:set! lsp:language-servers "fakelang" (list types lint))
   (buffers:with-buffer a (lsp:ensure))
   (lsp-test/servers:wait-for "lint" "textDocument/didOpen")
-  (buffers:replace! a 1 1 "")
   (buffers:replace! a 1 1 "#")
   (lsp-test/servers:wait-for "lint" "textDocument/diagnostic" 2)
   (test-runner:wait-until (lambda () (assoc "F401" (seen a))))

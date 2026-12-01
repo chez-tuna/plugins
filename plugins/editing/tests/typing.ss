@@ -12,6 +12,20 @@
     (check-equal? "abxyyy |c" (test-user:text))
     (check (buffers:modified? b))))
 
+(test "C-u 0 x and C-u 0 RET change nothing: point stays, the buffer stays unmodified, and C-/ has nothing to undo"
+  (let ([b (begin (test-user:show! "ab|c") (views:buffer (editing-test/scene:view)))])
+    (test-user:press! "C-u 0 x")
+    (test-user:press! "C-u 0 RET")
+    (check-equal? '("ab|c" #f) (list (test-user:text) (buffers:modified? b)))
+    (check-equal? '((undo:undo "no further undo information")) (editing-test/scene:press-reports! "C-/"))))
+
+(test "C-u 0 x and C-u 0 RET keep the region, as they insert nothing"
+  (editing-test/scene:show! "abcd" 2)
+  (test-user:press! "C-SPC C-f C-f C-u 0 x")
+  (check-equal? '("abcd" ((4 2))) (editing-test/scene:state))
+  (test-user:press! "C-u 0 RET")
+  (check-equal? '("abcd" ((4 2))) (editing-test/scene:state)))
+
 (test "a count goes in at each cursor; a negative count raises"
   (editing-test/scene:show! "ab" 2)
   (test-user:press! "C-o")
