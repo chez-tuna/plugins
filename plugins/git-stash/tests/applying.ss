@@ -13,7 +13,7 @@
 
 (define (press! keys) (git-status-test:press! keys))
 
-(define (stashes) (map car (git:stashes repo)))
+(define (stashes) (map git:stash-name (git:stashes repo)))
 
 (define (clean!)
   (git! "repo" "reset" "-q" "--hard")
@@ -48,7 +48,7 @@
   (conflicting-stash!)
   (git-branches-test:answer! #t)
   (press! "A")
-  (check-equal? (list (string-append "Pop stash stash@{0} " (cdr (car (git:stashes repo))) "? ")) (asked))
+  (check-equal? (list (string-append "Pop stash stash@{0} " (git:stash-subject (car (git:stashes repo))) "? ")) (asked))
   (check-equal? "UU c.txt\n" (out "status" "--porcelain"))
   (check-equal? '("stash" "pop" "--index")
                 (list-head (git:command-arguments (car (reverse (filter (lambda (c) (equal? "stash" (car (git:command-arguments c)))) (git:commands repo))))) 3))

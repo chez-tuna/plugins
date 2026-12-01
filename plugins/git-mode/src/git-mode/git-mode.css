@@ -1,0 +1,130 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* A row puts its margin first, since a float stands no higher than the
+     text before it. A long summary runs on under the margin and into the
+     view's padding, so the margin is drawn over it with the row's
+     background, and a shadow, which adds nothing to the scrolled width,
+     covers the padding. */
+  .git-mode-margin {
+    float: inline-end;
+    position: relative;
+    padding-inline-start: 1ch;
+    color: var(--git-mode-margin-color, var(--tuna-text-muted));
+    background-color: var(--git-mode-margin-background, var(--tuna-surface));
+    box-shadow: 2rem 0 var(--git-mode-margin-background, var(--tuna-surface));
+  }
+
+  .ui-section.current .git-mode-margin {
+    background-color: var(--ui-section-current-background, var(--tuna-surface-subtle));
+  }
+
+  /* A section heading lays out its line as a flex item as wide as its
+     text, so a line holding a margin grows to the heading's width for the
+     margin to stand at its end. */
+  .ui-section-heading > .line:has(.git-mode-margin) {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .git-mode-margin-author {
+    display: inline-block;
+    min-inline-size: var(--git-mode-margin-author-size, 18ch);
+    margin-inline-end: 1ch;
+  }
+
+  .git-mode-margin-insertions,
+  .git-mode-margin-deletions {
+    display: inline-block;
+    min-inline-size: 5ch;
+    text-align: end;
+  }
+
+  .git-mode-margin-files {
+    display: inline-block;
+    min-inline-size: 3ch;
+    text-align: end;
+  }
+}
+
+@layer defaults.faces {
+  [data-face="git-mode.branch-current"] {
+    color: var(--git-mode-branch-current-color, var(--tuna-info));
+    background-color: var(--git-mode-branch-current-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-branch-current-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-mode-branch-current-font-style, revert-layer);
+    font-family: var(--git-mode-branch-current-font-family, revert-layer);
+    font-size: var(--git-mode-branch-current-font-size, revert-layer);
+    text-decoration: var(--git-mode-branch-current-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.branch-upstream"] {
+    color: var(--git-mode-branch-upstream-color, var(--tuna-info));
+    background-color: var(--git-mode-branch-upstream-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-branch-upstream-font-weight, revert-layer);
+    font-style: var(--git-mode-branch-upstream-font-style, revert-layer);
+    font-family: var(--git-mode-branch-upstream-font-family, revert-layer);
+    font-size: var(--git-mode-branch-upstream-font-size, revert-layer);
+    text-decoration: var(--git-mode-branch-upstream-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.branch-local"] {
+    color: var(--git-mode-branch-local-color, var(--tuna-info));
+    background-color: var(--git-mode-branch-local-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-branch-local-font-weight, revert-layer);
+    font-style: var(--git-mode-branch-local-font-style, revert-layer);
+    font-family: var(--git-mode-branch-local-font-family, revert-layer);
+    font-size: var(--git-mode-branch-local-font-size, revert-layer);
+    text-decoration: var(--git-mode-branch-local-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.branch-remote"] {
+    color: var(--git-mode-branch-remote-color, var(--tuna-success));
+    background-color: var(--git-mode-branch-remote-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-branch-remote-font-weight, revert-layer);
+    font-style: var(--git-mode-branch-remote-font-style, revert-layer);
+    font-family: var(--git-mode-branch-remote-font-family, revert-layer);
+    font-size: var(--git-mode-branch-remote-font-size, revert-layer);
+    text-decoration: var(--git-mode-branch-remote-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.branch-remote-head"] {
+    color: var(--git-mode-branch-remote-head-color, var(--tuna-success));
+    background-color: var(--git-mode-branch-remote-head-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-branch-remote-head-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-mode-branch-remote-head-font-style, revert-layer);
+    font-family: var(--git-mode-branch-remote-head-font-family, revert-layer);
+    font-size: var(--git-mode-branch-remote-head-font-size, revert-layer);
+    text-decoration: var(--git-mode-branch-remote-head-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.tag"] {
+    color: var(--git-mode-tag-color, var(--tuna-warning));
+    background-color: var(--git-mode-tag-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-tag-font-weight, revert-layer);
+    font-style: var(--git-mode-tag-font-style, revert-layer);
+    font-family: var(--git-mode-tag-font-family, revert-layer);
+    font-size: var(--git-mode-tag-font-size, revert-layer);
+    text-decoration: var(--git-mode-tag-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.head"] {
+    color: var(--git-mode-head-color, var(--tuna-info));
+    background-color: var(--git-mode-head-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-head-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-mode-head-font-style, revert-layer);
+    font-family: var(--git-mode-head-font-family, revert-layer);
+    font-size: var(--git-mode-head-font-size, revert-layer);
+    text-decoration: var(--git-mode-head-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.ref-other"] {
+    color: var(--git-mode-ref-other-color, var(--tuna-text-muted));
+    background-color: var(--git-mode-ref-other-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-mode-ref-other-font-weight, revert-layer);
+    font-style: var(--git-mode-ref-other-font-style, revert-layer);
+    font-family: var(--git-mode-ref-other-font-family, revert-layer);
+    font-size: var(--git-mode-ref-other-font-size, revert-layer);
+    text-decoration: var(--git-mode-ref-other-text-decoration, revert-layer);
+  }
+}

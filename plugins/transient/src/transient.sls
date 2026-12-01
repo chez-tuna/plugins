@@ -1,5 +1,6 @@
 #!tuna
-(import (keys) (commands) (views) (buffers) (document) (layout) (layout-float) (ui) (faces) (web) (haml) (hooks) (options) (tables))
+(import (keys) (commands) (views) (buffers) (document) (layout) (layout-float) (ui) (ask) (faces) (web) (haml) (saved) (hooks) (options)
+        (tables))
 
 (define %self (current-owner))
 
@@ -117,7 +118,9 @@
 
 (define-record-type (%entry %make-entry entry?)
   (sealed #t)
-  (fields key description type command command-arguments argument reader variable))
+  (fields key description type command command-arguments argument reader variable choices level))
+
+(define %default-entry-level 4)
 
 (define-record-type (%variable %make-variable %variable?)
   (sealed #t)
@@ -127,19 +130,19 @@
   (%check-entry-parts 'transient:command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:command "not a command" command))
-  (%make-entry key description 'command command command-arguments #f #f #f))
+  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level))
 
 (define (staying-command key description command . command-arguments)
   (%check-entry-parts 'transient:staying-command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:staying-command "not a command" command))
-  (%make-entry key description 'staying command command-arguments #f #f #f))
+  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level))
 
 (define (switch key description argument)
   (%check-entry-parts 'transient:switch key description)
   (unless (string? argument)
     (assertion-violation 'transient:switch "not a string" argument))
-  (%make-entry key description 'switch #f '() argument #f #f))
+  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level))
 
 (define (valued-switch key description argument reader)
   (%check-entry-parts 'transient:valued-switch key description)
@@ -147,7 +150,7 @@
     (assertion-violation 'transient:valued-switch "not a string" argument))
   (unless (procedure? reader)
     (assertion-violation 'transient:valued-switch "not a procedure" reader))
-  (%make-entry key description 'valued #f '() argument reader #f))
+  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level))
 
 (define variable
   (case-lambda
@@ -163,7 +166,51 @@
        (assertion-violation 'transient:variable "neither a list of strings nor a procedure" choices))
      (unless (or (not fallback) (procedure? fallback))
        (assertion-violation 'transient:variable "neither a procedure nor #f" fallback))
-     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback))]))
+     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level)]))
+
+(define (%format-parts who format)
+  (let ([n (string-length format)])
+    (let loop ([i 0])
+      (cond
+        [(fx> (fx+ i 2) n) (assertion-violation who "a format without ~a" format)]
+        [(string=? (substring format i (fx+ i 2)) "~a") (values (substring format 0 i) (substring format (fx+ i 2) n))]
+        [else (loop (fx+ i 1))]))))
+
+(define (switches key description format choices)
+  (%check-entry-parts 'transient:switches key description)
+  (unless (string? format)
+    (assertion-violation 'transient:switches "not a string" format))
+  (%format-parts 'transient:switches format)
+  (unless (and (list? choices) (pair? choices) (for-all string? choices))
+    (assertion-violation 'transient:switches "not a list of strings" choices))
+  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level))
+
+(define (%switches-arguments e)
+  (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
+    (map (lambda (c) (string-append before c after)) (%entry-choices e))))
+
+(define (at-level level e)
+  (unless (and (fixnum? level) (fx<= 1 level 7))
+    (assertion-violation 'transient:at-level "not a level from 1 to 7" level))
+  (unless (entry? e)
+    (assertion-violation 'transient:at-level "not an entry" e))
+  (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
+               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) level))
+
+(options:define-option default-level 4 (lambda (v) (and (fixnum? v) (fx<= 1 v 7) #t))
+  "The level of a menu that has none of its own: a menu shows the entries at or below its level.")
+
+;; Kept by the menu's full name, so a level outlives the session and a
+;; reload of the plugin that defines the menu.
+(saved:define-saved levels '()
+  (lambda (v) (and (list? v) (for-all (lambda (p) (and (pair? p) (string? (car p)) (fixnum? (cdr p)) (fx<= 1 (cdr p) 7))) v))))
+
+(define (%menu-name menu) (symbol->string (tables:name menu)))
+
+(define (%menu-level menu)
+  (cond
+    [(assoc (%menu-name menu) (levels)) => cdr]
+    [else (default-level)]))
 
 ;; Each entry and computed group is a table entry of the module that
 ;; added it, keyed by its menu and its key or heading, so unloading that
@@ -302,7 +349,7 @@
 
 (define (%draw-entry node view)
   (let ([argument (document:node-attribute node 'argument #f)] [in (document:node-attribute node 'in 'none)]
-        [choices (document:node-attribute node 'choices #f)])
+        [choices (document:node-attribute node 'choices #f)] [switches (document:node-attribute node 'switches #f)])
     (haml
       (:button.ui-button.transient-entry
         ([type "button"] [tabindex "-1"] [aria-pressed (case in [(#t) "true"] [(#f) "false"] [else #f])])
@@ -312,6 +359,10 @@
         (when argument
           " "
           (:span.transient-argument ([data-face (and (not (eq? in #t)) (symbol->string faces:shadow))]) argument))
+        (when switches
+          " "
+          (:span.transient-argument ([data-face (and (not (eq? in #t)) (symbol->string faces:shadow))])
+            (car switches) (%draw-choices (cadr switches)) (caddr switches)))
         (when choices
           " "
           (%draw-choices choices))))))
@@ -360,12 +411,14 @@
     [(staying) 'transient:staying-command]
     [(switch) 'transient:switch]
     [(variable) 'transient:variable]
+    [(switches) 'transient:switches]
     [else 'transient:valued-switch]))
 
 (define (%entry-in? s e)
   (case (%entry-type e)
     [(switch) (and (member (%entry-argument e) (%showing-arguments s)) #t)]
     [(valued) (and (%valued-in (%showing-arguments s) (%entry-argument e)) #t)]
+    [(switches) (and (exists (lambda (a) (member a (%showing-arguments s))) (%switches-arguments e)) #t)]
     [else 'none]))
 
 ;; The fallback is the value in effect while none is set, so it is drawn
@@ -392,7 +445,16 @@
       (append
         (list (cons 'key (%entry-key e)) (cons 'description description))
         (if (%entry-variable e) (list (cons 'choices (%variable-parts s (%entry-variable e)))) '())
-        (if (eq? in 'none)
+        (if (%entry-choices e)
+            (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
+              (list (cons 'switches
+                          (list before
+                                (map (lambda (c) (cons c (if (member (string-append before c after) (%showing-arguments s)) 'value 'inactive)))
+                                     (%entry-choices e))
+                                after))
+                    (cons 'in in)))
+            '())
+        (if (or (eq? in 'none) (%entry-choices e))
             '()
             (list (cons 'argument (or (and (eq? (%entry-type e) 'valued) (%valued-in (%showing-arguments s) (%entry-argument e)))
                                       (%entry-argument e)))
@@ -442,9 +504,9 @@
   (let* ([menu (%showing-menu s)] [settings (tables:ref %menus menu #f)]
          [title (and settings (%settings-title settings)
                      (%text s 'transient:define-menu (%settings-title settings)))]
-         [drawn '()])
+         [drawn '()] [level (%menu-level menu)])
     (define (entry-datum e)
-      (let ([description (%text s (%entry-maker e) (%entry-description e))])
+      (let ([description (and (fx<= (%entry-level e) level) (%text s (%entry-maker e) (%entry-description e)))])
         (and description
              (begin
                (set! drawn (cons (cons (%entry-key e) e) drawn))
@@ -656,6 +718,14 @@
                           [(and tail (pair? (cdr tail))) (cadr tail)]
                           [else #f])))])
        ((%variable-setter var) next))]
+    [(switches)
+     (let* ([choices (%switches-arguments e)]
+            [current (find (lambda (a) (member a choices)) (%showing-arguments s))]
+            [next (if current (let ([tail (cdr (member current choices))]) (and (pair? tail) (car tail))) (car choices))])
+       (when current
+         (%showing-arguments-set! s (remove current (%showing-arguments s))))
+       (when next
+         (%put-in! s next)))]
     [(valued)
      (let* ([argument (%entry-argument e)] [have (%valued-in (%showing-arguments s) argument)])
        (if have
@@ -698,6 +768,22 @@
   (unless (null? %stack)
     (%close! (car %stack))))
 
+(define %levels-offered '(1 2 3 4 5 6 7))
+
+(commands:define-command (set-level)
+  "Asks the level up to which the open menu shows its entries, and keeps it across sessions."
+  (cond
+    [(null? %stack) (%warn "no menu is open")]
+    [(%running?) (%warn "a command chosen in a menu is running")]
+    [else
+     (let* ([s (car %stack)] [menu (%showing-menu s)] [current (%menu-level menu)] [c (%make-choice (current-task) #f)])
+       (set! %choice-running c)
+       (let ([level (ask:choice (format "Show entries up to level (default ~a): " current)
+                                (map (lambda (n) (cons (number->string n) n)) (cons current (remv current %levels-offered))))])
+         (%choice-ended?-set! c #t)
+         (saved:set! levels (cons (cons (%menu-name menu) level) (remp (lambda (p) (string=? (car p) (%menu-name menu))) (levels))))
+         (%draw!)))]))
+
 (define (%keep-buffer b) (not (eq? b %buffer)))
 
 (define (%quit) (make-cancelled #f))
@@ -720,6 +806,7 @@
 (keys:bind! keymap "C-g" quit)
 (keys:bind! keymap "ESC" quit)
 (keys:bind! keymap "<printing-char>" press)
+(keys:bind! keymap "C-x l" set-level)
 (keys:remap! keymap keys:keyboard-quit quit)
 (keys:bind! %root-keys "<down-mouse-1>" keys:ignore)
 (keys:bind! %root-keys "<mouse-1>" keys:ignore)
@@ -731,9 +818,10 @@
 (keys:bind! %entry-keys "<mouse-2>" press)
 (keys:bind! %entry-keys "<drag-mouse-1>" keys:ignore)
 (for-each (lambda (c) (tables:set! staying-commands c))
-          (list keys:universal-argument keys:digit-argument keys:negative-argument keys:ignore keys:undefined))
+          (list keys:universal-argument keys:digit-argument keys:negative-argument keys:ignore keys:undefined set-level))
 (tables:set! commands:command-modes press '())
 (tables:set! commands:command-modes quit '())
+(tables:set! commands:command-modes set-level '())
 (tables:set! commands:command-modes %keep-prefix '())
 (tables:set! web:stylesheets 'transient "transient/transient.css")
 (hooks:add! keys:find-keymaps %keymaps -50)

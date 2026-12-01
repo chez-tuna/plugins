@@ -35,6 +35,8 @@
 (keys:bind! keys:global "C-c f" failing)
 (keys:bind! keys:global "C-c j" jump)
 (keys:bind! keys:global "<f5>" step)
+(keys:bind! keys:global "C-c C-n" step)
+(keys:bind! keys:global "C-c M-P" back)
 (tables:set! keys:repeat-keymaps step-keymap)
 (tables:set! keys:repeat-keymaps jump-keymap)
 
@@ -63,6 +65,25 @@
   (test-user:press! "C-c x")
   (check (not (stepping? (test-user:client))))
   (check-equal? '((step #f) (step #f) other) (take-steps!)))
+
+(test "a keymap that binds the last key without its modifiers to the command repeats it, as Emacs's repeat-check-key; the key itself stays its own"
+  (test-user:press! "C-c C-n")
+  (check (stepping? (test-user:client)))
+  (test-user:press! "n")
+  (check-equal? '((step #f) (step #f)) (take-steps!))
+  (check-equal? '("C-n is undefined") (undefined-messages (lambda () (test-user:press! "C-n"))))
+  (check (not (stepping? (test-user:client))))
+  (test-user:press! "C-c M-P")
+  (check (stepping? (test-user:client)))
+  (test-user:press! "C-g")
+  (check-equal? '(back) (take-steps!)))
+
+(test "a command run by keys whose last key, with or without modifiers, the keymap binds to no command or another enters no keymap"
+  (keys:bind! keys:global "C-c C-x" step)
+  (test-user:press! "C-c C-x")
+  (check (not (stepping? (test-user:client))))
+  (tables:remove! keys:global "C-c C-x")
+  (take-steps!))
 
 (test "a prefix argument before the keys goes to the command; one typed while repeating is another key, which ends the repetition"
   (test-user:press! "C-u C-c n")

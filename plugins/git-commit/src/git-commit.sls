@@ -56,21 +56,6 @@
   (title "Commit")
   (arguments arguments))
 
-(define (%author-reader question)
-  (let* ([repository (git-mode:current-repository)]
-         [authors (let loop ([lines (let ([out (utf8->string (git:query repository '("log" "--format=%aN <%aE>")))])
-                                      (let split ([i 0] [start 0] [acc '()])
-                                        (cond
-                                          [(fx= i (string-length out)) (reverse acc)]
-                                          [(char=? (string-ref out i) #\newline) (split (fx+ i 1) (fx+ i 1) (cons (substring out start i) acc))]
-                                          [else (split (fx+ i 1) start acc)])))]
-                             [acc '()])
-                    (cond
-                      [(null? lines) (reverse acc)]
-                      [(member (car lines) acc) (loop (cdr lines) acc)]
-                      [else (loop (cdr lines) (cons (car lines) acc))]))])
-    (ask:line-with-candidates "Author: " authors)))
-
 (define (date-for option)
   (unless (procedure? option)
     (assertion-violation 'git-commit:date-for "not an option" option))
@@ -161,7 +146,7 @@
     (let* ([shown (git-mode:unlocked-buffer repository git-diff:mode)]
            [shown-spec (and shown (pair? (views:showing shown)) (git-diff:buffer-spec shown))]
            [spec (cond
-                   [(not (and shown-spec (git-diff:spec=? shown-spec (%committing-spec c)))) (%committing-spec c)]
+                   [(not (and shown-spec (equal? shown-spec (%committing-spec c)))) (%committing-spec c)]
                    [(%committing-alternative c) (%committing-alternative c)]
                    [else (error 'git-commit:diff "No alternative diff while committing")])])
       (%show-commit-diff! repository c spec))))
@@ -496,7 +481,7 @@
   (transient:switch "- v" "Show diff of changes to be committed" "--verbose")
   (transient:switch "- n" "Disable hooks" "--no-verify")
   (transient:switch "- R" "Claim authorship and reset author date" "--reset-author")
-  (transient:valued-switch "- A" "Override the author" "--author=" %author-reader))
+  (transient:valued-switch "- A" "Override the author" "--author=" (lambda (question) (git-mode:read-author "Author: "))))
 (transient:add! menu "Create"
   (transient:command "c" "Commit" create))
 (transient:add! menu "Edit HEAD"

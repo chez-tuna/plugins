@@ -24,7 +24,7 @@
   (let ([before (short)])
     (check (stash! "On main: work" (git:stash-part both) (git:stash-including tracked)))
     (check-equal? before (short)))
-  (check-equal? '(("stash@{0}" . "On main: work")) (git:stashes repo))
+  (check-equal? '(("stash@{0}" "On main: work")) (map (lambda (s) (list (git:stash-name s) (git:stash-subject s))) (git:stashes repo)))
   (check-equal? "b.txt\n" (out "diff" "--name-only" "stash@{0}^1" "stash@{0}^2"))
   (check-equal? "a.py\nb.txt\ngone.txt\n" (out "diff" "--name-only" "stash@{0}^1" "stash@{0}"))
   (check-equal? (out "rev-parse" "HEAD") (out "rev-parse" "stash@{0}^1"))

@@ -21,25 +21,7 @@
     text-decoration: var(--git-branches-refs-focus-text-decoration, revert-layer);
   }
 
-  [data-face="git-branches.branch-current"] {
-    color: var(--git-branches-branch-current-color, var(--tuna-info));
-    background-color: var(--git-branches-branch-current-background, var(--tuna-surface-subtle));
-    font-weight: var(--git-branches-branch-current-font-weight, var(--tuna-font-weight-semibold));
-    font-style: var(--git-branches-branch-current-font-style, revert-layer);
-    font-family: var(--git-branches-branch-current-font-family, revert-layer);
-    font-size: var(--git-branches-branch-current-font-size, revert-layer);
-    text-decoration: var(--git-branches-branch-current-text-decoration, revert-layer);
-  }
 
-  [data-face="git-branches.branch-remote-head"] {
-    color: var(--git-branches-branch-remote-head-color, var(--tuna-success));
-    background-color: var(--git-branches-branch-remote-head-background, var(--tuna-surface-subtle));
-    font-weight: var(--git-branches-branch-remote-head-font-weight, var(--tuna-font-weight-semibold));
-    font-style: var(--git-branches-branch-remote-head-font-style, revert-layer);
-    font-family: var(--git-branches-branch-remote-head-font-family, revert-layer);
-    font-size: var(--git-branches-branch-remote-head-font-size, revert-layer);
-    text-decoration: var(--git-branches-branch-remote-head-text-decoration, revert-layer);
-  }
 
   [data-face="git-branches.upstream-gone"] {
     color: var(--git-branches-upstream-gone-color, var(--tuna-error));

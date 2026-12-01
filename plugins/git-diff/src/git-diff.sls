@@ -30,11 +30,8 @@
 
 (define (%commit-spec name files tag) (%make-spec 'commit name files tag))
 
-(define (spec=? a b)
-  (unless (and (spec? a) (spec? b))
-    (assertion-violation 'git-diff:spec=? "not a spec" a b))
-  (and (eq? (%spec-kind a) (%spec-kind b)) (equal? (%spec-range a) (%spec-range b)) (equal? (%spec-files a) (%spec-files b))
-       (equal? (%spec-tag a) (%spec-tag b))))
+(define (%spec-fields spec) (list (%spec-kind spec) (%spec-range spec) (%spec-files spec) (%spec-tag spec)))
+
 
 (define-enumeration header (author author-date commit commit-date) %headers)
 
@@ -54,12 +51,6 @@
 (options:define-option related-branches (git:branch-scope local)
   (lambda (v) (and (memq v '(local all mixed)) #t))
   "Which branches the merged and contained rows list, a value of git:branch-scope.")
-
-(options:define-option %spec-of #f (lambda (v) (or (not v) (spec? v))) "A diff or commit buffer's spec, set locally.")
-
-(options:define-option %back '() list? "The specs a buffer showed before its own, newest first, set locally.")
-
-(options:define-option %forward '() list? "The specs a buffer showed after its own, nearest first, set locally.")
 
 (hooks:define-hook sections "Called with a diff buffer's spec; each entry returns a list of section datums shown after the diffstat.")
 
@@ -123,8 +114,8 @@
 (define (buffer-spec b)
   (unless (buffers:buffer? b)
     (assertion-violation 'git-diff:buffer-spec "not a buffer" b))
-  (let ([spec (buffers:with-buffer b (%spec-of))])
-    (and spec (not (eq? (%spec-kind spec) 'commit)) spec)))
+  (let ([spec (buffers:with-buffer b (git-mode:value))])
+    (and (spec? spec) (not (eq? (%spec-kind spec) 'commit)) spec)))
 
 (define (description spec)
   (unless (spec? spec)
@@ -163,44 +154,44 @@
 
 (define (%refresh-diff! b)
   (buffers:with-buffer b
-    (let ([contents (%diff-contents (git-mode:repository) (%spec-of) (git:diff-arguments))])
-      (%set-local! git-mode:files (%spec-files (%spec-of)))
-      (buffers:reconcile! b (document:token (buffers:document b) 0) (append contents (%history-buttons b)))))
+    (let ([contents (%diff-contents (git-mode:repository) (git-mode:value) (git:diff-arguments))])
+      (%set-local! git-mode:files (%spec-files (git-mode:value)))
+      (buffers:reconcile! b (document:token (buffers:document b) 0) (append contents (git-mode:history-links b)))))
   (diff-sections:refine! b))
 
 (define (%side-in-diff section view)
-  (let ([spec (buffers:with-buffer (views:buffer view) (%spec-of))])
+  (let ([spec (buffers:with-buffer (views:buffer view) (git-mode:value))])
     (and spec (memq (ui:section-type section) '(file hunk)) (%spec-kind spec))))
 
 (define (%diff-source b)
   (lambda (container external files)
-    (let-values ([(repository spec arguments) (buffers:with-buffer b (values (git-mode:repository) (%spec-of) (git:diff-arguments)))])
+    (let-values ([(repository spec arguments) (buffers:with-buffer b (values (git-mode:repository) (git-mode:value) (git:diff-arguments)))])
       (git:diff-with repository (append arguments (%spec-revisions spec)) external files))))
 
 (define (%diff-buffer repository)
   (let ([b (git-mode:buffer repository "git-diff" mode %refresh-diff!)])
     (buffers:with-buffer b
-      (%set-local! git-mode:side %side-in-diff diff-sections:source (%diff-source b)))
+      (%set-local! git-mode:side %side-in-diff diff-sections:source (%diff-source b) git-mode:value-name %value))
     b))
-
-(define (%put-on-history! b now)
-  (buffers:with-buffer b
-    (let ([was (%spec-of)])
-      (when (and was (not (spec=? was now)))
-        (%set-local! %back (cons was (%back)) %forward '())))))
 
 ;; A diff git refuses leaves the buffer as it was, and a buffer made for
 ;; it goes, so a later refresh does not run the refused diff again.
-(define (%change! b made? change!)
-  (let ([was (buffers:with-buffer b (list (%spec-of) (git:diff-arguments) (%back) (%forward)))])
-    (buffers:with-buffer b (change!))
+(define (%show-in! b made? spec arguments)
+  (let ([was (buffers:with-buffer b (git:diff-arguments))])
+    (buffers:with-buffer b (%set-local! git:diff-arguments arguments))
     (guard (c [#t (if made?
                       (buffers:kill! b)
-                      (buffers:with-buffer b
-                        (apply (lambda (spec arguments back forward)
-                                 (%set-local! %spec-of spec git:diff-arguments arguments %back back %forward forward))
-                               was)))
+                      (begin
+                        (buffers:with-buffer b (%set-local! git:diff-arguments was))
+                        (git-mode:restore-value! b)))
                   (raise c)])
+      (git-mode:show-value! b spec))))
+
+(define (%change-in-place! b spec arguments)
+  (let ([was (buffers:with-buffer b (list (git-mode:value) (git:diff-arguments)))])
+    (git-mode:set-value! b spec)
+    (buffers:with-buffer b (%set-local! git:diff-arguments arguments))
+    (guard (c [#t (git-mode:set-value! b (car was)) (buffers:with-buffer b (%set-local! git:diff-arguments (cadr was))) (raise c)])
       (git-mode:refresh-buffer b))))
 
 (define (show repository spec arguments)
@@ -212,10 +203,7 @@
     (assertion-violation 'git-diff:show "not a list of strings" arguments))
   (let* ([made? (not (git-mode:unlocked-buffer repository mode))]
          [b (%diff-buffer repository)])
-    (%change! b made?
-      (lambda ()
-        (%put-on-history! b spec)
-        (%set-local! %spec-of spec git:diff-arguments arguments)))
+    (%show-in! b made? spec arguments)
     (for-each (lambda (v) (views:set-point! v 0)) (views:showing b))
     (when (memq (%spec-kind spec) '(unstaged staged))
       (when (null? (filter (lambda (s) (eq? (ui:section-type s) 'file)) (ui:top-sections b)))
@@ -225,14 +213,6 @@
 (define (%show-selected! repository spec arguments)
   (let ([b (show repository spec arguments)])
     (layout:select! (layout:display-buffer b))))
-
-(define (%files-of arguments)
-  (let ([files (find (lambda (a) (and (fx>= (string-length a) 3) (string=? (substring a 0 3) "-- "))) arguments)])
-    (values (if files
-                (fold-right (lambda (name rest) (if (string=? name "") rest (cons name rest))) '()
-                            (%split (substring files 3 (string-length files)) #\,))
-                '())
-            (remp (lambda (a) (eq? a files)) arguments))))
 
 (define (%split s c)
   (let loop ([start 0] [i 0])
@@ -244,7 +224,7 @@
 (define (%with-files spec files) (%make-spec (%spec-kind spec) (%spec-range spec) files (%spec-tag spec)))
 
 (define (%show-from-menu! spec arguments)
-  (let-values ([(files arguments) (%files-of arguments)])
+  (let-values ([(files arguments) (git-mode:arguments-files arguments)])
     (%show-selected! (git-mode:current-repository) (%with-files spec files) arguments)))
 
 (define (%check-arguments who arguments)
@@ -290,14 +270,13 @@
            (and s (if (memq (ui:section-type s) '(commit branch tag)) (ui:section-value s) (up (ui:section-parent s b))))))))
 
 (define (%commit-name repository revision)
-  (guard (c [(git:failed-condition? c) (error 'git-diff:show-commit (string-append revision " cannot be dereferenced as a commit"))])
-    (let ([out (utf8->string (git:query repository (list "rev-parse" "--verify" "-q" (string-append revision "^{commit}"))))])
-      (substring out 0 (fxmax 0 (fx- (string-length out) 1))))))
+  (or (git:resolve-commit repository revision)
+      (error 'git-diff:show-commit (string-append revision " cannot be dereferenced as a commit"))))
 
 (define (%commit-buffer repository)
   (let ([b (git-mode:buffer repository "git-revision" revision-mode %refresh-revision!)])
     (buffers:with-buffer b
-      (%set-local! git-mode:side %side-in-revision diff-sections:source (%revision-source b)))
+      (%set-local! git-mode:side %side-in-revision diff-sections:source (%revision-source b) git-mode:value-name %value))
     b))
 
 (define (%side-in-revision section view)
@@ -305,7 +284,7 @@
 
 (define (%revision-source b)
   (lambda (container external files)
-    (let-values ([(repository commit arguments) (buffers:with-buffer b (values (git-mode:repository) (%spec-of) (git:diff-arguments)))])
+    (let-values ([(repository commit arguments) (buffers:with-buffer b (values (git-mode:repository) (git-mode:value) (git:diff-arguments)))])
       (git:show-with repository (%spec-range commit) arguments external files))))
 
 (define show-revision
@@ -321,10 +300,7 @@
      (let* ([commit (%commit-spec (%commit-name repository revision) files (and (git:tag-details repository revision) revision))]
             [made? (not (git-mode:unlocked-buffer repository revision-mode))]
             [b (%commit-buffer repository)])
-       (%change! b made?
-         (lambda ()
-           (%put-on-history! b commit)
-           (%set-local! %spec-of commit git:diff-arguments arguments)))
+       (%show-in! b made? commit arguments)
        (for-each (lambda (v) (views:set-point! v 0)) (views:showing b))
        b)]))
 
@@ -333,7 +309,7 @@
                                       [arguments (transient:arguments menu)])
   "Shows the commit buffer of REVISION, by default the commit at point, in another view, and selects it."
   (%check-arguments 'git-diff:show-commit arguments)
-  (let-values ([(files arguments) (%files-of arguments)])
+  (let-values ([(files arguments) (git-mode:arguments-files arguments)])
     (let ([b (show-revision (git-mode:current-repository) revision arguments files)])
       (layout:select! (layout:display-buffer b)))))
 
@@ -350,7 +326,7 @@
          [revision (or (%revision-at v) (%read-revision "Show commit: "))]
          [name (%commit-name repository revision)]
          [existing (let ([b (git-mode:unlocked-buffer repository revision-mode)])
-                     (and b (pair? (views:showing b)) (equal? (%spec-range (buffers:with-buffer b (%spec-of))) name) b))])
+                     (and b (pair? (views:showing b)) (equal? (%spec-range (buffers:with-buffer b (git-mode:value))) name) b))])
     (if existing
         (let ([v (car (views:showing existing))])
           (guard (c [(views:scroll-limit? c)
@@ -416,7 +392,7 @@
        (layout:select! (layout:display-buffer b))
        #t]
       [(eq? (modes:major-mode b) mode)
-       (%show-selected! (git-mode:current-repository) (buffers:with-buffer b (%spec-of)) (git:diff-arguments))
+       (%show-selected! (git-mode:current-repository) (buffers:with-buffer b (git-mode:value)) (git:diff-arguments))
        #t]
       [else #f])))
 
@@ -499,53 +475,20 @@
 
 (transient:define-menu jump-menu "Jumping within a commit buffer." (title "Jump to"))
 
-(define (%step! who from to empty)
-  (let* ([b (buffers:current)] [items (buffers:with-buffer b (from))])
-    (when (null? items)
-      (error who empty))
-    (%change! b #f
-      (lambda ()
-        (let ([now (%spec-of)])
-          (if (eq? from %back)
-              (%set-local! %back (cdr items) %forward (cons now (%forward)))
-              (%set-local! %forward (cdr items) %back (cons now (%back))))
-          (%set-local! %spec-of (car items)))))))
-
-(commands:define-command (back)
-  "Shows the diff the buffer showed before this one."
-  (%step! 'git-diff:back %back %forward "No previous diff"))
-
-(commands:define-command (forward)
-  "Shows the diff the buffer showed after this one."
-  (%step! 'git-diff:forward %forward %back "No next diff"))
-
-(ui:define-button back-button back)
-
-(ui:define-button forward-button forward)
-
-(define (%history-buttons b)
-  (let ([back? (pair? (buffers:with-buffer b (%back)))] [forward? (pair? (buffers:with-buffer b (%forward)))])
-    (if (or back? forward?)
-        (list (apply %line '()
-                     (append (if back? (list (back-button '() "back")) '())
-                             (if (and back? forward?) '(" ") '())
-                             (if forward? (list (forward-button '() "forward")) '())
-                             '("\n"))))
-        '())))
-
 (define (%refresh-revision! b)
   (buffers:with-buffer b
-    (let* ([repository (git-mode:repository)] [revision (%spec-range (%spec-of))] [limit (%spec-files (%spec-of))]
+    (let* ([repository (git-mode:repository)] [revision (%spec-range (git-mode:value))] [limit (%spec-files (git-mode:value))]
            [arguments (git:diff-arguments)]
            [details (git:commit-details repository revision)] [files (git:show repository revision arguments limit)]
+           [facts (git-mode:buffer-ref-facts b)]
            [root (document:token (buffers:document b) 0)]
            [contents (lambda (related)
-                       (append (%tag-section repository (%spec-tag (%spec-of)))
-                               (list (%headers-section details related) (%line '() "\n") (%message-section details) (%line '() "\n"))
+                       (append (%tag-section repository (%spec-tag (git-mode:value)))
+                               (list (%headers-section details related facts) (%line '() "\n") (%message-section details) (%line '() "\n"))
                                (%diffstat files revision)
                                (%file-sections files revision)
                                (apply append (map (lambda (entry) (entry revision)) (hooks:entries revision-sections)))
-                               (%history-buttons b)))])
+                               (git-mode:history-links b)))])
       (let ([first (contents #f)])
         (%set-local! git-mode:files limit)
         (buffers:reconcile! b root first))
@@ -563,9 +506,10 @@
 
 (define (%padded word) (string-append word (make-string (fxmax 1 (fx- 12 (string-length word))) #\space)))
 
-(define (%headers-section details related)
+(define (%headers-section details related facts)
   (apply ui:section '((type . headers) (value . #f))
-         (append (apply append (map (lambda (r) (list r " ")) (git:details-refs details))) (list (git:details-name details)))
+         (append (apply append (map (lambda (label) (list label " ")) (git-mode:ref-labels facts (git:details-refs details))))
+                 (list (git:details-name details)))
          (append
            (map (lambda (h)
                   (let-values ([(name value) (case h
@@ -613,23 +557,19 @@
     (apply ui:section '((type . message) (value . #f)) (car lines) (cdr lines))))
 
 (define (%refresh-with! files arguments)
-  (%change! (buffers:current) #f
-    (lambda ()
-      (let ([spec (%spec-of)])
-        (when (and spec (pair? files))
-          (%set-local! %spec-of (%with-files spec files))))
-      (%set-local! git:diff-arguments arguments))))
+  (let ([spec (git-mode:value)])
+    (%change-in-place! (buffers:current) (if (and spec (pair? files)) (%with-files spec files) spec) arguments)))
 
 (commands:define-command (refresh [arguments (transient:arguments arguments-menu)])
   "Sets the buffer's diff arguments to ARGUMENTS and rebuilds it; a -- FILES among them limits a diff or commit buffer to those files."
   (%check-arguments 'git-diff:refresh arguments)
-  (let-values ([(files arguments) (%files-of arguments)])
+  (let-values ([(files arguments) (git-mode:arguments-files arguments)])
     (%refresh-with! files arguments)))
 
 (commands:define-command (set-and-refresh [arguments (transient:arguments arguments-menu)])
   "As git-diff:refresh, and sets git:diff-arguments for the session once git accepts them."
   (%check-arguments 'git-diff:set-and-refresh arguments)
-  (let-values ([(files arguments) (%files-of arguments)])
+  (let-values ([(files arguments) (git-mode:arguments-files arguments)])
     (%refresh-with! files arguments)
     (call-as-owner %self (lambda () (options:set! git:diff-arguments arguments)))))
 
@@ -652,26 +592,6 @@
       [else (%spec-range spec)])
     (if (null? (%spec-files spec)) "" (fold-left (lambda (value file) (string-append value " " file)) " --" (%spec-files spec)))))
 
-(define (%locked-to repository major-mode spec)
-  (find (lambda (o) (and (eq? (modes:major-mode o) major-mode) (buffers:with-buffer o (git-mode:locked?))
-                         (let ([shown (buffers:with-buffer o (%spec-of))]) (and shown (spec=? shown spec)))))
-        (git-mode:repository-buffers repository)))
-
-(commands:define-command (toggle-lock)
-  "Locks the buffer to what it shows, so the next diff command of its kind makes another buffer; in a locked buffer, unlocks it. When another buffer already shows it so, shows that one and kills this one."
-  (let* ([b (buffers:current)] [repository (git-mode:current-repository)] [spec (%spec-of)])
-    (unless (modes:derived? (modes:major-mode b) mode)
-      (error 'git-diff:toggle-lock "Not a diff or commit buffer"))
-    (let* ([locking? (not (git-mode:locked?))]
-           [other (if locking?
-                      (%locked-to repository (modes:major-mode b) spec)
-                      (git-mode:unlocked-buffer repository (modes:major-mode b)))])
-      (cond
-        [other (layout:switch-to-buffer other) (buffers:kill! b)]
-        [else
-         (buffers:rename! b (git-mode:buffer-name b (and locking? (%value spec))))
-         (%set-local! git-mode:locked? locking?)]))))
-
 (commands:define-command (toggle-diffstat)
   "Shows or hides the buffer's diffstat."
   (%set-local! diffstat? (not (diffstat?)))
@@ -683,7 +603,7 @@
   (git-mode:refresh-buffer (buffers:current)))
 
 (define (%diff-spec who)
-  (let ([spec (%spec-of)])
+  (let ([spec (git-mode:value)])
     (unless spec
       (error who "Not in a diff buffer"))
     spec))
@@ -694,8 +614,8 @@
   "Drops the buffer's -- files, or brings them back."
   (let ([spec (%diff-spec 'git-diff:toggle-file-filter)])
     (if (pair? (%spec-files spec))
-        (%set-local! %dropped-files (%spec-files spec) %spec-of (%with-files spec '()))
-        (%set-local! %spec-of (%with-files spec (%dropped-files)) %dropped-files '()))
+        (begin (%set-local! %dropped-files (%spec-files spec)) (git-mode:set-value! (buffers:current) (%with-files spec '())))
+        (begin (git-mode:set-value! (buffers:current) (%with-files spec (%dropped-files))) (%set-local! %dropped-files '())))
     (git-mode:refresh-buffer (buffers:current))))
 
 (define (%range-sides who spec message)
@@ -708,15 +628,13 @@
   "Turns A..B into A...B, and back."
   (let ([spec (%diff-spec 'git-diff:switch-range-type)])
     (let-values ([(a n b) (%range-sides 'git-diff:switch-range-type spec "No range to change")])
-      (%change! (buffers:current) #f
-        (lambda () (%set-local! %spec-of (range-spec (string-append a (if (= n 2) "..." "..") b) (%spec-files spec))))))))
+      (%change-in-place! (buffers:current) (range-spec (string-append a (if (= n 2) "..." "..") b) (%spec-files spec)) (git:diff-arguments)))))
 
 (commands:define-command (flip)
   "Turns A..B into B..A."
   (let ([spec (%diff-spec 'git-diff:flip)])
     (let-values ([(a n b) (%range-sides 'git-diff:flip spec "No range to swap")])
-      (%change! (buffers:current) #f
-        (lambda () (%set-local! %spec-of (range-spec (string-append b (if (= n 2) ".." "...") a) (%spec-files spec))))))))
+      (%change-in-place! (buffers:current) (range-spec (string-append b (if (= n 2) ".." "...") a) (%spec-files spec)) (git:diff-arguments)))))
 
 (define (%argument-entries)
   (list
@@ -754,8 +672,8 @@
   (let ([b (views:buffer view)])
     (and b (buffers:live? b)
          (cond
-           [(eq? (modes:major-mode b) mode) (let ([spec (buffers:with-buffer b (%spec-of))]) (and spec (description spec)))]
-           [(eq? (modes:major-mode b) revision-mode) (%value (buffers:with-buffer b (%spec-of)))]
+           [(eq? (modes:major-mode b) mode) (let ([spec (buffers:with-buffer b (git-mode:value))]) (and spec (description spec)))]
+           [(eq? (modes:major-mode b) revision-mode) (%value (buffers:with-buffer b (git-mode:value)))]
            [else #f]))))
 
 (status-line:define-segment heading (show %show-description))
@@ -777,7 +695,7 @@
   (transient:command "L" "layout" read-layout)
   (transient:command "F" "file filter" toggle-file-filter))
 (transient:add-computed! arguments-menu "Toggle"
-  (lambda () (if (memq (modes:major-mode (buffers:current)) (list mode revision-mode)) (list (transient:command "b" "buffer lock" toggle-lock)) '())))
+  (lambda () (if (memq (modes:major-mode (buffers:current)) (list mode revision-mode)) (list (transient:command "b" "buffer lock" git-mode:toggle-lock)) '())))
 (transient:add-computed! arguments-menu "Do"
   (lambda ()
     (if (eq? (modes:major-mode (buffers:current)) mode)
@@ -801,8 +719,8 @@
 (keys:bind! keymap "S-SPC" views:scroll-down)
 (keys:bind! keymap "DEL" views:scroll-down)
 (keys:bind! keymap "j" jump)
-(keys:bind! keymap "C-c C-b" back)
-(keys:bind! keymap "C-c C-f" forward)
+(keys:bind! keymap "C-c C-b" git-mode:back)
+(keys:bind! keymap "C-c C-f" git-mode:forward)
 (keys:remap! git-mode:commit-section-keys git-mode:visit-thing visit-commit)
 (keys:remap! git-mode:branch-section-keys git-mode:visit-thing visit-commit)
 (keys:remap! git-mode:tag-section-keys git-mode:visit-thing visit-commit)
@@ -816,3 +734,9 @@
 (tables:set! dwim-targets 'branch %branch-diff)
 (tables:set! status-line:segments heading (status-line:left 55))
 (tables:set! web:stylesheets 'git-diff "git-diff/git-diff.css")
+;; A spec is a buffer's git-mode:value, which a buffer's history and its
+;; lock compare with equal?.
+(record-type-equal-procedure (record-type-descriptor %spec)
+  (lambda (a b equal?) (equal? (%spec-fields a) (%spec-fields b))))
+(record-type-hash-procedure (record-type-descriptor %spec)
+  (lambda (spec hash) (hash (%spec-fields spec))))

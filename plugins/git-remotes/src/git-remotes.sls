@@ -388,9 +388,7 @@
   (%split-commas (ask:line (string-append "remote." %menu-remote "." key ": ") (%joined (%remote-values key)))))
 
 ;; git remote set-url --delete takes an extended regular expression.
-(define (%exact-pattern s)
-  (let ([quoted (fold-right (lambda (c acc) (if (memv c (string->list ".[]\\()*+?{}|^$")) (cons* #\\ c acc) (cons c acc))) '() (string->list s))])
-    (string-append "^" (list->string quoted) "$")))
+(define (%exact-pattern s) (string-append "^" (git:quote-pattern s) "$"))
 
 (define (%set-urls! key push?)
   (let* ([repository (git-mode:current-repository)] [remote %menu-remote] [old (%remote-values key)] [new (%read-values key)])

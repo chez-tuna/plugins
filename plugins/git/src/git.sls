@@ -43,7 +43,27 @@
 
 (define-record-type (%commit %make-commit commit?)
   (sealed #t)
-  (fields name short-name refs subject))
+  (fields name short-name refs subject parents author author-time committer committer-time signature))
+
+(define-record-type (%log-entry %make-log-entry log-entry?)
+  (sealed #t)
+  (fields commit header files))
+
+(define-record-type (%reflog-entry %make-reflog-entry reflog-entry?)
+  (sealed #t)
+  (fields name author time index subject))
+
+(define-record-type (%cherry %make-cherry cherry?)
+  (sealed #t)
+  (fields equivalent? name subject author time))
+
+(define-record-type (%stash %make-stash stash?)
+  (sealed #t)
+  (fields name subject time))
+
+(define-record-type (%ref-facts %make-ref-facts ref-facts?)
+  (sealed #t)
+  (fields targets upstreams push-branches symbolic tags current))
 
 (define-record-type (%details %make-details details?)
   (sealed #t)
@@ -57,11 +77,11 @@
 
 (define-record-type (%branch %make-branch branch?)
   (sealed #t)
-  (fields name full-name current? upstream gone? ahead behind subject symbolic?))
+  (fields name full-name current? upstream gone? ahead behind subject symbolic? committer committer-time))
 
 (define-record-type (%tag %make-tag tag?)
   (sealed #t)
-  (fields name subject annotated?))
+  (fields name subject annotated? committer committer-time))
 
 (define-record-type (%tag-details %make-tag-details tag-details?)
   (sealed #t)
@@ -76,7 +96,8 @@
 (module %internals
   (check-repository check-arguments check-paths check-start-options repository-vector call-git logged-command start-command
    failure-condition summary-of output-of bytes-join split-bytes lines text with-slash
-   status-of untracked-of commits-of refs-of starts-with? first-commit? paths-input stop-command! state-of log-of)
+   status-of untracked-of commit-format commit-of commits-of refs-of words starts-with? first-commit? paths-input stop-command!
+   state-of log-of call-git-with log-failed!)
 
   (define (repository-vector root git-folder) (vector 'git-repository root git-folder))
 
@@ -169,9 +190,11 @@
   ;; Queries take no optional lock, such as the one git status takes to
   ;; refresh the index, so a command running beside one never finds the
   ;; index locked.
-  (define (call-git root arguments input)
+  (define (call-git root arguments input) (call-git-with root (global-arguments) arguments input))
+
+  (define (call-git-with root globals arguments input)
     (let-values ([(status out err)
-                  (processes:run (program) (append '("--no-optional-locks") (global-arguments) arguments) input
+                  (processes:run (program) (append '("--no-optional-locks") globals arguments) input
                     (processes:options [directory root] [environment (environment)] [separate-stderr #t]))])
       (values status out err)))
 
@@ -190,6 +213,12 @@
       (state-log-set! state (if (fx> extra 0) (list-tail log extra) log))))
 
   (define (updated command) (command-updated (%command-repository command) command))
+
+  ;; A failed read a buffer shows goes in the log, as a command does, so
+  ;; its whole output can be read there.
+  (define (log-failed! command)
+    (log! (state-of (%command-repository command)) command)
+    (updated command))
 
   (define (start-next! state)
     (when (and (not (state-running state)) (pair? (state-queue state)))
@@ -340,18 +369,35 @@
   (define (untracked-of output)
     (list-sort bytes<? (split-bytes output 0)))
 
+  (define commit-format "%H%x00%h%x00%D%x00%P%x00%aN%x00%at%x00%cN%x00%ct%x00%G?%x00%s")
+
+  (define (words s)
+    (let loop ([i 0] [start 0] [acc '()])
+      (cond
+        [(fx= i (string-length s)) (reverse (if (fx< start i) (cons (substring s start i) acc) acc))]
+        [(char=? (string-ref s i) #\space) (loop (fx+ i 1) (fx+ i 1) (if (fx< start i) (cons (substring s start i) acc) acc))]
+        [else (loop (fx+ i 1) start acc)])))
+
+  (define (commit-of fields)
+    (let ([field (lambda (i) (if (fx< i (length fields)) (text (list-ref fields i)) ""))])
+      (%make-commit (field 0) (field 1) (refs-of (field 2)) (field 9) (words (field 3)) (field 4)
+                    (or (string->number (field 5)) 0) (field 6) (or (string->number (field 7)) 0)
+                    (let ([g (field 8)]) (and (not (string=? g "")) (string-ref g 0))))))
+
   (define (commits-of output)
-    (map (lambda (line)
-           (let ([fields (split-bytes (string->utf8 line) 0)])
-             (%make-commit (text (list-ref fields 0)) (text (list-ref fields 1))
-                           (refs-of (if (fx> (length fields) 2) (text (list-ref fields 2)) ""))
-                           (if (fx> (length fields) 3) (text (list-ref fields 3)) ""))))
+    (map (lambda (line) (commit-of (split-bytes (string->utf8 line) 0)))
          (filter (lambda (l) (not (string=? l ""))) (lines output))))
 
+  ;; Decorations are read with --decorate=full, so every name is a full
+  ;; ref, and HEAD alone is a detached HEAD.
   (define (refs-of decoration)
     (let loop ([i 0] [start 0] [acc '()])
       (define (piece) (substring decoration start i))
-      (define (ref s) (if (starts-with? s "HEAD -> ") (substring s 8 (string-length s)) s))
+      (define (ref s)
+        (cond
+          [(starts-with? s "HEAD -> ") (substring s 8 (string-length s))]
+          [(starts-with? s "tag: ") (substring s 5 (string-length s))]
+          [else s]))
       (cond
         [(fx= i (string-length decoration))
          (reverse (if (fx= start i) acc (cons (ref (piece)) acc)))]
@@ -629,7 +675,7 @@
 (define (commit-details repository revision)
   (check-repository 'git:commit-details repository)
   (%check-revision 'git:commit-details revision)
-  (let* ([fields (split-bytes (query repository (list "show" "-s" "--format=%H%x00%h%x00%D%x00%an <%ae>%x00%ad%x00%cn <%ce>%x00%cd%x00%P%x00%B"
+  (let* ([fields (split-bytes (query repository (list "show" "-s" "--decorate=full" "--format=%H%x00%h%x00%D%x00%an <%ae>%x00%ad%x00%cn <%ce>%x00%cd%x00%P%x00%B"
                                                        revision "--"))
                               0)]
          [field (lambda (i) (if (fx< i (length fields)) (text (list-ref fields i)) ""))]
@@ -641,7 +687,8 @@
     (%make-details (field 0) (field 1) (refs-of (field 2)) (field 3) (field 4) (field 5) (field 6)
                    (if (null? parents)
                        '()
-                       (commits-of (query repository (append '("log" "--no-walk=unsorted" "--format=%H%x00%h%x00%D%x00%s") parents '("--")))))
+                       (commits-of (query repository (append (list "log" "--no-walk=unsorted" "--decorate=full" (string-append "--format=" (%without-signature commit-format)))
+                                                             parents '("--")))))
                    (%without-final-newlines (field 8)))))
 
 (define (%related-branches repository relation revision remote?)
@@ -701,9 +748,17 @@
     (assertion-violation 'git:commits "not a positive count or #f" count))
   (commits-of
     (query repository
-           (append '("log" "--format=%H%x00%h%x00%D%x00%s")
+           (append (list "log" "--decorate=full" (string-append "--format=" (%without-signature commit-format)))
                    (if count (list "-n" (number->string count)) '())
                    (list range "--")))))
+
+;; %G? asks gpg about every commit, so only a caller that shows
+;; signatures reads it.
+(define (%without-signature format)
+  (let loop ([i 0])
+    (if (string=? (substring format i (fx+ i 3)) "%G?")
+        (string-append (substring format 0 i) (substring format (fx+ i 3) (string-length format)))
+        (loop (fx+ i 1)))))
 
 (define (commit-name commit)
   ((%checked 'git:commit-name commit? "not a commit" %commit-name) commit))
@@ -713,6 +768,24 @@
 
 (define (commit-subject commit)
   ((%checked 'git:commit-subject commit? "not a commit" %commit-subject) commit))
+
+(define (commit-parents commit)
+  ((%checked 'git:commit-parents commit? "not a commit" %commit-parents) commit))
+
+(define (commit-author commit)
+  ((%checked 'git:commit-author commit? "not a commit" %commit-author) commit))
+
+(define (commit-author-time commit)
+  ((%checked 'git:commit-author-time commit? "not a commit" %commit-author-time) commit))
+
+(define (commit-committer commit)
+  ((%checked 'git:commit-committer commit? "not a commit" %commit-committer) commit))
+
+(define (commit-committer-time commit)
+  ((%checked 'git:commit-committer-time commit? "not a commit" %commit-committer-time) commit))
+
+(define (commit-signature commit)
+  ((%checked 'git:commit-signature commit? "not a commit" %commit-signature) commit))
 
 (define (commit-refs commit)
   ((%checked 'git:commit-refs commit? "not a commit" %commit-refs) commit))
@@ -747,9 +820,16 @@
 (define (stashes repository)
   (check-repository 'git:stashes repository)
   (map (lambda (line)
-         (let ([fields (split-bytes (string->utf8 line) 0)])
-           (cons (text (car fields)) (if (pair? (cdr fields)) (text (cadr fields)) ""))))
-       (filter (lambda (l) (not (string=? l ""))) (lines (query repository '("stash" "list" "--format=%gd%x00%gs"))))))
+         (let* ([fields (map text (split-bytes (string->utf8 line) 0))]
+                [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))])
+           (%make-stash (field 0) (field 2) (or (string->number (field 1)) 0))))
+       (filter (lambda (l) (not (string=? l ""))) (lines (query repository '("stash" "list" "--format=%gd%x00%at%x00%gs"))))))
+
+(define (stash-name stash) ((%checked 'git:stash-name stash? "not a stash" %stash-name) stash))
+
+(define (stash-subject stash) ((%checked 'git:stash-subject stash? "not a stash" %stash-subject) stash))
+
+(define (stash-time stash) ((%checked 'git:stash-time stash? "not a stash" %stash-time) stash))
 
 (define (stage repository paths)
   (check-repository 'git:stage repository)
@@ -918,10 +998,10 @@
                                   [(not (string=? symref "")) (%without-prefix symref "refs/remotes/")]
                                   [(string=? (field 2) "") #f]
                                   [else (field 2)])
-                                gone? ahead behind (field 5) (not (string=? symref ""))))))
+                                gone? ahead behind (field 7) (not (string=? symref "")) (field 5) (or (string->number (field 6)) 0)))))
             (filter (lambda (l) (not (string=? l "")))
                     (lines (query repository
-                                  (append '("for-each-ref" "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(symref)%00%(subject)")
+                                  (append '("for-each-ref" "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(symref)%00%(committername)%00%(committerdate:unix)%00%(subject)")
                                           arguments (list namespace)))))))]))
 
 (define (branch-name branch) ((%checked 'git:branch-name branch? "not a branch" %branch-name) branch))
@@ -942,19 +1022,28 @@
 
 (define (branch-symbolic? branch) ((%checked 'git:branch-symbolic? branch? "not a branch" %branch-symbolic?) branch))
 
+(define (branch-committer branch) ((%checked 'git:branch-committer branch? "not a branch" %branch-committer) branch))
+
+(define (branch-committer-time branch) ((%checked 'git:branch-committer-time branch? "not a branch" %branch-committer-time) branch))
+
 (define (tags repository)
   (check-repository 'git:tags repository)
   (map (lambda (line)
-         (let ([fields (map text (split-bytes (string->utf8 line) 0))])
-           (%make-tag (car fields) (if (fx> (length fields) 2) (list-ref fields 2) "") (string=? (cadr fields) "tag"))))
+         (let* ([fields (map text (split-bytes (string->utf8 line) 0))]
+                [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))])
+           (%make-tag (field 0) (field 4) (string=? (field 1) "tag") (field 2) (or (string->number (field 3)) 0))))
        (filter (lambda (l) (not (string=? l "")))
-               (lines (query repository '("for-each-ref" "--format=%(refname:strip=2)%00%(objecttype)%00%(contents:subject)" "refs/tags"))))))
+               (lines (query repository '("for-each-ref" "--format=%(refname:strip=2)%00%(objecttype)%00%(*committername)%(committername)%00%(*committerdate:unix)%(committerdate:unix)%00%(contents:subject)" "refs/tags"))))))
 
 (define (tag-name tag) ((%checked 'git:tag-name tag? "not a tag" %tag-name) tag))
 
 (define (tag-subject tag) ((%checked 'git:tag-subject tag? "not a tag" %tag-subject) tag))
 
 (define (tag-annotated? tag) ((%checked 'git:tag-annotated? tag? "not a tag" %tag-annotated?) tag))
+
+(define (tag-committer tag) ((%checked 'git:tag-committer tag? "not a tag" %tag-committer) tag))
+
+(define (tag-committer-time tag) ((%checked 'git:tag-committer-time tag? "not a tag" %tag-committer-time) tag))
 
 (define (tag-details repository tag)
   (check-repository 'git:tag-details repository)
@@ -971,6 +1060,16 @@
 (define (tag-details-date details) ((%checked 'git:tag-details-date tag-details? "not a tag's details" %tag-details-date) details))
 
 (define (tag-details-message details) ((%checked 'git:tag-details-message tag-details? "not a tag's details" %tag-details-message) details))
+
+;; Read from the HEAD file, so a menu can be drawn for the current
+;; branch at once, without a git run a key typed meanwhile would overtake.
+(define (head-branch repository)
+  (check-repository 'git:head-branch repository)
+  (let ([file (string-append (vector-ref repository 2) "HEAD")])
+    (and (file-exists? file)
+         (let ([line (call-with-input-file file get-line)])
+           (and (string? line) (starts-with? line "ref: refs/heads/")
+                (substring line 16 (string-length line)))))))
 
 (define (previous-branch repository)
   (check-repository 'git:previous-branch repository)
@@ -1058,6 +1157,22 @@
 
 (define (%line-of bytes) (let ([ls (lines bytes)]) (if (pair? ls) (car ls) "")))
 
+(define (quote-pattern s)
+  (%check-string 'git:quote-pattern s)
+  (list->string (fold-right (lambda (c acc) (if (memv c (string->list ".[]\\()*+?{}|^$")) (cons* #\\ c acc) (cons c acc))) '() (string->list s))))
+
+(define (resolve-commit repository revision)
+  (check-repository 'git:resolve-commit repository)
+  (%check-revision 'git:resolve-commit revision)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) (list "rev-parse" "--verify" "-q" (string-append revision "^{commit}")) #f)])
+    (and (eqv? status 0) (%line-of out))))
+
+(define (summary repository revision)
+  (check-repository 'git:summary repository)
+  (%check-revision 'git:summary revision)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) (list "log" "-1" "--format=%s" revision "--") #f)])
+    (and (eqv? status 0) (%line-of out))))
+
 (define (%commit-tree repository message tree parents options)
   (%line-of (run repository (append '("commit-tree" "--no-gpg-sign" "-m") (list message)
                                     (fold-right (lambda (p acc) (cons* "-p" p acc)) '() parents)
@@ -1117,3 +1232,264 @@
                (if (eqv? status 0) (%line-of out) ""))])
     (run repository (list "update-ref" "--create-reflog" "-m" message "refs/stash" commit old))
     (void)))
+
+(define (%check-strings who v)
+  (unless (and (list? v) (for-all string? v))
+    (assertion-violation who "not a list of strings" v)))
+
+(define (%query-with-globals repository globals arguments input)
+  (let-values ([(status out err) (call-git-with (vector-ref repository 1) globals arguments input)])
+    (if (eqv? status 0)
+        out
+        (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f))))))
+
+;; git's apply shadows Scheme's here.
+(define (%lines-input names)
+  (string->utf8 (fold-right (lambda (n acc) (string-append n "\n" acc)) "" names)))
+
+(define (%index-of bytes byte from)
+  (let loop ([i from])
+    (cond
+      [(fx= i (bytevector-length bytes)) #f]
+      [(fx= (bytevector-u8-ref bytes i) byte) i]
+      [else (loop (fx+ i 1))])))
+
+(define (%sub-bytes bytes start end)
+  (let ([b (make-bytevector (fx- end start))])
+    (bytevector-copy! bytes start b 0 (fx- end start))
+    b))
+
+;; Each entry starts with a record separator at the start of a line and
+;; its fields end at a unit separator: no line of a patch or a diffstat
+;; starts with the one, and a subject holds neither.
+(define (%log-records output)
+  (let ([n (bytevector-length output)])
+    (let loop ([i 0] [starts '()])
+      (cond
+        [(fx= i n)
+         (let loop ([starts (reverse starts)] [acc '()])
+           (if (null? starts)
+               (reverse acc)
+               (loop (cdr starts)
+                     (cons (%sub-bytes output (fx+ (car starts) 1) (if (pair? (cdr starts)) (cadr starts) n)) acc))))]
+        [(and (fx= (bytevector-u8-ref output i) #x1e) (or (fx= i 0) (fx= (bytevector-u8-ref output (fx- i 1)) 10)))
+         (loop (fx+ i 1) (cons i starts))]
+        [else (loop (fx+ i 1) starts)]))))
+
+;; A commit with no change, as a merge's, has no diff after its fields.
+(define (%diff-files bytes)
+  (let loop ([i 0])
+    (cond
+      [(fx= i (bytevector-length bytes)) '()]
+      [(fx= (bytevector-u8-ref bytes i) 10) (loop (fx+ i 1))]
+      [else (diff:parse (%sub-bytes bytes i (bytevector-length bytes)))])))
+
+(define (log repository revisions arguments files)
+  (check-repository 'git:log repository)
+  (%check-strings 'git:log revisions)
+  (%check-strings 'git:log arguments)
+  (%check-strings 'git:log files)
+  (let* ([header (find (lambda (a) (starts-with? a "++header=")) arguments)]
+         [signature? (member "++signature" arguments)]
+         [diffs? (or (member "--patch" arguments) (member "-p" arguments) (member "--stat" arguments))]
+         [follow? (member "--follow" arguments)]
+         [own (remp (lambda (a) (or (eq? a header) (member a '("++signature" "--patch" "-p" "--stat")))) arguments)]
+         [format-argument (string-append "--format=%x1e" (if signature? commit-format (%without-signature commit-format))
+                                (if header (string-append "%x00" (substring header 9 (string-length header))) "")
+                                "%x1f")]
+         [output (guard (c [(failed-condition? c) (log-failed! (failure-command c)) (raise c)])
+                   (%query-with-globals repository (remove "--literal-pathspecs" (global-arguments))
+                     (append (list "log" format-argument)
+                             (if (and (pair? files) (not follow?)) '("--parents") '())
+                             (if diffs? '("-p" "--no-ext-diff" "--no-textconv") '())
+                             own revisions '("--") files)
+                     #f))])
+    (map (lambda (record)
+           (let* ([end (or (%index-of record #x1f 0) (bytevector-length record))]
+                  [fields (split-bytes (%sub-bytes record 0 end) 0)]
+                  [after (if (fx< end (bytevector-length record)) (%sub-bytes record (fx+ end 1) (bytevector-length record)) #vu8())])
+             (%make-log-entry (commit-of (if (fx> (length fields) 10) (list-head fields 10) fields))
+                              (and header (%without-final-newlines (if (fx> (length fields) 10) (text (list-ref fields 10)) "")))
+                              (and diffs? (%diff-files after)))))
+         (%log-records output))))
+
+(define (log-entry-commit entry) ((%checked 'git:log-entry-commit log-entry? "not a log entry" %log-entry-commit) entry))
+
+(define (log-entry-header entry) ((%checked 'git:log-entry-header log-entry? "not a log entry" %log-entry-header) entry))
+
+(define (log-entry-files entry) ((%checked 'git:log-entry-files log-entry? "not a log entry" %log-entry-files) entry))
+
+(define (real-parents repository names)
+  (check-repository 'git:real-parents repository)
+  (%check-strings 'git:real-parents names)
+  (let ([table (make-hashtable string-hash string=?)])
+    (unless (null? names)
+      (for-each
+        (lambda (line)
+          (let ([fields (map text (split-bytes (string->utf8 line) 0))])
+            (hashtable-set! table (car fields) (if (pair? (cdr fields)) (words (cadr fields)) '()))))
+        (output-lines (query repository '("log" "--no-walk=unsorted" "--stdin" "--format=%H%x00%P")
+                             (%lines-input names)))))
+    table))
+
+(define (ref-facts repository)
+  (check-repository 'git:ref-facts repository)
+  (let ([targets (make-hashtable string-hash string=?)] [upstreams (make-hashtable string-hash string=?)]
+        [symbolic (make-hashtable string-hash string=?)] [push-branches (make-hashtable string-hash string=?)]
+        [current #f] [tag-names '()])
+    (for-each
+      (lambda (line)
+        (let* ([fields (map text (split-bytes (string->utf8 line) 0))]
+               [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))]
+               [ref (field 0)])
+          (hashtable-set! targets ref (field 3))
+          (unless (string=? (field 1) "") (hashtable-set! upstreams ref (field 1)))
+          (unless (string=? (field 2) "") (hashtable-set! symbolic ref (field 2)))
+          (when (string=? (field 4) "*") (set! current ref))
+          (when (starts-with? ref "refs/tags/") (set! tag-names (cons (%without-prefix ref "refs/tags/") tag-names)))))
+      (output-lines (query repository '("for-each-ref" "--format=%(refname)%00%(upstream)%00%(symref)%00%(objectname)%00%(HEAD)"))))
+    ;; git's own @{push} is the upstream when no push remote is set,
+    ;; which Magit does not count as a push branch.
+    (let-values ([(status out err)
+                  (call-git (vector-ref repository 1) '("config" "-z" "--get-regexp" "^(branch\\..*\\.pushremote|remote\\.pushdefault)$") #f)])
+      (let* ([pairs (map (lambda (entry)
+                           (let ([newline (%index-of entry 10 0)])
+                             (if newline
+                                 (cons (text (%sub-bytes entry 0 newline)) (text (%sub-bytes entry (fx+ newline 1) (bytevector-length entry))))
+                                 (cons (text entry) ""))))
+                         (if (eqv? status 0) (split-bytes out 0) '()))]
+             [default (cond [(assoc "remote.pushdefault" pairs) => cdr] [else #f])])
+        (vector-for-each
+          (lambda (ref)
+            (when (starts-with? ref "refs/heads/")
+              (let* ([name (%without-prefix ref "refs/heads/")]
+                     [own (cond [(assoc (string-append "branch." name ".pushremote") pairs) => cdr] [else #f])]
+                     [remote (or own default)])
+                (when remote
+                  (hashtable-set! push-branches ref (string-append "refs/remotes/" remote "/" name))))))
+          (hashtable-keys targets))))
+    (%make-ref-facts targets upstreams push-branches symbolic (reverse tag-names) current)))
+
+(define (ref-facts-target facts ref)
+  (unless (ref-facts? facts) (assertion-violation 'git:ref-facts-target "not ref facts" facts))
+  (hashtable-ref (%ref-facts-targets facts) ref #f))
+
+(define (ref-facts-upstream facts ref)
+  (unless (ref-facts? facts) (assertion-violation 'git:ref-facts-upstream "not ref facts" facts))
+  (hashtable-ref (%ref-facts-upstreams facts) ref #f))
+
+(define (ref-facts-push-branch facts ref)
+  (unless (ref-facts? facts) (assertion-violation 'git:ref-facts-push-branch "not ref facts" facts))
+  (hashtable-ref (%ref-facts-push-branches facts) ref #f))
+
+(define (ref-facts-symbolic-target facts ref)
+  (unless (ref-facts? facts) (assertion-violation 'git:ref-facts-symbolic-target "not ref facts" facts))
+  (hashtable-ref (%ref-facts-symbolic facts) ref #f))
+
+(define (ref-facts-tags facts) ((%checked 'git:ref-facts-tags ref-facts? "not ref facts" %ref-facts-tags) facts))
+
+(define (ref-facts-current facts) ((%checked 'git:ref-facts-current ref-facts? "not ref facts" %ref-facts-current) facts))
+
+(define (reflog repository ref limit)
+  (check-repository 'git:reflog repository)
+  (%check-string 'git:reflog ref)
+  (unless (and (fixnum? limit) (fx> limit 0))
+    (assertion-violation 'git:reflog "not a positive count" limit))
+  (let loop ([ls (output-lines (query repository (list "reflog" "show" "--format=%h%x00%aN%x00%gd%x00%gs" "--date=raw"
+                                                        (string-append "-n" (number->string limit)) ref "--")))]
+             [index 0] [acc '()])
+    (if (null? ls)
+        (reverse acc)
+        (let* ([fields (map text (split-bytes (string->utf8 (car ls)) 0))]
+               [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))]
+               [selector (field 2)]
+               [open (let find ([i 0]) (cond [(fx> (fx+ i 2) (string-length selector)) #f]
+                                             [(string=? (substring selector i (fx+ i 2)) "@{") (fx+ i 2)]
+                                             [else (find (fx+ i 1))]))]
+               [time (and open (string->number (car (words (substring selector open (string-length selector))))))])
+          ;; Pruning leaves an entry with no date.
+          (loop (cdr ls) (fx+ index 1)
+                (if time (cons (%make-reflog-entry (field 0) (field 1) time index (field 3)) acc) acc))))))
+
+(define (reflog-entry-name entry) ((%checked 'git:reflog-entry-name reflog-entry? "not a reflog entry" %reflog-entry-name) entry))
+
+(define (reflog-entry-author entry) ((%checked 'git:reflog-entry-author reflog-entry? "not a reflog entry" %reflog-entry-author) entry))
+
+(define (reflog-entry-time entry) ((%checked 'git:reflog-entry-time reflog-entry? "not a reflog entry" %reflog-entry-time) entry))
+
+(define (reflog-entry-index entry) ((%checked 'git:reflog-entry-index reflog-entry? "not a reflog entry" %reflog-entry-index) entry))
+
+(define (reflog-entry-subject entry) ((%checked 'git:reflog-entry-subject reflog-entry? "not a reflog entry" %reflog-entry-subject) entry))
+
+(define (cherries repository upstream head)
+  (check-repository 'git:cherries repository)
+  (%check-string 'git:cherries upstream)
+  (%check-string 'git:cherries head)
+  (let* ([rows (reverse
+                 (map (lambda (line)
+                        (let* ([space (%index-of (string->utf8 line) 32 2)]
+                               [name (substring line 2 (or space (string-length line)))])
+                          (list (char=? (string-ref line 0) #\-) name
+                                (if space (substring line (fx+ space 1) (string-length line)) ""))))
+                      (output-lines (query repository (list "cherry" "-v" "--abbrev" upstream head)))))]
+         [margins (if (null? rows)
+                      '()
+                      (output-lines (query repository '("log" "--no-walk=unsorted" "--stdin" "--format=%aN%x00%ct")
+                                           (%lines-input (map cadr rows)))))])
+    (map (lambda (row margin)
+           (let ([fields (map text (split-bytes (string->utf8 margin) 0))])
+             (%make-cherry (car row) (cadr row) (caddr row) (car fields)
+                           (or (and (pair? (cdr fields)) (string->number (cadr fields))) 0))))
+         rows margins)))
+
+(define (cherry-equivalent? cherry) ((%checked 'git:cherry-equivalent? cherry? "not a cherry" %cherry-equivalent?) cherry))
+
+(define (cherry-name cherry) ((%checked 'git:cherry-name cherry? "not a cherry" %cherry-name) cherry))
+
+(define (cherry-subject cherry) ((%checked 'git:cherry-subject cherry? "not a cherry" %cherry-subject) cherry))
+
+(define (cherry-author cherry) ((%checked 'git:cherry-author cherry? "not a cherry" %cherry-author) cherry))
+
+(define (cherry-time cherry) ((%checked 'git:cherry-time cherry? "not a cherry" %cherry-time) cherry))
+
+(define (%shortstat-counts line)
+  (let ([ws (words line)])
+    (define (before word)
+      (let loop ([ws ws])
+        (cond
+          [(or (null? ws) (null? (cdr ws))) 0]
+          [(starts-with? (cadr ws) word) (or (string->number (car ws)) 0)]
+          [else (loop (cdr ws))])))
+    (list (before "insertion") (before "deletion") (before "file"))))
+
+(define (shortstats repository names)
+  (check-repository 'git:shortstats repository)
+  (%check-strings 'git:shortstats names)
+  (let ([table (make-hashtable string-hash string=?)])
+    (unless (null? names)
+      (let loop ([ls (output-lines (query repository (append '("show" "--shortstat" "--format=%x1e%H") names)))] [name #f])
+        (unless (null? ls)
+          (let ([l (car ls)])
+            (cond
+              [(and (fx> (string-length l) 0) (char=? (string-ref l 0) #\x1e))
+               (let ([n (substring l 1 (string-length l))])
+                 (hashtable-set! table n '(0 0 0))
+                 (loop (cdr ls) n))]
+              [name (hashtable-set! table name (%shortstat-counts l)) (loop (cdr ls) name)]
+              [else (loop (cdr ls) name)])))))
+    table))
+
+(define (shortlog repository arguments revision)
+  (check-repository 'git:shortlog repository)
+  (%check-strings 'git:shortlog arguments)
+  (%check-string 'git:shortlog revision)
+  (utf8->string (query repository (append '("shortlog") arguments (list revision "--")))))
+
+(define (boundary repository revisions files)
+  (check-repository 'git:boundary repository)
+  (%check-strings 'git:boundary revisions)
+  (%check-strings 'git:boundary files)
+  (fold-right (lambda (line acc) (if (starts-with? line "-") (cons (substring line 1 (string-length line)) acc) acc))
+              '()
+              (output-lines (%query-with-globals repository (remove "--literal-pathspecs" (global-arguments))
+                              (append '("rev-list" "--boundary") revisions '("--") files) #f))))

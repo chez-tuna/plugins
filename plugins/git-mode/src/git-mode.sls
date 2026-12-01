@@ -1,6 +1,7 @@
 #!tuna
 (import (git) (diff) (diff-sections) (processes) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands)
-        (transient) (files) (browse-url) (web) (ask) (status-line) (program-requests) (askpass) (hooks) (options) (tables))
+        (transient) (files) (browse-url) (web) (haml) (ask) (status-line) (program-requests) (askpass) (hooks) (options)
+        (tables))
 
 (define %self (current-owner))
 
@@ -120,12 +121,13 @@
         (buffers:set-silent! b #t)
         (modes:set-major-mode major-mode b)
         ;; As git-mode, so the buffer stays a Git buffer whichever plugin
-        ;; asked for it unloads.
+        ;; asked for it unloads. Lines do not wrap, as in Magit, so a commit
+        ;; row stays one line and its graph meets the next row's.
         (buffers:with-buffer b
           (call-as-owner %self
             (lambda ()
               (options:set-local! repository repo %refresher rebuild %prefix prefix buffers:revert-function refresh
-                                 files:offer-save? #f))))
+                                 files:offer-save? #f views:wrap-lines #f))))
         b)))
 
 (define (%name repository prefix value self)
@@ -218,6 +220,8 @@
             (hashtable-update! %stale (%root r) (lambda (ws) (cons (cons ticket resume) ws)) '())))
         (loop)))))
 
+(define %ref-facts (make-weak-eq-hashtable))
+
 (define-record-type %refreshing
   (sealed #t)
   (fields (mutable again?) (mutable waiters)))
@@ -226,6 +230,7 @@
 
 (define (%rebuild! b)
   (let ([refresh (buffers:with-buffer b (%refresher))])
+    (eq-hashtable-delete! %ref-facts b)
     (when refresh
       (buffers:with-silent-edits b (refresh b))
       (protect! b))))
@@ -588,8 +593,9 @@
     (assertion-violation 'git-mode:value-at-point "not a list of section types" types))
   (let* ([v (views:current)] [b (and v (views:buffer v))])
     (and b (%git-buffer? b)
-         (let up ([s (ui:section-at v)])
-           (and s (if (memq (ui:section-type s) types) (ui:section-value s) (up (ui:section-parent s b))))))))
+         (or (let ([label (%label-at (buffers:document b) (views:point v))]) (and label (%label-value label types)))
+             (let up ([s (ui:section-at v)])
+               (and s (if (memq (ui:section-type s) types) (ui:section-value s) (up (ui:section-parent s b)))))))))
 
 (define (region-values type)
   (unless (symbol? type)
@@ -748,6 +754,541 @@
 
 (status-line:define-segment running (show show-running))
 
+;;; Shared by Git buffers and menus
+
+(define (show-buffer! b)
+  (unless (%git-buffer? b)
+    (assertion-violation 'git-mode:show-buffer! "not a Git buffer" b))
+  (let ([from (buffers:current)])
+    (if (and from (%git-buffer? from))
+        (layout:switch-to-buffer b)
+        (layout:select! (layout:display-buffer b)))))
+
+(define (read-author question)
+  (unless (string? question)
+    (assertion-violation 'git-mode:read-author "not a string" question))
+  (let* ([out (utf8->string (git:query (current-repository) '("log" "--format=%aN <%aE>")))]
+         [authors (let split ([i 0] [start 0] [acc '()])
+                    (cond
+                      [(fx= i (string-length out)) (reverse acc)]
+                      [(char=? (string-ref out i) #\newline)
+                       (let ([a (substring out start i)]) (split (fx+ i 1) (fx+ i 1) (if (member a acc) acc (cons a acc))))]
+                      [else (split (fx+ i 1) start acc)]))])
+    (ask:line-with-candidates question authors)))
+
+;; A menu's files are one argument, "-- " and the files separated by
+;; commas, as a valued switch reads one string.
+(define (arguments-files arguments)
+  (unless (and (list? arguments) (for-all string? arguments))
+    (assertion-violation 'git-mode:arguments-files "not a list of strings" arguments))
+  (let ([files (find (lambda (a) (and (fx>= (string-length a) 3) (string=? (substring a 0 3) "-- "))) arguments)])
+    (values (if files
+                (let loop ([s (substring files 3 (string-length files))] [start 0] [i 0])
+                  (cond
+                    [(fx= i (string-length s)) (if (fx< start i) (list (substring s start i)) '())]
+                    [(char=? (string-ref s i) #\,) (if (fx< start i) (cons (substring s start i) (loop s (fx+ i 1) (fx+ i 1))) (loop s (fx+ i 1) (fx+ i 1)))]
+                    [else (loop s start (fx+ i 1))]))
+                '())
+            (remp (lambda (a) (eq? a files)) arguments))))
+
+(define (files-argument files)
+  (unless (and (list? files) (for-all string? files))
+    (assertion-violation 'git-mode:files-argument "not a list of strings" files))
+  (if (null? files)
+      '()
+      (list (fold-left (lambda (acc f) (if (string=? acc "-- ") (string-append acc f) (string-append acc "," f))) "-- " files))))
+
+;;; History and lock
+
+(options:define-option value #f (lambda (v) #t)
+  "What a Git buffer shows, one datum its refresher reads, set locally: a diff's spec, a log's revisions, arguments and files.")
+
+(options:define-option value-name (lambda (v) #f) procedure?
+  "A procedure from a Git buffer's value to the text its name ends with while it is locked; set locally.")
+
+(options:define-option %back '() list? "The values a buffer showed before its own, each with the point it was left at, newest first; set locally.")
+
+(options:define-option %forward '() list? "The values a buffer showed after its own, each with its point, nearest first; set locally.")
+
+(options:define-option %before #f (lambda (v) (or (not v) (list? v))) "A buffer's value and histories before its last change; set locally.")
+
+(define %history-size 30)
+
+(define (%set-local! b . arguments)
+  (buffers:with-buffer b (call-as-owner %self (lambda () (apply options:set-local! arguments)))))
+
+(define (%point-in b)
+  (let ([v (views:current)])
+    (if (and v (memq v (views:showing b)))
+        (views:point v)
+        (or (views:last-point b) 0))))
+
+(define (%put-point! b p)
+  (let* ([vs (views:showing b)] [v (views:current)] [p (fxmin p (document:length (buffers:document b)))])
+    (cond
+      [(and v (memq v vs)) (views:set-point! v p)]
+      [(pair? vs) (for-each (lambda (v) (views:set-point! v p)) vs)]
+      [else (views:set-last-point! b p)])))
+
+(define (%check-git-buffer who b)
+  (unless (%git-buffer? b)
+    (assertion-violation who "not a Git buffer" b)))
+
+;; A buffer that showed nothing yet, or shows the same again, records
+;; nothing, so a new buffer's first value and a repeated command leave
+;; the history as it was.
+(define (show-value! b v)
+  (%check-git-buffer 'git-mode:show-value! b)
+  (%check-task 'git-mode:show-value!)
+  (let-values ([(was back forward) (buffers:with-buffer b (values (value) (%back) (%forward)))])
+    (%set-local! b %before (list was back forward))
+    (when (and was (not (equal? was v)))
+      (let ([back (cons (cons was (%point-in b)) back)])
+        (%set-local! b %back (if (fx> (length back) %history-size) (list-head back %history-size) back) %forward '())))
+    (%set-local! b value v)
+    (%refresh-buffer! b)))
+
+;; A buffer's value is set as git-mode's own local value only, as one
+;; owner's local value would hide a later one of a lower ranked owner.
+(define (set-value! b v)
+  (%check-git-buffer 'git-mode:set-value! b)
+  (%set-local! b value v))
+
+(define (restore-value! b)
+  (%check-git-buffer 'git-mode:restore-value! b)
+  (%check-task 'git-mode:restore-value!)
+  (let ([before (buffers:with-buffer b (%before))])
+    (unless before
+      (assertion-violation 'git-mode:restore-value! "the buffer's value was not changed" b))
+    (%set-local! b value (car before) %back (cadr before) %forward (caddr before) %before #f)
+    (%refresh-buffer! b)))
+
+(define (%step! who back? empty)
+  (let ([b (buffers:current)])
+    (unless (and b (%git-buffer? b))
+      (error who "Not in a Git buffer"))
+    (let-values ([(was back forward) (buffers:with-buffer b (values (value) (%back) (%forward)))])
+      (let ([items (if back? back forward)])
+        (when (null? items)
+          (error who empty))
+        (let ([here (cons was (%point-in b))] [target (car items)])
+          (%set-local! b %before (list was back forward))
+          (if back?
+              (%set-local! b %back (cdr back) %forward (cons here forward))
+              (%set-local! b %forward (cdr forward) %back (cons here back)))
+          (%set-local! b value (car target))
+          (guard (c [#t (restore-value! b) (raise c)])
+            (%refresh-buffer! b))
+          (%put-point! b (cdr target)))))))
+
+(commands:define-command (back)
+  "Shows what the buffer showed before, with point where it was left."
+  (%step! 'git-mode:back #t "No previous entry in buffer's history"))
+
+(commands:define-command (forward)
+  "Shows what the buffer showed after this, with point where it was left."
+  (%step! 'git-mode:forward #f "No next entry in buffer's history"))
+
+(ui:define-link back-link back)
+
+(ui:define-link forward-link forward)
+
+(buffers:define-kind %history-line)
+
+(define (history-links b)
+  (%check-git-buffer 'git-mode:history-links b)
+  (let-values ([(back? forward? locked) (buffers:with-buffer b (values (pair? (%back)) (pair? (%forward)) (locked?)))])
+    (if (and (not locked) (or back? forward?))
+        (list (apply %history-line '()
+                     (append (if back? (list (back-link '() "[back]")) '())
+                             (if (and back? forward?) '(" ") '())
+                             (if forward? (list (forward-link '() "[forward]")) '())
+                             '("\n"))))
+        '())))
+
+(define (%locked-to repository major-mode v)
+  (find (lambda (o) (and (eq? (modes:major-mode o) major-mode) (buffers:with-buffer o (locked?))
+                         (equal? (buffers:with-buffer o (value)) v)))
+        (%buffers-of repository)))
+
+(commands:define-command (toggle-lock)
+  "Locks the buffer to what it shows, so the next command of its kind makes another buffer; in a locked buffer, unlocks it. When another buffer already shows it so, shows that one and kills this one."
+  (let* ([b (buffers:current)] [r (and b (%repository-of b))])
+    (unless (and r (%git-buffer? b))
+      (error 'git-mode:toggle-lock "Not in a Git buffer"))
+    (let-values ([(v locked name-of) (buffers:with-buffer b (values (value) (locked?) (value-name)))])
+      (unless v
+        (error 'git-mode:toggle-lock "This buffer cannot be locked"))
+      (let ([other (if locked (unlocked-buffer r (modes:major-mode b)) (%locked-to r (modes:major-mode b) v))])
+        (cond
+          [other (layout:switch-to-buffer other) (buffers:kill! b)]
+          [else
+           (buffers:rename! b (buffer-name b (and (not locked) (name-of v))))
+           (%set-local! b locked? (not locked))
+           (%refresh-buffer! b)])))))
+
+;;; Ref labels
+
+;; One read of the refs serves a buffer's whole refresh: the tasks that
+;; build its parts wait for the read the first of them started.
+(define (buffer-ref-facts b)
+  (%check-git-buffer 'git-mode:buffer-ref-facts b)
+  (%check-task 'git-mode:buffer-ref-facts)
+  (let ([entry (eq-hashtable-ref %ref-facts b #f)])
+    (cond
+      [(git:ref-facts? entry) entry]
+      [(box? entry) (suspend (lambda (resume) (set-box! entry (cons resume (unbox entry)))))]
+      [else
+       (let ([waiters (box '())])
+         (eq-hashtable-set! %ref-facts b waiters)
+         (let ([facts (guard (c [#t (when (eq? (eq-hashtable-ref %ref-facts b #f) waiters) (eq-hashtable-delete! %ref-facts b))
+                                    (for-each (lambda (resume) (resume (lambda () (raise c)))) (unbox waiters))
+                                    (raise c)])
+                        (git:ref-facts (%repository-of b)))])
+           (when (eq? (eq-hashtable-ref %ref-facts b #f) waiters)
+             (eq-hashtable-set! %ref-facts b facts))
+           (for-each (lambda (resume) (resume (lambda () facts))) (unbox waiters))
+           facts))])))
+
+(define-enumeration ref-kind (current upstream local remote remote-head tag head other) %ref-kinds)
+
+(define (%ref-face kind)
+  (case kind
+    [(current) "git-mode.branch-current"]
+    [(upstream) "git-mode.branch-upstream"]
+    [(local) "git-mode.branch-local"]
+    [(remote) "git-mode.branch-remote"]
+    [(remote-head) "git-mode.branch-remote-head"]
+    [(tag) "git-mode.tag"]
+    [(head) "git-mode.head"]
+    [else "git-mode.ref-other"]))
+
+(define (%draw-ref-label node view)
+  (haml (:span.git-mode-ref-label ([data-face (%ref-face (document:node-attribute node 'kind))]) (views:draw-children view node))))
+
+(define (%draw-push-prefix node view)
+  (haml (:span ([data-face "git-mode.branch-remote"]) (views:draw-children view node))))
+
+(buffers:define-kind ref-label (inline) (draw %draw-ref-label))
+
+(buffers:define-kind %push-prefix (inline) (draw %draw-push-prefix))
+
+(define %ref-label-kind (buffers:kind-name (buffers:constructor-kind ref-label)))
+
+(define (%without-prefix s prefix)
+  (and (fx>= (string-length s) (string-length prefix)) (string=? (substring s 0 (string-length prefix)) prefix)
+       (substring s (string-length prefix) (string-length s))))
+
+(define (%char-index s c)
+  (let scan ([i 0])
+    (cond
+      [(fx= i (string-length s)) #f]
+      [(char=? (string-ref s i) c) i]
+      [else (scan (fx+ i 1))])))
+
+(define (%label ref kind . content) (apply ref-label `((ref . ,ref) (kind . ,kind)) content))
+
+;; As Magit's magit-format-ref-labels, from facts read once instead of a
+;; git run per label.
+(define (ref-labels facts refs)
+  (unless (git:ref-facts? facts)
+    (assertion-violation 'git-mode:ref-labels "not ref facts" facts))
+  (unless (and (list? refs) (for-all string? refs))
+    (assertion-violation 'git-mode:ref-labels "not a list of strings" refs))
+  (let* ([tag-names (git:ref-facts-tags facts)] [current (git:ref-facts-current facts)]
+         [target (and current (git:ref-facts-upstream facts current))]
+         [shown (lambda (name) (if (member name tag-names) #f name))])
+    (let loop ([refs refs] [state '()] [head '()] [tags '()] [branches '()] [remotes '()] [other '()])
+      (if (pair? refs)
+          (let ([ref (car refs)])
+            (cond
+              [(string=? ref "HEAD") (loop (cdr refs) state (list (%label "HEAD" (ref-kind head) "@")) tags branches remotes other)]
+              [(%without-prefix ref "refs/tags/")
+               => (lambda (name) (loop (cdr refs) state head (cons (%label ref (ref-kind tag) name) tags) branches remotes other))]
+              [(%without-prefix ref "refs/heads/") (loop (cdr refs) state head tags (cons ref branches) remotes other)]
+              [(%without-prefix ref "refs/remotes/")
+               => (lambda (name)
+                    (if (let ([slash (%char-index name #\/)])
+                          (and slash (string=? (substring name (fx+ slash 1) (string-length name)) "HEAD")))
+                        (loop (cdr refs) state head tags branches remotes other)
+                        (loop (cdr refs) state head tags branches (cons ref remotes) other)))]
+              [(%without-prefix ref "refs/bisect/")
+               => (lambda (name) (loop (cdr refs) (list (%label ref (ref-kind other) name)) head tags branches remotes other))]
+              [else (loop (cdr refs) state head tags branches remotes (cons (%label ref (ref-kind other) ref) other))]))
+          (let ([remotes (reverse remotes)])
+            (define (local-name ref) (let ([name (%without-prefix ref "refs/heads/")]) (if (shown name) name (string-append "heads/" name))))
+            (define (remote-name ref) (let ([name (%without-prefix ref "refs/remotes/")]) (if (shown name) name (string-append "remotes/" name))))
+            (define (remote-label ref kind) (%label ref kind (remote-name ref)))
+            (let each ([branches (reverse branches)] [remotes remotes] [head head] [upstream #f] [combined '()])
+              (if (pair? branches)
+                  (let* ([ref (car branches)] [push (git:ref-facts-push-branch facts ref)]
+                         [push (and push (member push remotes) push)]
+                         [remotes (if push (remove push remotes) remotes)]
+                         [prefix (if push
+                                     (let ([name (%without-prefix push "refs/remotes/")])
+                                       (list (%push-prefix '() (substring name 0 (fx+ 1 (%char-index name #\/))))))
+                                     '())]
+                         [label (lambda (kind) (apply %label ref kind (append prefix (list (local-name ref)))))])
+                    (cond
+                      [(equal? ref current) (each (cdr branches) remotes (list (label (ref-kind current))) upstream combined)]
+                      [(equal? ref target) (each (cdr branches) remotes head (label (ref-kind upstream)) combined)]
+                      [else (each (cdr branches) remotes head upstream (cons (cons push (label (ref-kind local))) combined))]))
+                  (let*-values ([(combined) (reverse combined)]
+                                [(upstream remotes combined)
+                                 (cond
+                                   [(or upstream (not target)) (values upstream remotes combined)]
+                                   [(member target remotes) (values (remote-label target (ref-kind upstream)) (remove target remotes) combined)]
+                                   [(assoc target combined)
+                                    => (lambda (entry)
+                                         (values (apply %label (document:node-attribute (cdr entry) 'ref) (ref-kind upstream)
+                                                        (cdr (cdr entry)))
+                                                 remotes (remq entry combined)))]
+                                   [else (values #f remotes combined)])])
+                    (append state head (if upstream (list upstream) '()) (reverse tags) (map cdr combined)
+                            (map (lambda (r)
+                                   (let* ([name (%without-prefix r "refs/remotes/")]
+                                          [slash (%char-index name #\/)]
+                                          [remote-head (git:ref-facts-symbolic-target facts (string-append "refs/remotes/" (substring name 0 slash) "/HEAD"))])
+                                     (remote-label r (if (equal? remote-head r) (ref-kind remote-head) (ref-kind remote)))))
+                                 remotes)
+                            (reverse other))))))))))
+
+(define (%label-at doc p)
+  (let up ([n (and (fx< p (document:length doc)) (document:enclosing doc p))])
+    (and n (if (eq? (document:node-kind n) %ref-label-kind) n (up (document:enclosing doc (document:node-start n)))))))
+
+(define (%label-value label types)
+  (let ([ref (document:node-attribute label 'ref "")] [kind (document:node-attribute label 'kind #f)])
+    (cond
+      [(and (memq 'branch types) (memq kind '(current upstream local remote remote-head)))
+       (or (%without-prefix ref "refs/heads/") (%without-prefix ref "refs/remotes/"))]
+      [(and (memq 'tag types) (eq? kind 'tag)) (%without-prefix ref "refs/tags/")]
+      [else #f])))
+
+(define (%for-each-node node proc)
+  (unless (document:atom? node)
+    (document:for-each-child node (fx+ (document:node-start node) 1) (fx- (document:node-end node) 1)
+      (lambda (child at)
+        (when (document:node? child)
+          (proc child)
+          (%for-each-node child proc))))))
+
+(define (%label-stops doc)
+  (let ([stops '()])
+    (unless (fx= (document:length doc) 0)
+      (%for-each-node (document:token doc 0)
+        (lambda (n) (when (eq? (document:node-kind n) %ref-label-kind) (set! stops (cons (fx+ (document:node-start n) 1) stops))))))
+    (reverse stops)))
+
+(define (%move-to-reference! previous?)
+  (let* ([v (%git-view 'git-mode:next-reference)] [p (views:point v)]
+         [stops (%label-stops (buffers:document (views:buffer v)))]
+         [target (if previous?
+                     (let ([before (filter (lambda (s) (fx< s p)) stops)]) (and (pair? before) (car (reverse before))))
+                     (find (lambda (s) (fx> s p)) stops))])
+    (if target
+        (views:set-point! v target)
+        (ask:message "No more references"))))
+
+(commands:define-command (next-reference)
+  "Moves point to the next ref label in the buffer."
+  (%move-to-reference! #f))
+
+(commands:define-command (previous-reference)
+  "Moves point to the previous ref label in the buffer."
+  (%move-to-reference! #t))
+
+(tables:define-table reference-repeat-keymap "Keys that go on moving between ref labels after C-c C-r.")
+
+;;; The margin
+
+(define-enumeration margin-part (shown author shortstat) margin-parts)
+
+(define-enumeration margin-style (age age-abbreviated date) %margin-styles)
+
+(define-record-type (%margin-settings margin-settings margin-settings?)
+  (sealed #t)
+  (fields parts style author-width)
+  (protocol
+    (lambda (new)
+      (lambda (parts style author-width)
+        (unless (and (enum-set? parts) (enum-set-subset? parts (enum-set-universe (margin-parts))))
+          (assertion-violation 'git-mode:margin-settings "not a set of git-mode:margin-parts" parts))
+        (unless (memq style (enum-set->list (enum-set-universe (%margin-styles))))
+          (assertion-violation 'git-mode:margin-settings "not a git-mode:margin-style" style))
+        (unless (and (fixnum? author-width) (fx> author-width 0))
+          (assertion-violation 'git-mode:margin-settings "not a positive width" author-width))
+        (new parts style author-width)))))
+
+(define (margin-settings-parts s) (%margin-settings-parts (%checked-settings 'git-mode:margin-settings-parts s)))
+(define (margin-settings-style s) (%margin-settings-style (%checked-settings 'git-mode:margin-settings-style s)))
+(define (margin-settings-author-width s) (%margin-settings-author-width (%checked-settings 'git-mode:margin-settings-author-width s)))
+
+(define (%checked-settings who s)
+  (unless (margin-settings? s) (assertion-violation who "not margin settings" s))
+  s)
+
+(tables:define-table margins
+  "Major modes, as keys, to the git-mode:margin-settings a buffer of that mode starts with; a mode with none has no margin.")
+
+(options:define-option margin-committer-date? #f boolean? "Whether the margin shows the committer date instead of the author date.")
+
+(options:define-option age-units
+  '(("Y" "year" "years" 31556952) ("M" "month" "months" 2629746) ("w" "week" "weeks" 604800) ("d" "day" "days" 86400)
+    ("h" "hour" "hours" 3600) ("m" "minute" "minutes" 60) ("s" "second" "seconds" 1))
+  (lambda (v) (and (list? v) (pair? v)
+                   (for-all (lambda (u) (and (list? u) (fx= (length u) 4) (string? (car u)) (string? (cadr u)) (string? (caddr u))
+                                             (fixnum? (cadddr u)) (fx> (cadddr u) 0)))
+                            v)))
+  "The units of a commit's age, longest first: each its letter, singular, plural and length in seconds.")
+
+(options:define-option %margin #f (lambda (v) (or (not v) (margin-settings? v))) "A buffer's own margin settings, set locally.")
+
+(define (%margin-default b)
+  (exists (lambda (mode) (tables:ref margins mode #f)) (modes:ancestry (modes:major-mode b))))
+
+(define (%margin-of b) (or (buffers:with-buffer b (%margin)) (%margin-default b)))
+
+(define (%age seconds abbreviated?)
+  (let ([age (abs (- (time-second (current-time 'time-utc)) seconds))])
+    (let loop ([units (age-units)])
+      (let* ([u (car units)] [weight (cadddr u)])
+        (if (or (null? (cdr units)) (>= (/ age weight) 1))
+            (let ([n (exact (round (/ age weight)))])
+              (if abbreviated?
+                  (string-append (number->string n) (car u))
+                  (string-append (number->string n) " " (if (= n 1) (cadr u) (caddr u)))))
+            (loop (cdr units)))))))
+
+(define (%two n) (if (< n 10) (string-append "0" (number->string n)) (number->string n)))
+
+(define (%date seconds)
+  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
+    (string-append (number->string (date-year d)) "-" (%two (date-month d)) "-" (%two (date-day d)) " "
+                   (%two (date-hour d)) ":" (%two (date-minute d)))))
+
+(define (%cut text width)
+  (if (fx> (string-length text) width)
+      (string-append (substring text 0 (fx- width 1)) "…")
+      text))
+
+(define %shortstats (make-weak-eq-hashtable))
+
+(define (%shortstats-of b)
+  (or (eq-hashtable-ref %shortstats b #f)
+      (let ([t (make-hashtable string-hash string=?)]) (eq-hashtable-set! %shortstats b t) t)))
+
+;; A commit that changes nothing, as a merge may, has no shortstat.
+(define (%shortstat-html stat)
+  (cond
+    [(not stat) "…"]
+    [(= (caddr stat) 0) ""]
+    [else
+     (haml (:span.git-mode-margin-insertions ([data-face "diff.plus"]) (if (= (car stat) 0) "" (format "~a+" (car stat))))
+           " "
+           (:span.git-mode-margin-deletions ([data-face "diff.minus"]) (if (= (cadr stat) 0) "" (format "~a-" (cadr stat))))
+           " "
+           (:span.git-mode-margin-files (number->string (caddr stat))))]))
+
+(define (%draw-margin node view)
+  (let* ([b (views:buffer view)] [settings (and b (%margin-of b))] [parts (and settings (margin-settings-parts settings))])
+    (cond
+      [(not (and parts (enum-set-member? 'shown parts))) '()]
+      [(enum-set-member? 'shortstat parts)
+       (haml (:span.git-mode-margin (%shortstat-html (hashtable-ref (%shortstats-of b) (document:node-attribute node 'name) #f))))]
+      [else
+       (let ([time (document:node-attribute node 'time 0)])
+         (haml (:span.git-mode-margin
+                 (when (enum-set-member? 'author parts)
+                   (:span.git-mode-margin-author (%cut (document:node-attribute node 'author "") (margin-settings-author-width settings))))
+                 (:span.git-mode-margin-date
+                   (case (margin-settings-style settings)
+                     [(age) (%age time #f)]
+                     [(age-abbreviated) (%age time #t)]
+                     [else (%date time)])))))])))
+
+(buffers:define-kind %margin-atom (content atom) (draw %draw-margin))
+
+(define %margin-kind (buffers:kind-name (buffers:constructor-kind %margin-atom)))
+
+(define (margin name commit-time author)
+  (unless (string? name) (assertion-violation 'git-mode:margin "not a string" name))
+  (unless (and (integer? commit-time) (exact? commit-time)) (assertion-violation 'git-mode:margin "not a time in seconds" commit-time))
+  (unless (string? author) (assertion-violation 'git-mode:margin "not a string" author))
+  (%margin-atom `((name . ,name) (time . ,commit-time) (author . ,author))))
+
+(define (%change-margin! who change)
+  (let ([b (buffers:current)])
+    (let ([settings (and b (%git-buffer? b) (%margin-of b))])
+      (unless settings
+        (error who "This buffer has no margin"))
+      (%set-local! b %margin (change settings))
+      (for-each (lambda (v) (%read-shortstats v b)) (views:showing b)))))
+
+(define (%toggled parts part)
+  (if (enum-set-member? part parts)
+      (enum-set-difference parts ((enum-set-constructor parts) (list part)))
+      (enum-set-union parts ((enum-set-constructor parts) (list part)))))
+
+(commands:define-command (toggle-margin)
+  "Shows or hides the buffer's margin."
+  (%change-margin! 'git-mode:toggle-margin
+    (lambda (s) (margin-settings (%toggled (margin-settings-parts s) 'shown) (margin-settings-style s) (margin-settings-author-width s)))))
+
+(commands:define-command (cycle-margin-style)
+  "Cycles the margin's date between an age, an abbreviated age and a date."
+  (%change-margin! 'git-mode:cycle-margin-style
+    (lambda (s)
+      (margin-settings (margin-settings-parts s)
+                       (case (margin-settings-style s) [(age) (margin-style age-abbreviated)] [(age-abbreviated) (margin-style date)] [else (margin-style age)])
+                       (margin-settings-author-width s)))))
+
+(commands:define-command (toggle-margin-details)
+  "Shows or hides the author in the buffer's margin."
+  (%change-margin! 'git-mode:toggle-margin-details
+    (lambda (s) (margin-settings (%toggled (margin-settings-parts s) 'author) (margin-settings-style s) (margin-settings-author-width s)))))
+
+(commands:define-command (toggle-margin-shortstat)
+  "Shows each commit's shortstat in the buffer's margin in place of its author and date, or shows those again."
+  (%change-margin! 'git-mode:toggle-margin-shortstat
+    (lambda (s) (margin-settings (%toggled (margin-settings-parts s) 'shortstat) (margin-settings-style s) (margin-settings-author-width s)))))
+
+(transient:define-menu margin-menu "What a Git buffer's margin shows.")
+
+(commands:define-command (show-margin-menu)
+  "Shows the margin menu."
+  (current-repository)
+  (transient:show! margin-menu))
+
+(define (%margin-names doc ranges known)
+  (let ([names '()])
+    (for-each
+      (lambda (range)
+        (do ([p (car range) (fx+ p 1)]) ((fx>= p (fxmin (cdr range) (document:length doc))))
+          (let ([t (document:token doc p)])
+            (when (and (document:node? t) (document:atom? t) (eq? (document:node-kind t) %margin-kind))
+              (let ([name (document:node-attribute t 'name)])
+                (unless (or (hashtable-contains? known name) (member name names))
+                  (set! names (cons name names))))))))
+      ranges)
+    names))
+
+;; Magit runs git once per row at each refresh; the rows drawn are read
+;; in one run instead, as they come into view.
+(define (%read-shortstats view b)
+  (let ([settings (and (%git-buffer? b) (%margin-of b))])
+    (when (and settings (enum-set-member? 'shortstat (margin-settings-parts settings)) (enum-set-member? 'shown (margin-settings-parts settings)))
+      (let* ([known (%shortstats-of b)] [names (%margin-names (buffers:document b) (views:drawn-ranges view) known)])
+        (unless (null? names)
+          (for-each (lambda (n) (hashtable-set! known n #f)) names)
+          (let ([repository (%repository-of b)])
+            (call-as-owner %self
+              (lambda ()
+                (spawn-task
+                  (lambda (restore)
+                    (let ([stats (git:shortstats repository names)])
+                      (for-each (lambda (n) (hashtable-set! known n (hashtable-ref stats n '(0 0 0)))) names))))))))))))
+
 (keys:bind! keymap "G" refresh-all)
 (keys:bind! keymap "q" quit)
 (keys:bind! keymap "$" show-commands)
@@ -760,7 +1301,7 @@
 (keys:bind! file-section-keys "C-j" visit-worktree-file)
 (keys:bind! file-section-keys "C-RET" visit-worktree-file)
 (for-each (lambda (key) (keys:bind! keymap key keys:undefined))
-          '("d" "D" "l" "L" "m" "r" "v" "V" "x" "X" "A" "a" "i" "K" "R" "w" "W" "Z" "!" "+"
+          '("d" "D" "m" "r" "v" "V" "x" "X" "A" "a" "i" "K" "R" "w" "W" "Z" "!" "+"
             "C-w" "M-w" "j" "J"))
 (keys:bind! commands-keymap "k" stop-command)
 (keys:bind! commands-keymap "g" keys:undefined)
@@ -774,3 +1315,15 @@
 (tables:set! status-line:segments running (status-line:left 60))
 (hooks:add! git:command-updated %command-updated)
 (hooks:add! git:command-ended %command-ended)
+
+(keys:bind! keymap "C-c C-r" next-reference)
+(keys:bind! reference-repeat-keymap "n" next-reference)
+(keys:bind! reference-repeat-keymap "r" next-reference)
+(keys:bind! reference-repeat-keymap "p" previous-reference)
+(tables:set! keys:repeat-keymaps reference-repeat-keymap)
+(transient:add! margin-menu "Margin"
+  (transient:staying-command "L" "Toggle visibility" toggle-margin)
+  (transient:staying-command "l" "Cycle style" cycle-margin-style)
+  (transient:staying-command "d" "Toggle details" toggle-margin-details))
+(hooks:add! views:drawn-ranges-changed %read-shortstats)
+(tables:set! web:stylesheets 'git-mode "git-mode/git-mode.css")

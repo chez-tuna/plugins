@@ -85,6 +85,6 @@
   (git! "repo" "reset" "-q")
   (show! (git-diff:range-spec "HEAD" '("a.py")))
   (check-raises git:failed-condition? (git-diff:show repo (git-diff:range-spec "no-such-ref") '()))
-  (check (git-diff:spec=? (git-diff:range-spec "HEAD" '("a.py")) (git-diff:buffer-spec (views:buffer (git-status-test:view)))))
+  (check (equal? (git-diff:range-spec "HEAD" '("a.py")) (git-diff:buffer-spec (views:buffer (git-status-test:view)))))
   (press! "S")
   (check-equal? "M  a.py\n M b.txt\n" (short "a.py" "b.txt")))

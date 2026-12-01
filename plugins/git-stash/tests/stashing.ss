@@ -9,7 +9,7 @@
 
 (define (short) (git-status-test:short "repo"))
 
-(define (stashes) (map (lambda (s) (string-append (car s) " " (cdr s))) (git:stashes repo)))
+(define (stashes) (map (lambda (s) (string-append (git:stash-name s) " " (git:stash-subject s))) (git:stashes repo)))
 
 (define (summary) (string-append "main: " (substring (out "log" "-1" "--format=%h %s") 0 (- (string-length (out "log" "-1" "--format=%h %s")) 1))))
 

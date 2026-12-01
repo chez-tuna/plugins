@@ -1,4 +1,4 @@
-(import (tuna) (test) (tables) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
+(import (tuna) (test) (tables) (commands) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (sleep-ms ms)
   (chez:sleep (make-time 'time-duration (* (mod ms 1000) 1000000) (quotient ms 1000))))
@@ -59,6 +59,10 @@
   (check (not (tables:table? car)))
   (check-equal? "Keys and what they do." (tables:documentation keymap))
   (check-equal? #f (tables:documentation symbols-only)))
+
+(test "a table's name is its full name: its module's name and its own"
+  (check-equal? 'commands:command-modes (tables:name commands:command-modes))
+  (check-raises assertion-violation? (tables:name car)))
 
 (test "tables:set! with no value sets #t, and tables:ref gives the default for a key with none"
   (table-set! keymap 'flag)

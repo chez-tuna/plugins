@@ -31,6 +31,9 @@
 
 (options:define-option refs-remote-prefix? #f boolean? "Whether a remote branch's row in the refs buffer names its remote.")
 
+(options:define-option refs-margin-tags? #f boolean?
+  "Whether the refs buffer's margin shows each tag's commit's committer and date, as it does for branches.")
+
 (options:define-option refs-descriptions? #f boolean? "Whether a branch's row in the refs buffer shows its description in place of its subject.")
 
 (options:define-option segment-display (display full) (%one-of (%displays))
@@ -707,6 +710,10 @@
 
 (define (%face face . content) (apply %styled `((face . ,(if (symbol? face) (symbol->string face) face))) content))
 
+(define (%label ref kind name) (git-mode:ref-label `((ref . ,ref) (kind . ,kind)) name))
+
+(define (%branch-margin br) (git-mode:margin (git:branch-full-name br) (git:branch-committer-time br) (git:branch-committer br)))
+
 ;; The counts are drawn, not text, as the status buffer's are, so a
 ;; copied row holds none.
 (define (%draw-counts node view)
@@ -732,8 +739,8 @@
     (cond
       [(pair? found)
        (map (lambda (c)
-              (git-mode:commit-section `((type . commit) (value . ,(car c)))
-                (list (cadr c) " " (%face "git-status.hash" (short-hash (car c))) " " (caddr c))))
+              (git-mode:commit-section `((type . commit) (value . ,(git:cherry-name c)))
+                (list (if (git:cherry-equivalent? c) "-" "+") " " (%face "git-status.hash" (git:cherry-name c)) " " (git:cherry-subject c))))
             found)]
       [(null? found) '()]
       [else (list (%text-line (%face faces:shadow "…")))])))
@@ -778,7 +785,7 @@
                          [(char=? (string-ref description i) #\newline) (loop (fx+ i 1) (fx+ i 1) (cons (substring description start i) acc))]
                          [else (loop (fx+ i 1) start acc)]))])
           (list (apply ui:section `((type . description) (value . ,branch))
-                       (list (%face "git-status.branch-local" branch) ": " (if (pair? lines) (car lines) ""))
+                       (list (%label (string-append "refs/heads/" branch) (git-mode:ref-kind current) branch) ": " (if (pair? lines) (car lines) ""))
                        (append (if (pair? lines) (cdr lines) '()) '("")))))
         '())))
 
@@ -796,15 +803,21 @@
                       (let* ([name (git:branch-name br)] [upstream (git:branch-upstream br)]
                              [description (and (refs-descriptions?) (git:config repository (string-append "branch." name ".description")))])
                         (apply git-mode:branch-section `((type . branch) (value . ,name) (hidden . #t))
-                               (append (%count-column repository focus name #f)
+                               (append (list (%branch-margin br))
+                                       (%count-column repository focus name #f)
                                        (list (%focus-mark focus name (git:branch-current? br)) " "
-                                             (%face (if (git:branch-current? br) "git-branches.branch-current" "git-status.branch-local") name))
+                                             (%label (git:branch-full-name br) (if (git:branch-current? br) (git-mode:ref-kind current) (git-mode:ref-kind local)) name))
                                        (if (and (eqv? (git:branch-ahead br) 0) (eqv? (git:branch-behind br) 0))
                                            '()
                                            (list (%drawn-counts `((ahead . ,(git:branch-ahead br)) (behind . ,(git:branch-behind br))))))
                                        (list (%padding (fx+ width 1) name))
                                        (if upstream
-                                           (list (%face (if (git:branch-gone? br) "git-branches.upstream-gone" "git-status.branch-remote") upstream) " ")
+                                           (list (if (git:branch-gone? br)
+                                                     (%face "git-branches.upstream-gone" upstream)
+                                                     (let ([ref (git:ref-facts-upstream (git-mode:buffer-ref-facts b) (git:branch-full-name br))])
+                                                       (%label ref (if (string=? (substring ref 0 11) "refs/heads/") (git-mode:ref-kind local) (git-mode:ref-kind remote))
+                                                               upstream)))
+                                                 " ")
                                            '())
                                        (list (if description (%face "git-branches.description" (car (git:output-lines (string->utf8 description))))
                                                  (git:branch-subject br))))
@@ -829,11 +842,12 @@
                                  (let* ([full (string-append remote "/" (git:branch-name br))]
                                         [shown (if (refs-remote-prefix?) full (git:branch-name br))])
                                    (apply git-mode:branch-section `((type . branch) (value . ,full) (hidden . #t))
-                                          (append (%count-column repository focus full #f)
+                                          (append (list (%branch-margin br))
+                                                  (%count-column repository focus full #f)
                                                   (list (%focus-mark focus full #f) " "
-                                                        (%face (if (and head (equal? (git:branch-upstream head) full))
-                                                                   "git-branches.branch-remote-head" "git-status.branch-remote")
-                                                               shown)
+                                                        (%label (git:branch-full-name br)
+                                                                (if (and head (equal? (git:branch-upstream head) full)) (git-mode:ref-kind remote-head) (git-mode:ref-kind remote))
+                                                                shown)
                                                         (%padding (fx+ width 1) shown) (git:branch-subject br)))
                                           (%row-body b full))))
                                branches)])
@@ -851,8 +865,11 @@
         (%list-datum ui:section '((type . tags) (value . #f)) "Tags"
           (map (lambda (t)
                  (apply git-mode:tag-section `((type . tag) (value . ,(git:tag-name t)) (hidden . #t))
-                        (append (%count-column repository focus (git:tag-name t) #t)
-                                (list (%focus-mark focus (git:tag-name t) #f) " " (%face "git-status.tag" (git:tag-name t))
+                        (append (if (refs-margin-tags?)
+                                    (list (git-mode:margin (git:tag-name t) (git:tag-committer-time t) (git:tag-committer t)))
+                                    '())
+                                (%count-column repository focus (git:tag-name t) #t)
+                                (list (%focus-mark focus (git:tag-name t) #f) " " (%label (string-append "refs/tags/" (git:tag-name t)) (git-mode:ref-kind tag) (git:tag-name t))
                                       (%padding (fx+ width 1) (git:tag-name t)) (git:tag-subject t)))
                         (%row-body b (git:tag-name t))))
                tags)))))
@@ -876,23 +893,12 @@
               (spawn-task
                 (lambda (restore)
                   (let* ([repository (buffers:with-buffer b (git-mode:repository))] [focus (buffers:with-buffer b (%focus))]
-                         [commits (map (lambda (line)
-                                         (let* ([space (index-of line #\space)] [rest (substring line (fx+ space 1) (string-length line))]
-                                                [second (or (index-of rest #\space) (string-length rest))])
-                                           (list (substring rest 0 second) (substring line 0 space)
-                                                 (if (fx< second (string-length rest)) (substring rest (fx+ second 1) (string-length rest)) ""))))
-                                       (git:output-lines (git:query repository (list "cherry" "-v" focus ref))))])
+                         [commits (git:cherries repository focus ref)])
                     (hashtable-set! table ref commits)
                     (when (null? commits) (ask:message (string-append "No cherries for " ref)))
                     (when (buffers:live? b) (git-mode:refresh-buffer b))))))))))))
 
 (define (%refs-buffer repository) (git-mode:buffer repository "git-refs" refs-mode %refresh-refs!))
-
-;; A buffer shown from a Git buffer takes its view, as Magit's are.
-(define (%show-buffer! b)
-  (if (%git-repository-of (buffers:current))
-      (layout:switch-to-buffer b)
-      (layout:select! (layout:display-buffer b))))
 
 ;; git takes the word after a bare --merged as its commit, so the
 ;; switches that mean HEAD name it.
@@ -916,13 +922,13 @@
         (transient:show! refs-menu)
         (let ([refs (%refs-buffer (git-mode:current-repository))])
           (%set-focus! refs "HEAD" (buffers:with-buffer refs (%refs-arguments)))
-          (%show-buffer! refs)))))
+          (git-mode:show-buffer! refs)))))
 
 (define (%compare! focus arguments)
   (let* ([b (buffers:current)]
          [refs (if (eq? (modes:major-mode b) refs-mode) b (%refs-buffer (git-mode:current-repository)))])
     (%set-focus! refs focus arguments)
-    (unless (eq? refs b) (%show-buffer! refs))))
+    (unless (eq? refs b) (git-mode:show-buffer! refs))))
 
 (commands:define-command (compare-with-head [arguments (transient:arguments refs-menu)])
   "Shows the refs buffer comparing every ref with HEAD."
@@ -1097,6 +1103,10 @@
 (keys:bind! git-mode:keymap "y" show-refs)
 (keys:bind! refs-keymap "y" show-refs)
 (keys:bind! refs-keymap "C-y" set-commit-counts)
+(keys:bind! refs-keymap "L" git-mode:show-margin-menu)
+(transient:add-computed! git-mode:margin-menu "Margin"
+  (lambda () (if (eq? (modes:major-mode (buffers:current)) refs-mode) (list (transient:command "c" "Show commit counts" set-commit-counts)) '())))
+(tables:set! git-mode:margins refs-mode (git-mode:margin-settings (git-mode:margin-parts author) (git-mode:margin-style age) 18))
 (keys:remap! git-mode:branch-section-keys git-mode:delete-thing delete)
 (keys:bind! git-mode:branch-section-keys "R" rename)
 (keys:bind! segment-keys "<mouse-1>" segment-menu)

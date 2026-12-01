@@ -1,0 +1,65 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The width follows from the view box, so lanes scale with the text. */
+  .commit-graph-row {
+    block-size: 1lh;
+    inline-size: auto;
+    vertical-align: top;
+    overflow: visible;
+    margin-inline-end: 1ch;
+  }
+
+  .commit-graph-row path,
+  .commit-graph-lanes path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+  }
+
+  .commit-graph-indirect {
+    stroke-dasharray: 2 3;
+  }
+
+  .commit-graph-dot {
+    fill: currentColor;
+  }
+
+  .commit-graph-ring {
+    fill: var(--commit-graph-node-background, var(--tuna-surface));
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
+
+  .commit-graph-uncommitted {
+    stroke-dasharray: 2 2;
+  }
+
+  /* A node wrapper takes no room, so this element is the body's box,
+     and the lanes stretch over it beside the body's lines, under the
+     row's own lanes. */
+  .commit-graph-through {
+    position: relative;
+    padding-inline-start: calc(var(--commit-graph-indent) + var(--commit-graph-lanes) * 0.5lh + 1ch);
+  }
+
+  .commit-graph-lanes {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: var(--commit-graph-indent);
+    block-size: 100%;
+    inline-size: calc(var(--commit-graph-lanes) * 0.5lh);
+  }
+
+  .commit-graph-color-0 { color: var(--commit-graph-color-0-color, var(--tuna-blue-9)); }
+  .commit-graph-color-1 { color: var(--commit-graph-color-1-color, var(--tuna-orange-9)); }
+  .commit-graph-color-2 { color: var(--commit-graph-color-2-color, var(--tuna-green-9)); }
+  .commit-graph-color-3 { color: var(--commit-graph-color-3-color, var(--tuna-red-9)); }
+  .commit-graph-color-4 { color: var(--commit-graph-color-4-color, var(--tuna-violet-9)); }
+  .commit-graph-color-5 { color: var(--commit-graph-color-5-color, var(--tuna-cyan-9)); }
+  .commit-graph-color-6 { color: var(--commit-graph-color-6-color, var(--tuna-pink-9)); }
+  .commit-graph-color-7 { color: var(--commit-graph-color-7-color, var(--tuna-yellow-9)); }
+
+  .commit-graph-plain { color: var(--commit-graph-plain-color, var(--tuna-text-muted)); }
+}

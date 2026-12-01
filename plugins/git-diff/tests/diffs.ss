@@ -49,13 +49,13 @@
   (press! "d s")
   (check-equal? '("*git-diff: repo*" "1 file changed, 1 insertion(+), 1 deletion(-)" "b.txt | 2") (cons (shown) (first-lines 2)))
   (check (member "Staged changes" (segments)))
-  (check (member "back" (visible)))
+  (check (member "[back]" (visible)))
   (press! "C-c C-b")
   (check-equal? "4 files changed, 5 insertions(+), 6 deletions(-)" (car (visible)))
-  (refused 'git-diff:back "No previous diff" "C-c C-b")
+  (refused 'git-mode:back "No previous entry in buffer's history" "C-c C-b")
   (press! "C-c C-f")
   (check-equal? "1 file changed, 1 insertion(+), 1 deletion(-)" (car (visible)))
-  (refused 'git-diff:forward "No next diff" "C-c C-f"))
+  (refused 'git-mode:forward "No next entry in buffer's history" "C-c C-f"))
 
 (test "d w shows HEAD against the working tree, and C-u d s the index against a revision read"
   (press! "d w")
@@ -137,9 +137,11 @@
   (press! "RET")
   (check (member "First commit" (visible)))
   (press! "C-c C-b")
-  (check (member "Second commit" (visible))))
+  (check (member "Second commit" (visible)))
+  (check-equal? "Parent:     " (substring (git-status-test:point-line) 0 12)))
 
 (test "d c on a name that is no commit says it cannot be dereferenced"
+  (views:set-point! (git-status-test:view) 0)
   (git-status-test:answer! "nothing-here")
   (refused 'git-diff:show-commit "nothing-here cannot be dereferenced as a commit" "C-u d c"))
 

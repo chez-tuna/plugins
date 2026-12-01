@@ -22,11 +22,23 @@
        (substring sequence (fx+ i 1) (string-length sequence))]
       [else (loop (fx- i 1))])))
 
+(define (%basic-key key)
+  (let loop ([i 0])
+    (if (and (fx< (fx+ i 2) (string-length key)) (memv (string-ref key i) '(#\C #\M #\S #\s))
+             (char=? (string-ref key (fx+ i 1)) #\-))
+        (loop (fx+ i 2))
+        (let ([base (substring key i (string-length key))])
+          (if (fx= (string-length base) 1) (string (char-downcase (string-ref base 0))) base)))))
+
+;; A keymap that binds the last key without its modifiers repeats too, as
+;; Emacs's repeat-check-key, so keys ending in C-r can go on with r and
+;; leave C-r its own command.
 (define (%keymap-for command key)
-  (exists (lambda (entry)
-            (let ([keymap (car entry)])
-              (and (eq? (tables:ref keymap key #f) command) keymap)))
-          (tables:entries keys:repeat-keymaps)))
+  (let ([basic (%basic-key key)])
+    (exists (lambda (entry)
+              (let ([keymap (car entry)])
+                (and (or (eq? (tables:ref keymap key #f) command) (eq? (tables:ref keymap basic #f) command)) keymap)))
+            (tables:entries keys:repeat-keymaps))))
 
 ;; Not logged, as in Emacs: it shows at every repeated key.
 (define (%show! text face)

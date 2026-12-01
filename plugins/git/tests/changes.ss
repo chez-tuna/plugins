@@ -29,25 +29,36 @@
     (check-equal? '("one" "two")
       (map (lambda (l) (utf8->string (diff:line-bytes l))) (vector->list (diff:hunk-lines (car (diff:file-hunks t))))))))
 
-(test "git:commits gives the commits of a range, newest first, at most count"
+(test "git:commits gives the commits of a range, newest first, at most count, each with its full ref names"
   (let ([commits (git:commits repo "HEAD" #f)])
     (check (for-all git:commit? commits))
-    (check-equal? '(("t" ("main") 40) ("Second commit" () 40) ("First commit" ("origin/main") 40))
+    (check-equal? '(("t" ("refs/heads/main") 40) ("Second commit" () 40) ("First commit" ("refs/remotes/origin/main") 40))
       (map (lambda (c) (list (git:commit-subject c) (git:commit-refs c) (string-length (git:commit-name c)))) commits))
     (check (for-all (lambda (c) (string=? (git:commit-short-name c) (substring (git:commit-name c) 0 (string-length (git:commit-short-name c)))))
                     commits)))
   (check-equal? '("t" "Second commit") (map git:commit-subject (git:commits repo "@{upstream}.." 10)))
   (check-equal? '("t") (map git:commit-subject (git:commits repo "HEAD" 1)))
   (git-test/repositories:git! "repo" "tag" "v1" "HEAD~1")
-  (check-equal? '("tag: v1") (git:commit-refs (cadr (git:commits repo "HEAD" #f)))))
+  (check-equal? '("refs/tags/v1") (git:commit-refs (cadr (git:commits repo "HEAD" #f))))
+  (git-test/repositories:git! "repo" "checkout" "-q" "--detach")
+  (check-equal? '("HEAD" "refs/heads/main") (git:commit-refs (car (git:commits repo "HEAD" #f))))
+  (git-test/repositories:git! "repo" "checkout" "-q" "main"))
 
-(test "git:stashes gives each stash's name and message, newest first"
+(test "a commit carries its parents, author and committer with their times, and no signature unless a log reads it"
+  (let ([commits (git:commits repo "HEAD" #f)])
+    (check-equal? (map git:commit-name (cdr commits)) (map (lambda (c) (car (git:commit-parents c))) (list-head commits 2)))
+    (check-equal? '() (git:commit-parents (car (reverse commits))))
+    (check-equal? '("Tuna" "Tuna" #f) (let ([c (car commits)]) (list (git:commit-author c) (git:commit-committer c) (git:commit-signature c))))
+    (check (for-all (lambda (c) (and (> (git:commit-author-time c) 1700000000) (> (git:commit-committer-time c) 1700000000))) commits))))
+
+(test "git:stashes gives each stash's name, message and time, newest first"
   (check-equal? '() (git:stashes repo))
   (git-test/repositories:git! "repo" "stash" "-q")
   (git-test/repositories:git! "repo" "stash" "-q" "-u")
   (let ([head (git:commit-short-name (car (git:commits repo "HEAD" 1)))])
-    (check-equal? (list (cons "stash@{0}" (string-append "WIP on main: " head " t")) (cons "stash@{1}" (string-append "WIP on main: " head " t")))
-      (git:stashes repo))))
+    (check-equal? (list (list "stash@{0}" (string-append "WIP on main: " head " t")) (list "stash@{1}" (string-append "WIP on main: " head " t")))
+      (map (lambda (s) (list (git:stash-name s) (git:stash-subject s))) (git:stashes repo)))
+    (check (for-all (lambda (s) (> (git:stash-time s) 1700000000)) (git:stashes repo)))))
 
 (test "git:diff gives a conflicted file's unstaged changes as a combined diff"
   (git-test/repositories:conflict! "conflict")

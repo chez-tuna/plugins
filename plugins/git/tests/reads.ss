@@ -44,7 +44,7 @@
   (git! "repo" "commit" "-q" "--allow-empty" "-m" "Third\n\nThe body.\n")
   (let ([d (git:commit-details repo "HEAD")])
     (check (git:details? d))
-    (check-equal? (list (trimmed (out "rev-parse" "HEAD")) (trimmed (out "rev-parse" "--short" "HEAD")) '("main")
+    (check-equal? (list (trimmed (out "rev-parse" "HEAD")) (trimmed (out "rev-parse" "--short" "HEAD")) '("refs/heads/main")
                         "Tuna <tuna@example.org>" (trimmed (out "log" "-1" "--format=%ad")) "Tuna <tuna@example.org>"
                         (trimmed (out "log" "-1" "--format=%cd")) '("Second commit") "Third\n\nThe body.")
                   (list (git:details-name d) (git:details-short-name d) (git:details-refs d) (git:details-author d)

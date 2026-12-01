@@ -46,10 +46,10 @@
   (check-equal? '("↓1") (face-texts "git-status.behind"))
   (check (not (exists (lambda (l) (git-status-test:contains? l "↑")) (git-status-test:status)))))
 
-(test "names are drawn in the faces of local and remote branches, and hashes in git-status.hash"
-  (check (member "main" (face-texts "git-status.branch-local")))
-  (check (member "origin/main" (face-texts "git-status.branch-remote")))
-  (check (member "fork/main" (face-texts "git-status.branch-remote")))
+(test "names are ref labels in the faces of the current branch, its upstream and a remote's default branch, and hashes in git-status.hash"
+  (check (member "main" (face-texts "git-mode.branch-current")))
+  (check (member "origin/main" (face-texts "git-mode.branch-upstream")))
+  (check (member "fork/main" (face-texts "git-mode.branch-remote-head")))
   (check (member (short-name (git:find-repository (git-status-test:path "repo")) "HEAD") (face-texts "git-status.hash"))))
 
 (define rows (git-status-test:sample! "rows"))
@@ -91,18 +91,18 @@
   (git-status-test:settle!)
   (check-equal? '("Head:     main swap" "Merge:    origin/main First commit" "Tag:      v1") (list-head (git-status-test:status) 3)))
 
-(test "the Tag line names the nearest tag, in git-status.tag, and the commits since it"
+(test "the Tag line names the nearest tag, a ref label in git-mode.tag, and the commits since it"
   (git! "rows" "commit" "-qm" "after")
   (git-mode:refresh-repository rows)
   (check-equal? '("Head:     main after" "Merge:    origin/main First commit" "Tag:      v1 (1)") (list-head (git-status-test:status) 3))
-  (check-equal? '("v1") (face-texts "git-status.tag")))
+  (check-equal? '("v1" "v1") (face-texts "git-mode.tag")))
 
 (test "with no upstream the commits are Recent commits, git-status:commit-count of them"
   (git! "rows" "branch" "--unset-upstream")
   (options:set! git-status:commit-count 2)
   (git-mode:refresh-repository rows)
   (ui:show-section! (git-status-test:view) (git-status-test:section '(recent . #f)))
-  (check-equal? '("Recent commits" "main after" "tag: v1 swap")
+  (check-equal? '("Recent commits" "main after" "v1 swap")
     (map (lambda (l) (if (string=? l "Recent commits") l (substring l 8 (string-length l))))
          (list-head (member "Recent commits" (git-status-test:status)) 3)))
   (check-equal? 2 (length (ui:section-children (git-status-test:section '(recent . #f)))))

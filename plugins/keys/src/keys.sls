@@ -6,7 +6,7 @@
 (tables:define-table global "The global keymap, searched after every other.")
 
 (tables:define-table repeat-keymaps
-  "Repeating keymaps, as keys: with the repeat plugin loaded, after a command run by two or more keys, the first that binds the last of them to that command stays while each next key is found in it.")
+  "Repeating keymaps, as keys: with the repeat plugin loaded, after a command run by two or more keys, the first that binds the last of them, or that key without its modifiers, to that command stays while each next key is found in it.")
 
 (tables:define-table universal-argument-keymap
   "Pushed as a temporary keymap by the prefix-argument commands, so the keys it binds, digits and -, go on typing the prefix argument.")

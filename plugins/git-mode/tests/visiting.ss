@@ -64,14 +64,10 @@
   (git-status-test:press! "RET")
   (check-equal? "new.txt" (git-status-test:shown-buffer)))
 
-(test "RET on a list heading or a header says There is no thing at point that could be visited"
+(test "RET on a list heading with no diff of its own says There is no thing at point that could be visited"
   (back!)
-  (let ([refused (lambda () (check-equal? '((git-mode:visit-thing "There is no thing at point that could be visited"))
-                                          (git-status-test:press-reporting! "RET")))])
-    (git-status-test:go-to-section! '(untracked . #f))
-    (refused)
-    (git-status-test:press! "M-<")
-    (refused)))
+  (git-status-test:go-to-section! '(untracked . #f))
+  (check-equal? '((git-diff:visit-list "There is no thing at point that could be visited")) (git-status-test:press-reporting! "RET")))
 
 (test "RET on a URL opens it in the browser"
   (back!)
@@ -79,6 +75,8 @@
   (git-test/repositories:git! "repo" "commit" "-q" "--allow-empty" "-m" "See https://tuna.example/a")
   (git-mode:refresh-repository repo)
   (git-status-test:settle!)
+  (git-status-test:go-to! "See https://tuna")
+  (git-status-test:press! "RET")
   (git-status-test:go-to! "https://tuna")
   (git-status-test:press! "RET")
   (check-equal? '("https://tuna.example/a")

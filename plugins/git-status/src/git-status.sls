@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (keys) (commands) (files)
+(import (git-mode) (git) (git-log) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (keys) (commands) (files)
         (ask) (modes) (transient) (faces) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -61,33 +61,36 @@
 
 (define (%label name face) (%face face name))
 
-(define (%summary-of repository rev)
-  (guard (c [(git:failed-condition? c) #f])
-    (let ([cs (git:commits repository rev 1)])
-      (and (pair? cs) (git:commit-subject (car cs))))))
-
 (define (last-error-header repository status)
   (let ([e (git-mode:last-error repository)])
     (if e
         (list (list (%face "git-status.header" (%padded "GitError!")) (%face faces:error e) "  [Type $ for details]"))
         '())))
 
+(define (%ref-label ref)
+  (car (git-mode:ref-labels (git-mode:buffer-ref-facts (buffers:current)) (list ref))))
+
 (define (%head-header repository status)
   (let ([branch (git:status-branch status)] [head (git:status-head status)])
     (list
       (cond
-        [(not head) (list (%padded "Head:") (%label (or branch "HEAD") "git-status.branch-local") " In the beginning there was darkness")]
+        [(not head) (list (%padded "Head:") (%label (or branch "HEAD") "git-mode.branch-current") " In the beginning there was darkness")]
         [branch (git-mode:branch-section `((type . branch) (value . ,branch))
-                  (list (%padded "Head:") (%label branch "git-status.branch-local") " " (or (%summary-of repository "HEAD") "")))]
+                  (list (%padded "Head:") (%ref-label (string-append "refs/heads/" branch)) " " (or (git:summary repository "HEAD") "")))]
         [else (git-mode:commit-section `((type . commit) (value . ,head))
                 (list (%padded "Head:") (%face "git-status.hash" (substring head 0 (fxmin 7 (string-length head)))) " "
-                      (or (%summary-of repository "HEAD") "")))]))))
+                      (or (git:summary repository "HEAD") "")))]))))
+
+(define (%upstream-ref status)
+  (let ([facts (git-mode:buffer-ref-facts (buffers:current))] [branch (git:status-branch status)])
+    (or (and branch (git:ref-facts-upstream facts (string-append "refs/heads/" branch)))
+        (string-append "refs/remotes/" (git:status-upstream status)))))
 
 (define (%merge-header repository status)
   (let ([upstream (git:status-upstream status)])
     (if (and upstream (git:status-head status))
         (list (git-mode:branch-section `((type . branch) (value . ,upstream))
-                (append (list (%padded "Merge:") (%label upstream "git-status.branch-remote") " " (or (%summary-of repository upstream) ""))
+                (append (list (%padded "Merge:") (%ref-label (%upstream-ref status)) " " (or (git:summary repository upstream) ""))
                         (if (and (eqv? (git:status-ahead status) 0) (eqv? (git:status-behind status) 0))
                             '()
                             (list (%counts `((ahead . ,(git:status-ahead status)) (behind . ,(git:status-behind status)))))))))
@@ -101,7 +104,7 @@
   (let ([push (%push-branch repository status)])
     (if (and push (not (equal? push (git:status-upstream status))) (git:status-head status))
         (list (git-mode:branch-section `((type . branch) (value . ,push))
-                (list (%padded "Push:") (%label push "git-status.branch-remote") " " (or (%summary-of repository push) ""))))
+                (list (%padded "Push:") (%ref-label (string-append "refs/remotes/" push)) " " (or (git:summary repository push) ""))))
         '())))
 
 (define (%tag-header repository status)
@@ -117,7 +120,7 @@
                                    (string->number (let loop ([i 0]) (if (char=? (string-ref rest i) #\-) (substring rest 0 i) (loop (fx+ i 1)))))))])
           (if tag
               (list (git-mode:tag-section `((type . tag) (value . ,tag))
-                      (append (list (%padded "Tag:") (%label tag "git-status.tag"))
+                      (append (list (%padded "Tag:") (%ref-label (string-append "refs/tags/" tag)))
                               (if (and count (> count 0)) (list (format " (~a)" count)) '()))))
               '()))
         '())))
@@ -160,23 +163,16 @@
 
 (define (stashes-section repository status)
   (%list-section git-mode:stashes-section 'stashes "refs/stash" "Stashes"
-    (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(car s))) (list (%face "git-status.stash" (car s)) " " (cdr s))))
+    (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(git:stash-name s)))
+                       (list (git-mode:margin (git:stash-name s) (git:stash-time s) "") (%face "git-status.stash" (git:stash-name s)) " " (git:stash-subject s))))
          (git:stashes repository))
     #t))
 
-(define (%commit-section commit)
-  (git-mode:commit-section `((type . commit) (value . ,(git:commit-name commit)))
-              (append (list (%face "git-status.hash" (git:commit-short-name commit)) " ")
-                      (apply append (map (lambda (r) (list (%label r (if (%remote-ref? r) "git-status.branch-remote" "git-status.branch-local")) " "))
-                                         (git:commit-refs commit)))
-                      (list (git:commit-subject commit)))))
-
-(define (%remote-ref? r)
-  (let loop ([i 0]) (and (fx< i (string-length r)) (or (char=? (string-ref r i) #\/) (loop (fx+ i 1))))))
-
-(define (%commits repository range count)
+;; A list git refuses, as one whose range names a ref that has gone,
+;; is left out, as Magit's lists are.
+(define (%commits repository revisions arguments)
   (guard (c [(git:failed-condition? c) '()])
-    (git:commits repository range count)))
+    (git-log:commit-rows repository revisions arguments '())))
 
 (define (%push-differs? repository status)
   (let ([push (%push-branch repository status)])
@@ -185,36 +181,46 @@
          (member push (git:remote-branches repository))
          push)))
 
+;; As Magit's magit-insert-recent-commits: the count replaces the
+;; arguments' -n, and the range, which only helps the graph, is used only
+;; when HEAD has that many ancestors, as git refuses it otherwise.
+(define (%recent-commits repository)
+  (let* ([n (commit-count)] [start (format "HEAD~~~a" n)]
+         [arguments (cons (format "-n~a" n) (remp (lambda (a) (and (fx>= (string-length a) 2) (string=? (substring a 0 2) "-n")))
+                                                    (git-log:section-arguments)))]
+         [range (and (member "--graph" arguments) (git:resolve-commit repository start) (string-append start "..HEAD"))])
+    (%commits repository (if range (list range) '()) arguments)))
+
 (define (unpushed-section repository status)
   (let ([push (%push-differs? repository status)])
     (if push
         (%list-section git-mode:range-list-section 'unpushed "@{push}" (string-append "Unpushed to " push)
-          (map %commit-section (%commits repository (string-append push "..HEAD") #f)) #t)
+          (%commits repository (list (string-append push "..")) (git-log:section-arguments)) #t)
         '())))
 
 (define (unmerged-section repository status)
   (let* ([upstream (and (git:status-head status) (git:status-upstream status))]
-         [unmerged (if upstream (%commits repository (string-append upstream "..HEAD") #f) '())])
+         [unmerged (if upstream (%commits repository (list (string-append upstream "..")) (git-log:section-arguments)) '())])
     (cond
       [(pair? unmerged)
-       (%list-section git-mode:range-list-section 'unpushed "@{upstream}" (string-append "Unmerged into " upstream) (map %commit-section unmerged) #f)]
+       (%list-section git-mode:range-list-section 'unpushed "@{upstream}" (string-append "Unmerged into " upstream) unmerged #f)]
       [(git:status-head status)
        (list (apply ui:section '((type . recent) (value . #f) (hidden . #t)) "Recent commits"
-                    (append (map %commit-section (%commits repository "HEAD" (commit-count))) '(""))))]
+                    (append (%recent-commits repository) '(""))))]
       [else '()])))
 
 (define (unpulled-from-push-section repository status)
   (let ([push (%push-differs? repository status)])
     (if push
         (%list-section git-mode:range-list-section 'unpulled "@{push}" (string-append "Unpulled from " push)
-          (map %commit-section (%commits repository (string-append "HEAD.." push) #f)) #t)
+          (%commits repository (list (string-append ".." push)) (git-log:section-arguments)) #t)
         '())))
 
 (define (unpulled-section repository status)
   (let ([upstream (and (git:status-head status) (git:status-upstream status))])
     (if upstream
         (%list-section git-mode:range-list-section 'unpulled "@{upstream}" (string-append "Unpulled from " upstream)
-          (map %commit-section (%commits repository (string-append "HEAD.." upstream) #f)) #t)
+          (%commits repository (list (string-append ".." upstream)) (git-log:section-arguments)) #t)
         '())))
 
 (define (%header-datum line)
@@ -395,6 +401,7 @@
 
 (hooks:add! git-mode:repository-visitors show-in-selected-view)
 (tables:set! git-mode:status-modes mode)
+(tables:set! git-mode:margins mode (git-mode:margin-settings (git-mode:margin-parts) (git-mode:margin-style age) 18))
 (hooks:add! headers last-error-header -10)
 (hooks:add! headers %head-header 0)
 (hooks:add! headers %merge-header 10)

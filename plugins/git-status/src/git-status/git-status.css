@@ -31,35 +31,8 @@
     text-decoration: var(--git-status-hash-text-decoration, revert-layer);
   }
 
-  [data-face="git-status.branch-local"] {
-    color: var(--git-status-branch-local-color, var(--tuna-info));
-    background-color: var(--git-status-branch-local-background, var(--tuna-surface-subtle));
-    font-weight: var(--git-status-branch-local-font-weight, revert-layer);
-    font-style: var(--git-status-branch-local-font-style, revert-layer);
-    font-family: var(--git-status-branch-local-font-family, revert-layer);
-    font-size: var(--git-status-branch-local-font-size, revert-layer);
-    text-decoration: var(--git-status-branch-local-text-decoration, revert-layer);
-  }
 
-  [data-face="git-status.branch-remote"] {
-    color: var(--git-status-branch-remote-color, var(--tuna-success));
-    background-color: var(--git-status-branch-remote-background, var(--tuna-surface-subtle));
-    font-weight: var(--git-status-branch-remote-font-weight, revert-layer);
-    font-style: var(--git-status-branch-remote-font-style, revert-layer);
-    font-family: var(--git-status-branch-remote-font-family, revert-layer);
-    font-size: var(--git-status-branch-remote-font-size, revert-layer);
-    text-decoration: var(--git-status-branch-remote-text-decoration, revert-layer);
-  }
 
-  [data-face="git-status.tag"] {
-    color: var(--git-status-tag-color, var(--tuna-warning));
-    background-color: var(--git-status-tag-background, var(--tuna-surface-subtle));
-    font-weight: var(--git-status-tag-font-weight, revert-layer);
-    font-style: var(--git-status-tag-font-style, revert-layer);
-    font-family: var(--git-status-tag-font-family, revert-layer);
-    font-size: var(--git-status-tag-font-size, revert-layer);
-    text-decoration: var(--git-status-tag-text-decoration, revert-layer);
-  }
 
   [data-face="git-status.stash"] {
     color: var(--git-status-stash-color, var(--tuna-text-muted));

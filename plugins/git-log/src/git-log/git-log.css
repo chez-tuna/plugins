@@ -1,0 +1,210 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .git-log-hash-gap {
+    display: inline-block;
+    inline-size: var(--git-log-hash-width);
+  }
+}
+
+@layer defaults.faces {
+  [data-face="git-log.keyword"] {
+    color: var(--git-log-keyword-color, var(--tuna-info));
+    background-color: var(--git-log-keyword-background, revert-layer);
+    font-weight: var(--git-log-keyword-font-weight, revert-layer);
+    font-style: var(--git-log-keyword-font-style, revert-layer);
+    font-family: var(--git-log-keyword-font-family, revert-layer);
+    font-size: var(--git-log-keyword-font-size, revert-layer);
+    text-decoration: var(--git-log-keyword-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.keyword-squash"] {
+    color: var(--git-log-keyword-squash-color, var(--tuna-warning));
+    background-color: var(--git-log-keyword-squash-background, revert-layer);
+    font-weight: var(--git-log-keyword-squash-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-log-keyword-squash-font-style, revert-layer);
+    font-family: var(--git-log-keyword-squash-font-family, revert-layer);
+    font-size: var(--git-log-keyword-squash-font-size, revert-layer);
+    text-decoration: var(--git-log-keyword-squash-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.cherry-unmatched"] {
+    color: var(--git-log-cherry-unmatched-color, var(--tuna-success));
+    background-color: var(--git-log-cherry-unmatched-background, revert-layer);
+    font-weight: var(--git-log-cherry-unmatched-font-weight, revert-layer);
+    font-style: var(--git-log-cherry-unmatched-font-style, revert-layer);
+    font-family: var(--git-log-cherry-unmatched-font-family, revert-layer);
+    font-size: var(--git-log-cherry-unmatched-font-size, revert-layer);
+    text-decoration: var(--git-log-cherry-unmatched-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.cherry-equivalent"] {
+    color: var(--git-log-cherry-equivalent-color, var(--tuna-warning));
+    background-color: var(--git-log-cherry-equivalent-background, revert-layer);
+    font-weight: var(--git-log-cherry-equivalent-font-weight, revert-layer);
+    font-style: var(--git-log-cherry-equivalent-font-style, revert-layer);
+    font-family: var(--git-log-cherry-equivalent-font-family, revert-layer);
+    font-size: var(--git-log-cherry-equivalent-font-size, revert-layer);
+    text-decoration: var(--git-log-cherry-equivalent-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-good"] {
+    color: var(--git-log-signature-good-color, var(--tuna-success));
+    background-color: var(--git-log-signature-good-background, revert-layer);
+    font-weight: var(--git-log-signature-good-font-weight, revert-layer);
+    font-style: var(--git-log-signature-good-font-style, revert-layer);
+    font-family: var(--git-log-signature-good-font-family, revert-layer);
+    font-size: var(--git-log-signature-good-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-good-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-bad"] {
+    color: var(--git-log-signature-bad-color, var(--tuna-error));
+    background-color: var(--git-log-signature-bad-background, revert-layer);
+    font-weight: var(--git-log-signature-bad-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--git-log-signature-bad-font-style, revert-layer);
+    font-family: var(--git-log-signature-bad-font-family, revert-layer);
+    font-size: var(--git-log-signature-bad-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-bad-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-untrusted"] {
+    color: var(--git-log-signature-untrusted-color, var(--tuna-info));
+    background-color: var(--git-log-signature-untrusted-background, revert-layer);
+    font-weight: var(--git-log-signature-untrusted-font-weight, revert-layer);
+    font-style: var(--git-log-signature-untrusted-font-style, revert-layer);
+    font-family: var(--git-log-signature-untrusted-font-family, revert-layer);
+    font-size: var(--git-log-signature-untrusted-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-untrusted-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-expired"] {
+    color: var(--git-log-signature-expired-color, var(--tuna-warning));
+    background-color: var(--git-log-signature-expired-background, revert-layer);
+    font-weight: var(--git-log-signature-expired-font-weight, revert-layer);
+    font-style: var(--git-log-signature-expired-font-style, revert-layer);
+    font-family: var(--git-log-signature-expired-font-family, revert-layer);
+    font-size: var(--git-log-signature-expired-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-expired-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-expired-key"] {
+    color: var(--git-log-signature-expired-key-color, var(--tuna-warning));
+    background-color: var(--git-log-signature-expired-key-background, revert-layer);
+    font-weight: var(--git-log-signature-expired-key-font-weight, revert-layer);
+    font-style: var(--git-log-signature-expired-key-font-style, revert-layer);
+    font-family: var(--git-log-signature-expired-key-font-family, revert-layer);
+    font-size: var(--git-log-signature-expired-key-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-expired-key-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-revoked"] {
+    color: var(--git-log-signature-revoked-color, var(--tuna-error));
+    background-color: var(--git-log-signature-revoked-background, revert-layer);
+    font-weight: var(--git-log-signature-revoked-font-weight, revert-layer);
+    font-style: var(--git-log-signature-revoked-font-style, revert-layer);
+    font-family: var(--git-log-signature-revoked-font-family, revert-layer);
+    font-size: var(--git-log-signature-revoked-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-revoked-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.signature-error"] {
+    color: var(--git-log-signature-error-color, var(--tuna-text-muted));
+    background-color: var(--git-log-signature-error-background, revert-layer);
+    font-weight: var(--git-log-signature-error-font-weight, revert-layer);
+    font-style: var(--git-log-signature-error-font-style, revert-layer);
+    font-family: var(--git-log-signature-error-font-family, revert-layer);
+    font-size: var(--git-log-signature-error-font-size, revert-layer);
+    text-decoration: var(--git-log-signature-error-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-commit"] {
+    color: var(--git-log-reflog-commit-color, var(--tuna-success));
+    background-color: var(--git-log-reflog-commit-background, revert-layer);
+    font-weight: var(--git-log-reflog-commit-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-commit-font-style, revert-layer);
+    font-family: var(--git-log-reflog-commit-font-family, revert-layer);
+    font-size: var(--git-log-reflog-commit-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-commit-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-amend"] {
+    color: var(--git-log-reflog-amend-color, var(--tuna-violet-11));
+    background-color: var(--git-log-reflog-amend-background, revert-layer);
+    font-weight: var(--git-log-reflog-amend-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-amend-font-style, revert-layer);
+    font-family: var(--git-log-reflog-amend-font-family, revert-layer);
+    font-size: var(--git-log-reflog-amend-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-amend-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-merge"] {
+    color: var(--git-log-reflog-merge-color, var(--tuna-success));
+    background-color: var(--git-log-reflog-merge-background, revert-layer);
+    font-weight: var(--git-log-reflog-merge-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-merge-font-style, revert-layer);
+    font-family: var(--git-log-reflog-merge-font-family, revert-layer);
+    font-size: var(--git-log-reflog-merge-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-merge-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-checkout"] {
+    color: var(--git-log-reflog-checkout-color, var(--tuna-info));
+    background-color: var(--git-log-reflog-checkout-background, revert-layer);
+    font-weight: var(--git-log-reflog-checkout-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-checkout-font-style, revert-layer);
+    font-family: var(--git-log-reflog-checkout-font-family, revert-layer);
+    font-size: var(--git-log-reflog-checkout-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-checkout-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-reset"] {
+    color: var(--git-log-reflog-reset-color, var(--tuna-error));
+    background-color: var(--git-log-reflog-reset-background, revert-layer);
+    font-weight: var(--git-log-reflog-reset-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-reset-font-style, revert-layer);
+    font-family: var(--git-log-reflog-reset-font-family, revert-layer);
+    font-size: var(--git-log-reflog-reset-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-reset-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-rebase"] {
+    color: var(--git-log-reflog-rebase-color, var(--tuna-violet-11));
+    background-color: var(--git-log-reflog-rebase-background, revert-layer);
+    font-weight: var(--git-log-reflog-rebase-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-rebase-font-style, revert-layer);
+    font-family: var(--git-log-reflog-rebase-font-family, revert-layer);
+    font-size: var(--git-log-reflog-rebase-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-rebase-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-cherry-pick"] {
+    color: var(--git-log-reflog-cherry-pick-color, var(--tuna-success));
+    background-color: var(--git-log-reflog-cherry-pick-background, revert-layer);
+    font-weight: var(--git-log-reflog-cherry-pick-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-cherry-pick-font-style, revert-layer);
+    font-family: var(--git-log-reflog-cherry-pick-font-family, revert-layer);
+    font-size: var(--git-log-reflog-cherry-pick-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-cherry-pick-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-remote"] {
+    color: var(--git-log-reflog-remote-color, var(--tuna-cyan-11));
+    background-color: var(--git-log-reflog-remote-background, revert-layer);
+    font-weight: var(--git-log-reflog-remote-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-remote-font-style, revert-layer);
+    font-family: var(--git-log-reflog-remote-font-family, revert-layer);
+    font-size: var(--git-log-reflog-remote-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-remote-text-decoration, revert-layer);
+  }
+
+  [data-face="git-log.reflog-other"] {
+    color: var(--git-log-reflog-other-color, var(--tuna-cyan-11));
+    background-color: var(--git-log-reflog-other-background, revert-layer);
+    font-weight: var(--git-log-reflog-other-font-weight, revert-layer);
+    font-style: var(--git-log-reflog-other-font-style, revert-layer);
+    font-family: var(--git-log-reflog-other-font-family, revert-layer);
+    font-size: var(--git-log-reflog-other-font-size, revert-layer);
+    text-decoration: var(--git-log-reflog-other-text-decoration, revert-layer);
+  }
+}

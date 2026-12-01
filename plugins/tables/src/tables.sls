@@ -166,3 +166,5 @@
     (if (%on-main-thread?) (%table-order t) (with-mutex (%table-mutex t) (%table-order t)))))
 
 (define (documentation t) (%table-doc (%of 'tables:documentation t)))
+
+(define (name t) (%table-symbol (%of 'tables:name t)))

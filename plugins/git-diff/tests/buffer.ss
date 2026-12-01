@@ -46,7 +46,7 @@
   (git-test/repositories:write-file! "repo/a.py" "changed\n")
   (press! "g")
   (check-equal? '("modified   long.txt" ("-U1") #t)
-                (list (git-status-test:point-line) (buffers:with-buffer (diff-buffer) (git:diff-arguments)) (and (member "back" (visible)) #t)))
+                (list (git-status-test:point-line) (buffers:with-buffer (diff-buffer) (git:diff-arguments)) (and (member "[back]" (visible)) #t)))
   (check (member "+changed" (visible))))
 
 (test "a change to the repository refreshes every diff buffer of it"

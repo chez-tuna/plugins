@@ -32,7 +32,6 @@
 
 (transient:define-menu menu "Stashing changes and using stashes." (title "Stash"))
 
-(define (%git-repository-of b) (and b (buffers:with-buffer b (git-mode:repository))))
 
 (define (%stash-at-point)
   (let ([b (buffers:current)])
@@ -50,7 +49,7 @@
     (if (string=? answer "") default answer)))
 
 (define (%stash-choices repository)
-  (map (lambda (s) (cons (string-append (car s) " " (cdr s)) (car s))) (git:stashes repository)))
+  (map (lambda (s) (cons (string-append (git:stash-name s) " " (git:stash-subject s)) (git:stash-name s))) (git:stashes repository)))
 
 (define (%read-stash prompt)
   (let* ([repository (git-mode:current-repository)] [choices (%stash-choices repository)] [at (%stash-at-point)])
@@ -63,7 +62,9 @@
 
 (define (%stash-or-read prompt) (or (%stash-at-point) (%read-stash prompt)))
 
-(define (%subject repository stash) (cond [(assoc stash (git:stashes repository)) => cdr] [else ""]))
+(define (%subject repository stash)
+  (let ([s (find (lambda (s) (string=? (git:stash-name s) stash)) (git:stashes repository))])
+    (if s (git:stash-subject s) "")))
 
 (define (%including arguments prefix)
   (cond
@@ -354,15 +355,15 @@
     (let ([stashes (git:stashes (git-mode:repository))])
       (buffers:reconcile! b (document:token (buffers:document b) 0)
         (list (apply git-mode:stashes-section '((type . stashes) (value . "refs/stash") (hidden . #f)) "Stashes"
-                     (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(car s))) (list (car s) " " (cdr s)))) stashes)))))))
+                     (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(git:stash-name s)))
+                                     (list (git-mode:margin (git:stash-name s) (git:stash-time s) "") (git:stash-name s) " " (git:stash-subject s))))
+                          stashes)))))))
 
 (commands:define-command (show-list)
   "Shows the list of stashes, in the view of the Git buffer it is called from."
   (let ([b (git-mode:buffer (git-mode:current-repository) "git-stashes" list-mode %refresh-list!)])
     (git-mode:refresh-buffer b)
-    (if (%git-repository-of (buffers:current))
-        (layout:switch-to-buffer b)
-        (layout:select! (layout:display-buffer b)))))
+    (git-mode:show-buffer! b)))
 
 (define (%stash-diff section view) (commands:run show (ui:section-value section)) #t)
 
@@ -398,6 +399,8 @@
 (transient:add! git-mode:dispatch-menu #f (transient:command "z" "Stash" show-menu))
 (transient:add! git-diff:menu "Actions" (transient:command "t" "Show stash" show))
 (keys:bind! git-mode:keymap "z" show-menu)
+(keys:bind! list-keymap "L" git-mode:show-margin-menu)
+(tables:set! git-mode:margins list-mode (git-mode:margin-settings (git-mode:margin-parts shown) (git-mode:margin-style age) 18))
 (keys:remap! git-mode:stash-section-keys git-mode:visit-thing show)
 (keys:remap! git-mode:stash-section-keys git-mode:delete-thing drop)
 (keys:bind! git-mode:stash-section-keys "a" apply-stash)
