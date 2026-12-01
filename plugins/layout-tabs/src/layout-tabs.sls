@@ -67,9 +67,6 @@
   (let ([s (document:node-attribute node 'labels 'title)])
     (if (and (symbol? s) (enum-set-member? s (enum-set-universe (label-sets)))) s 'title)))
 
-(define (%panel-size node)
-  (let ([s (document:node-attribute node 'panel-size #f)]) (and (layout-split:counted-size? s) s)))
-
 (define (%collapsible? node) (and (document:node-attribute node 'collapsible #f) #t))
 
 (define (%collapsed? node) (and (%collapsible? node) (document:node-attribute node 'collapsed #f) #t))
@@ -120,7 +117,7 @@
 ;; Source order follows the screen's, so a strip below or right of the
 ;; panel comes after it.
 (define (%draw-tabs node children focused draw-child client)
-  (let* ([strip (%strip node)] [labels (%labels node)] [collapsed? (%collapsed? node)] [size (%panel-size node)]
+  (let* ([strip (%strip node)] [labels (%labels node)] [collapsed? (%collapsed? node)]
          [shown (let ([s (%shown node children (and focused (find (lambda (c) (same-part? c focused)) children)))])
                   (and (pair? s) (car s)))]
          [strip-element
@@ -132,10 +129,7 @@
          [panel
           (if (not shown)
               (list)
-              (list (haml (:div.tabs-panel ([role "tabpanel"] [aria-label (layout:part-title shown)]
-                                            [data-size (and size (symbol->string (car size)))]
-                                            [style (and size (string-append "--layout-tabs-panel-size:" (number->string (cadr size))
-                                                                            (if (eq? (car size) 'columns) "ch" "lh")))])
+              (list (haml (:div.tabs-panel ([role "tabpanel"] [aria-label (layout:part-title shown)])
                             (draw-child shown)))))])
     (haml (:div.tabs ([class (layout:part-class node)] [data-strip (symbol->string strip)] [data-labels (symbol->string labels)]
                       [data-collapsed (and collapsed? "")])
@@ -198,15 +192,25 @@
     (assertion-violation 'layout-tabs:display-in-new-tab "not a buffer" b))
   (let* ([selected (layout:selected-view)] [atom (layout:view-node selected)])
     (and atom (not (layout:locked? atom))
+         (let ([region (%tab-region selected)])
+           (and (layout:allows-splitting? region) (not (layout:dedicated? region))))
          (let ([new (add-tab! selected b)])
            (layout:select! new)
            new))))
+
+;; The new tab goes beside the view's in the tabs around it, so it is
+;; those tabs' region that must take a view.
+(define (%tab-region view)
+  (let-values ([(tabs tab) (%view-tabs view)])
+    (layout:region-of (or tabs (layout:view-node view)))))
 
 (commands:define-command (new-tab)
   "Adds a tab after the selected view's tab, showing its buffer as the selected view does, and selects it."
   (let ([a (layout:view-node (layout:selected-view))])
     (unless (and a (not (layout:locked? a)))
-      (error 'layout-tabs:new-tab "a locked part")))
+      (error 'layout-tabs:new-tab "a locked part"))
+    (unless (layout:allows-splitting? (%tab-region (layout:selected-view)))
+      (error 'layout-tabs:new-tab "cannot split here")))
   (unless (views:buffer (layout:selected-view))
     (error 'layout-tabs:new-tab "the view shows no buffer"))
   (let* ([v (layout:selected-view)] [new (add-tab! v (views:buffer v))])
@@ -222,14 +226,14 @@
     (layout:delete-part! tab)))
 
 ;; A lock binds the user's commands, so a tab holding a locked part stays.
-;; Tabs outside the selected view's level are persistent for it, and its
-;; level's window history could not bring them back.
+;; Tabs outside the selected view's region are persistent for it, and its
+;; region's window history could not bring them back.
 (commands:define-command (close-other-tabs)
-  "Deletes every tab but the selected view's, in the innermost tabs that hold it, inside its level, except tabs holding a locked part."
+  "Deletes every tab but the selected view's, in the innermost tabs that hold it, inside its region, except tabs holding a locked part."
   (let loop ()
     (let-values ([(tabs tab) (%selected-tabs 'layout-tabs:close-other-tabs)])
-      (unless (fx< (document:node-start (layout:level-of (layout:selected-view))) (document:node-start tabs))
-        (error 'layout-tabs:close-other-tabs "the selected view is in no tabs inside its level"))
+      (unless (fx< (document:node-start (layout:region-of (layout:selected-view))) (document:node-start tabs))
+        (error 'layout-tabs:close-other-tabs "the selected view is in no tabs inside its region"))
       (let ([other (find (lambda (c) (not (or (same-part? c tab) (holds-locked? c)))) (parts tabs))])
         (when other
           (layout:delete-part! other)
@@ -318,11 +322,16 @@
   (unless (real? depth)
     (assertion-violation who "not a real number" depth)))
 
+(define (%region-tabs n)
+  (and (not (document:atom? n))
+       (eq? (document:node-kind n) (buffers:kind-name (buffers:constructor-kind layout:region)))
+       (let ([part (car (parts n))]) (and (%tabs? part) part))))
+
 (define (%side-tabs side depth)
-  (find (lambda (n)
-          (and (%tabs? n)
-               (or (not depth) (let ([d (document:node-attribute n 'depth #f)]) (and (real? d) (= d depth))))))
-        (layout-split:parts-at-side side)))
+  (exists (lambda (n)
+            (and (or (not depth) (let ([d (document:node-attribute n 'depth #f)]) (and (real? d) (= d depth))))
+                 (%region-tabs n)))
+          (layout-split:parts-at-side side)))
 
 (define side-tabs
   (case-lambda
@@ -364,7 +373,7 @@
         (layout:select! (layout:part-view tabs)))))
 
 (define (%placed-tabs)
-  (apply append (map (lambda (side) (filter %tabs? (layout-split:parts-at-side side)))
+  (apply append (map (lambda (side) (filter values (map %region-tabs (layout-split:parts-at-side side))))
                      (enum-set->list (enum-set-universe (layout:directions))))))
 
 ;; Each change replaces the part, which moves the parts after it, so each
@@ -393,20 +402,21 @@
         (%change-each! %collapsed-by-all? (lambda (n) (layout:set-part-attribute! n 'collapsed #f))))))
 
 (define (%check-side-attributes who attributes)
+  (unless (and (list? attributes) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) attributes))
+    (assertion-violation who "not an association list of attributes" attributes))
   (for-each
     (lambda (p)
       (let ([v (cdr p)])
         (case (car p)
           [(title icon) (assertion-violation who "an attribute of a tab, which its view gives" (car p))]
+          [(view buffer depth size) (assertion-violation who "an attribute of the sidebar's region" (car p))]
           [(strip) (unless (and (symbol? v) (enum-set-member? v (enum-set-universe (strips))))
                      (assertion-violation who "not a strip" v))]
           [(labels) (unless (and (symbol? v) (enum-set-member? v (enum-set-universe (label-sets))))
                       (assertion-violation who "not labels" v))]
-          [(panel-size) (unless (layout-split:counted-size? v)
-                          (assertion-violation who "not (columns n) or (lines n)" v))]
           [(collapsible collapsed) (unless (boolean? v)
                                      (assertion-violation who "not a boolean" v))]
-          [else (void)])))
+          [else (assertion-violation who "not an attribute of a sidebar's tabs" (car p))])))
     attributes))
 
 (define (%append-tab! tabs b)
@@ -415,25 +425,28 @@
       (buffers:replace! layout:buffer at at (%view-datum new b)))
     new))
 
-;; display-at-side places the view's atom with every attribute; wrapping
-;; it gives the container those that describe its place, as add-tab! does.
-(define (%wrap-placed! view)
+(define (%wrap-placed! view attributes)
   (let ([atom (layout:view-node view)])
-    (buffers:replace! layout:buffer (document:node-start atom) (document:node-end atom) (wrapped container atom '()))
+    (buffers:replace! layout:buffer (document:node-start atom) (document:node-end atom)
+      (container attributes (car (document:datums (document:slice (buffers:document layout:buffer)
+                                                                  (document:node-start atom) (document:node-end atom))))))
     view))
 
 (define display-in-side-tabs
   (case-lambda
-    [(side depth size) (display-in-side-tabs side depth size '())]
-    [(side depth size attributes)
-     (let ([place (layout-split:display-at-side side depth size attributes)])
+    [(side depth size) (display-in-side-tabs side depth size '((unsplittable . #t)) '())]
+    [(side depth size rules) (display-in-side-tabs side depth size rules '())]
+    [(side depth size rules attributes)
+     (unless (or (layout-split:counted-size? size) (and (real? size) (exact? size) (< 0 size) (<= size 1)))
+       (assertion-violation 'layout-tabs:display-in-side-tabs "not a fraction, (columns n) or (lines n)" size))
+     (let ([place (layout-split:display-at-side side depth size rules)])
        (%check-side-attributes 'layout-tabs:display-in-side-tabs attributes)
        (lambda (b)
          (unless (buffers:buffer? b)
            (assertion-violation 'layout-tabs:display-in-side-tabs "not a buffer" b))
          (or (layout:find-view b)
              (let ([tabs (%side-tabs side depth)])
-               (if tabs (%append-tab! tabs b) (%wrap-placed! (place b)))))))]))
+               (if tabs (%append-tab! tabs b) (%wrap-placed! (place b) attributes))))))]))
 
 (commands:define-command (wrap-in-tabs)
   "Wraps the selected part in tabs."

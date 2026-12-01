@@ -23,13 +23,13 @@
     (views:set-point! a 5)
     (test-user:press! "C-x 2")
     (let ([below (cadr (layout:views))])
-      (check-equal? (list 'layout:level (list 'column (layout-split-test/parts:name-of a) (layout-split-test/parts:name-of a))) (outline))
+      (check-equal? (list 'layout:region (list 'layout:region (list 'column (layout-split-test/parts:name-of a) (layout-split-test/parts:name-of a)))) (outline))
       (check (eq? a (layout:selected-view)))
       (check-equal? 5 (views:point below))
       (test-user:press! "C-x 3")
       (let ([right (cadr (layout:views))])
-        (check-equal? (list 'layout:level (list 'column (list 'row (layout-split-test/parts:name-of a) (layout-split-test/parts:name-of a))
-                                                (layout-split-test/parts:name-of a)))
+        (check-equal? (list 'layout:region (list 'layout:region (list 'column (list 'row (layout-split-test/parts:name-of a) (layout-split-test/parts:name-of a))
+                                                (layout-split-test/parts:name-of a))))
                       (outline))
         (check (eq? a (layout:selected-view)))
         (check-equal? 5 (views:point right))))))
@@ -62,33 +62,33 @@
     (layout:select! a)
     (test-user:press! "C-u 5 C-x 2")
     (let ([below (cadr (layout:views))])
-      (check-equal? '(layout:level (column "a" "a")) (outline))
+      (check-equal? '(layout:region (layout:region (column "a" "a"))) (outline))
       (check-equal? '(((size lines 5)) ()) (map attributes-of (list a below)))
       (check (eq? a (layout:selected-view))))
     (set-parts! (atom a))
     (layout:select! a)
     (test-user:press! "C-u - 5 C-x 3")
     (let ([right (cadr (layout:views))])
-      (check-equal? '(layout:level (row "a" "a")) (outline))
+      (check-equal? '(layout:region (layout:region (row "a" "a"))) (outline))
       (check-equal? '(() ((size columns 5))) (map attributes-of (list a right))))
     (set-parts! (layout-split:container '((direction . row)) (atom a) (atom b)))
     (layout:select! a)
     (test-user:press! "C-u 7 C-x 3")
-    (check-equal? '(layout:level (row "a" "a" "b")) (outline))
+    (check-equal? '(layout:region (layout:region (row "a" "a" "b"))) (outline))
     (check-equal? '(((weight . 1/2) (size columns 7)) ((weight . 1/2)) ()) (map attributes-of (layout:views)))
     (check-equal? '((layout-split:split-below "a view cannot be 0 lines high")) (refusals-on "C-u 0 C-x 2"))
-    (check-equal? '(layout:level (row "a" "a" "b")) (outline))))
+    (check-equal? '(layout:region (layout:region (row "a" "a" "b"))) (outline))))
 
 (test "split-view! joins a split of its direction, halving the view's weight, or wraps the view in a new one; it takes a buffer, and checks its arguments"
   (let ([a (fresh "a")] [b (fresh "b")])
     (set-parts! (layout-split:container '((direction . row)) (atom a) (atom b)))
     (layout:select! a)
     (let ([new (layout-split:split-view! a (layout-split:direction row))])
-      (check-equal? '(layout:level (row "a" "a" "b")) (outline))
+      (check-equal? '(layout:region (layout:region (row "a" "a" "b"))) (outline))
       (check-equal? '(1/2 1/2 #f) (weights a new b))
       (check-equal? '() (views:previous-buffers new)))
     (let ([other (layout-split:split-view! b (layout-split:direction column) (named "other"))])
-      (check-equal? '(layout:level (row "a" "a" (column "b" "other"))) (outline))
+      (check-equal? '(layout:region (layout:region (row "a" "a" (column "b" "other")))) (outline))
       (check-equal? '() (views:previous-buffers other)))
     (check (eq? a (layout:selected-view)))
     (check-raises (test-runner:raised-with 'layout-split:split-view! "not a split direction") (layout-split:split-view! a 'diagonal))
@@ -132,7 +132,7 @@
                   (layout-split:container '((direction . column)) (atom a) (atom b))
                   (atom c)))
     (layout:select! a)
-    (let ([column-weight (lambda () (cdr (assq 'weight (cadr (caddr (caddr (layout-split-test/parts:tree)))))))])
+    (let ([column-weight (lambda () (cdr (assq 'weight (cadr (caddr (caddr (caddr (layout-split-test/parts:tree))))))))])
       (test-user:press! "C-x }")
       (check-equal? '(6/5 4/5 #f #f) (cons (column-weight) (weights c a b)))
       (test-user:press! "C-u C-x {")
@@ -154,7 +154,7 @@
       (check-equal? 1 (length (test-runner:shown-reports-during (lambda () (test-user:press! "}")))))
       (check-equal? after (weights a b c)))))
 
-(test "balancing sets every weight in the selected view's level to 1, zoomed or not"
+(test "balancing sets every weight in the selected view's region to 1, zoomed or not"
   (let-values ([(a b c d) (three-in-a-row!)])
     (commands:run layout-split:enlarge 2)
     (commands:run layout:zoom)
@@ -166,11 +166,11 @@
   (let-values ([(a b c d) (three-in-a-row!)])
     (layout:set-part-attribute! (document:enclosing (buffers:document layout:buffer) (document:node-start (layout:view-node a)))
                                 'weight 4/5)
-    (let ([row-weight (cdr (assq 'weight (cadr (caddr (caddr (layout-split-test/parts:tree))))))])
+    (let ([row-weight (cdr (assq 'weight (cadr (caddr (caddr (caddr (layout-split-test/parts:tree)))))))])
       (check-equal? 4/5 row-weight)
       (layout:delete-part! (layout:view-node b))
       (layout:delete-part! (layout:view-node c))
-      (check-equal? '(layout:level (column "a" "d")) (outline))
+      (check-equal? '(layout:region (layout:region (column "a" "d"))) (outline))
       (check-equal? (list row-weight) (weights a))
       (check (eq? a (layout:selected-view))))))
 
@@ -187,30 +187,32 @@
       (check-equal? #f (layout-split:display-below (named "newer")))
       (layout:select! a)
       (let ([v (layout-split:display-right (named "newest"))])
-        (check-equal? '(layout:level (column (layout:level (row "a" "newest")) "*Echo*")) (outline))
+        (check-equal? '(layout:region (column (layout:region (row "a" "newest")) (layout:region "*Echo*"))) (outline))
         (check (eq? a (layout:selected-view)))
         (check (eq? v (layout-split:display-below (named "newest"))))))))
 
-(test "balancing leaves a locked split and its children, sized children and the levels inside the level as they are, and nothing outside it"
+(test "balancing leaves a locked split and its children, sized children and the regions inside the region as they are, and nothing outside it"
   (let ([vs (map fresh '("v1" "v7" "v8" "v9" "v10" "v11" "echo"))])
     (define (v name) (find (lambda (w) (string=? name (layout-split-test/parts:name-of w))) vs))
-    (set-parts! (layout-split:container '((direction . column) (weight . 1/2))
-                  (layout:level '()
-                    (layout-split:container '((direction . row))
-                      (atom (v "v1") '(weight . 2))
-                      (layout-split:container '((direction . column) (weight . 3) (locked . #t)) (atom (v "v7") '(weight . 2)) (atom (v "v8")))
-                      (atom (v "v9") '(weight . 2) '(size . 1/4))
-                      (layout:level '((weight . 5)) (layout-split:container '((direction . column)) (atom (v "v10") '(weight . 3)) (atom (v "v11"))))))
-                  (atom (v "echo") '(depth . 90) '(size . content) '(locked . #t) '(weight . 3))))
+    (layout-split-test/parts:set-screen!
+      (layout-split:container '((direction . column) (weight . 1/2))
+        (layout-split-test/parts:yours
+          (layout-split:container '((direction . row))
+            (atom (v "v1") '(weight . 2))
+            (layout-split:container '((direction . column) (weight . 3) (locked . #t)) (atom (v "v7") '(weight . 2)) (atom (v "v8")))
+            (atom (v "v9") '(weight . 2) '(size . 1/4))
+            (layout:region '((weight . 5)) (layout-split:container '((direction . column)) (atom (v "v10") '(weight . 3)) (atom (v "v11"))))))
+        (layout:region '((depth . 90) (size . content) (locked . #t) (weight . 3)) (atom (v "echo")))))
     (layout:select! (v "v1"))
     (commands:run layout-split:balance)
-    (check-equal? '(1 2 #f 2 3 #f 3) (apply weights vs))
-    (let ([inner-level (let find-level ([d (caddr (caddr (layout-split-test/parts:tree)))])
-                         (cond
-                           [(vector? d) #f]
-                           [(and (eq? (car d) 'layout:level) (pair? (cadr d))) d]
-                           [else (exists find-level (cddr d))]))])
-      (check-equal? '((weight . 1)) (cadr inner-level)))
+    (check-equal? '(1 2 #f 2 3 #f #f) (apply weights vs))
+    (check-equal? 3 (document:node-attribute (layout:region-of (v "echo")) 'weight #f))
+    (let ([inner-region (let find-region ([d (caddr (caddr (caddr (layout-split-test/parts:tree))))])
+                          (cond
+                            [(vector? d) #f]
+                            [(and (eq? (car d) 'layout:region) (pair? (cadr d))) d]
+                            [else (exists find-region (cddr d))]))])
+      (check-equal? '((weight . 1)) (cadr inner-region)))
     (check-equal? '((direction . column) (weight . 1/2)) (cadr (caddr (layout-split-test/parts:tree))))))
 
 (define (flexes)
@@ -228,7 +230,7 @@
                     "--layout-split-flex:1.0 1 0" "--layout-split-flex:0 0 5lh" "--layout-split-flex:none")
                   (flexes))
     (layout-split:split-view! a (layout-split:direction column))
-    (check-equal? '((direction . column) (size columns 30)) (cadr (caddr (caddr (layout-split-test/parts:tree)))))
+    (check-equal? '((direction . column) (size columns 30)) (cadr (caddr (caddr (caddr (layout-split-test/parts:tree))))))
     (check-equal? '(() ()) (map attributes-of (list-head (layout:views) 2)))))
 
 (define v-names '("t1" "t7" "t8" "t9" "t10" "t12"))
@@ -239,15 +241,15 @@
     (set-parts! (layout-split:container '((direction . row))
                   (layout-split:container '((size columns 30) (direction . column)) (atom (v 0) '(weight . 2)) (atom (v 1) '(size lines 5)))
                   (layout-split:container '((direction . column) (locked . #t)) (atom (v 2)) (atom (v 3)))
-                  (layout:level '() (layout-split:container '((direction . row)) (atom (v 4)) (atom (v 5))))))
+                  (layout:region '() (layout-split:container '((direction . row)) (atom (v 4)) (atom (v 5))))))
     (layout:select! (v 0))
     (v 0)))
 
-(test "C-x w t turns each split in the selected view's level between side by side and stacked, keeping weights and sizes, locked parts and the levels inside"
+(test "C-x w t turns each split in the selected view's region between side by side and stacked, keeping weights and sizes, locked parts and the regions inside"
   (let* ([first (transposable!)] [before (layout-split-test/parts:tree)])
     (test-user:press! "C-x w t")
-    (check-equal? '(layout:level (column (row "t1" "t7") (column "t8" "t9") (layout:level (row "t10" "t12")))) (outline))
-    (check-equal? '((size columns 30) (direction . row)) (cadr (caddr (caddr (layout-split-test/parts:tree)))))
+    (check-equal? '(layout:region (layout:region (column (row "t1" "t7") (column "t8" "t9") (layout:region (row "t10" "t12"))))) (outline))
+    (check-equal? '((size columns 30) (direction . row)) (cadr (caddr (caddr (caddr (layout-split-test/parts:tree))))))
     (check (eq? first (layout:selected-view)))
     (layout-split:transpose)
     (check-equal? before (layout-split-test/parts:tree))))
@@ -262,17 +264,17 @@
     (test-user:press! "C-c <left>")
     (check-equal? before (layout-split-test/parts:tree))))
 
-(test "a level with no split to transpose raises; a split holding a placed part keeps its direction; from a placed part nothing turns"
+(test "a region with no split to transpose raises; a split holding a placed part keeps its direction; from a placed part nothing turns"
   (let ([a (fresh "a")])
     (set-parts! (atom a))
     (layout:select! a)
-    (check-raises (test-runner:raised-with 'layout-split:transpose "no split to transpose in the selected view's level") (layout-split:transpose))
+    (check-raises (test-runner:raised-with 'layout-split:transpose "no split to transpose in the selected view's region") (layout-split:transpose))
     (set-parts! (layout-split:container '((direction . row))
                   (layout-split:container '() (atom a) (atom (fresh "b")))
                   (atom (fresh "placed") '(depth . 50))))
     (layout:select! a)
     (layout-split:transpose)
-    (check-equal? '(layout:level (row (column "a" "b") "placed")) (outline))
+    (check-equal? '(layout:region (layout:region (row (column "a" "b") "placed"))) (outline))
     (set-parts! (atom a))
     (let* ([echo (place-echo! (named " *Echo Area*"))]
            [explorer ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "*explorer*"))]
@@ -280,7 +282,7 @@
       (for-each
         (lambda (v)
           (layout:select! v)
-          (check-raises (test-runner:raised-with 'layout-split:transpose "no split to transpose in the selected view's level") (layout-split:transpose))
+          (check-raises (test-runner:raised-with 'layout-split:transpose "no split to transpose in the selected view's region") (layout-split:transpose))
           (check-equal? placed (layout-split-test/parts:tree)))
         (list explorer echo)))))
 
@@ -289,9 +291,9 @@
     (set-parts! (layout-split:container '((direction . row)) (atom a) (atom b)))
     (layout:select! b)
     (test-user:press! "s-' w r RET")
-    (check-equal? '(layout:level (row "a" (row "b"))) (outline))
+    (check-equal? '(layout:region (layout:region (row "a" (row "b")))) (outline))
     (test-user:press! "s-' w c RET")
-    (check-equal? '(layout:level (row "a" (row (column "b")))) (outline))))
+    (check-equal? '(layout:region (layout:region (row "a" (row (column "b"))))) (outline))))
 
 (test "the kind's stylesheet is in web's table of stylesheets"
   (check-equal? "layout-split/layout-split.css" (tables:ref web:stylesheets 'layout-split #f)))
@@ -321,7 +323,7 @@
                   (layout-split:container '((direction . row)) (atom a) (atom b))
                   (atom c)))
     (layout:select! a)
-    (let ([row-weight (lambda () (cdr (assq 'weight (cadr (caddr (caddr (layout-split-test/parts:tree)))))))])
+    (let ([row-weight (lambda () (cdr (assq 'weight (cadr (caddr (caddr (caddr (layout-split-test/parts:tree))))))))])
       (test-user:press! "C-u 2 C-x ^")
       (check-equal? '(7/5 3/5 #f #f) (cons (row-weight) (weights c a b)))
       (commands:run layout-split:shrink-vertically 1)

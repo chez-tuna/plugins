@@ -109,7 +109,7 @@
     (check-equal? "c" (selected))
     (check (opened? c))))
 
-(test "opening a container inside the user's level is a step of the level's window history, and going back closes it and moves the selection on"
+(test "opening a container inside the user's region is a step of the region's window history, and going back closes it and moves the selection on"
   (let-values ([(a b c) (drawer-beside! drawer)])
     (close! b)
     (test-user:press! "s-<right>")

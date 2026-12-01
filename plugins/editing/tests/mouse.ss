@@ -174,7 +174,7 @@
         (test-user:settle)
         ;; The client's last screen still draws the view, as a page's does
         ;; until its next screen arrives.
-        (layout:delete-part! (layout:view-node gone))
+        (layout:delete-part! (layout:region-of gone))
         (let ([reported (editing-test/scene:reports-during (lambda () (test-user:click! gone 4)))])
           (check (pair? reported))
           (check (for-all (lambda (r) (equal? r '(#f "Stale click: what was clicked is gone"))) reported)))

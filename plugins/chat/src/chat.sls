@@ -987,7 +987,7 @@
       (layout:delete-part! (layout:view-node v))))
 
 ;; The selected view goes last, so it is kept when it is the last view
-;; its level has.
+;; its region has.
 (commands:define-command (toggle)
   "Shows the chat used last in the current buffer's project, or stops showing it in every view that shows it."
   (let* ([b (%current-buffer)] [last (%last-in b #f)]

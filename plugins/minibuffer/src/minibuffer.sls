@@ -217,7 +217,7 @@
   (define (bar-view) (layout:find-view buffer))
 
   (define (set-other-view! v on?)
-    (let ([node (or (layout:view-node v) (layout:popup-node v))])
+    (let ([node (or (layout:region-of v) (layout:popup-node v))])
       (when node (layout:set-part-attribute! node 'other-view on?))))
 
   (define (narrow-views! shown)

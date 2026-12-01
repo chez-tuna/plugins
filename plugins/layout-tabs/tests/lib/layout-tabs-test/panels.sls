@@ -2,8 +2,8 @@
 (import (tuna) (layout) (layout-tabs) (buffers) (document) (views) (commands) (options) (modes) (ui))
 
 (define placement
-  (layout-tabs:display-in-side-tabs (layout:direction left) 50 'content
-    `((strip . ,(layout-tabs:strip left)) (labels . ,(layout-tabs:labels icon)) (panel-size columns 30) (collapsible . #t))))
+  (layout-tabs:display-in-side-tabs (layout:direction left) 50 '(columns 30) '((unsplittable . #t) (dedicated . #t))
+    `((strip . ,(layout-tabs:strip left)) (labels . ,(layout-tabs:labels icon)) (collapsible . #t))))
 
 (define (%panel! name title icon content)
   (let ([b (or (buffers:find name) (buffers:make name content))])

@@ -87,7 +87,7 @@
     (click! (cadr three) 2)
     (check-equal? (list 1 #t) (list (length (layout:views)) (eq? (view) (cadr three))))))
 
-(test "the right button deletes neither the only window of its level, even in a container holding only it, nor a locked one"
+(test "the right button deletes neither the only window of its region, even in a container holding only it, nor a locked one"
   (let ([only (view)])
     (click! only 3)
     (check-equal? (list 1 #t) (list (length (layout:views)) (eq? (view) only)))

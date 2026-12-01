@@ -25,7 +25,7 @@
     (check-equal? 0 status)
     (check-equal? "" errors)))
 
-(test "the layout, the selection order and the zoom outlast a restart, with each view's point; the zoom is saved as the view's number and how far out its level is"
+(test "the layout, the selection order and the zoom outlast a restart, with each view's point; the zoom is saved as the view's number and how far out its region is"
   (let ([h (home "restarted")])
     (passes "restart/first.ss" h)
     (let ([expected (read-datum (string-append h "/expected.ss"))])
@@ -40,25 +40,26 @@
         (write-datum! (saved-file h "saved-layout") datum)
         (passes "restart/refused.ss" h)
         (check (file-exists? (string-append (saved-file h "saved-layout") ".rejected")))))
-    '("no-unlocked-view" "level-in-level" "text" "view-twice")
-    '((layout:level () #(views:view ((view . 1) (buffer . "notes") (locked . #t))))
-      (layout:level () (layout:level () #(views:view ((view . 1) (buffer . "notes")))))
-      (layout:level () (layout-split:container ((direction . row)) "text"))
-      (layout:level ()
+    '("no-unlocked-view" "region-of-two" "text" "view-twice" "level")
+    '((layout:region () #(views:view ((view . 1) (buffer . "notes") (locked . #t))))
+      (layout:region () #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 2) (buffer . "notes"))))
+      (layout:region () (layout-split:container ((direction . row)) "text"))
+      (layout:region ()
         (layout-split:container ((direction . row))
-          #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 1) (buffer . "notes"))))))))
+          #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 1) (buffer . "notes")))))
+      (layout:level () #(views:view ((view . 1) (buffer . "notes")))))))
 
 (test "with no buffer, or only internal ones, the layout starts on a new *scratch*"
   (passes "restart/no-buffer.ss" (home "no-buffer"))
   (passes "restart/internal.ss" (home "internal")))
 
 (define two-and-a-bar
-  '(layout:level ()
+  '(layout:region ((unsplittable . #t) (dedicated . #t))
      (layout-split:container ((direction . column))
-       (layout:level ()
+       (layout:region ((other-view . #t))
          (layout-split:container ((direction . row))
            #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 2) (buffer . "notes")))))
-       #(views:view ((view . 3) (buffer . "notes") (depth . 90) (locked . #t))))))
+       (layout:region ((depth . 90) (locked . #t)) #(views:view ((view . 3) (buffer . "notes")))))))
 
 (test "a saved order headed by a locked part selects the view the user worked in, and the locked part keeps its place after it"
   (let ([h (home "locked-first")])
@@ -72,12 +73,12 @@
   (let ([h (home "placed-first")])
     (test-runner:make-home! h)
     (write-datum! (saved-file h "saved-layout")
-      '(layout:level ()
+      '(layout:region ((unsplittable . #t) (dedicated . #t))
          (layout-split:container ((direction . column))
-           (layout:level ()
+           (layout:region ((other-view . #t))
              (layout-split:container ((direction . row))
                #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 2) (buffer . "notes")))))
-           #(views:view ((view . 3) (buffer . "notes") (depth . 90))))))
+           (layout:region ((depth . 90)) #(views:view ((view . 3) (buffer . "notes")))))))
     (write-datum! (saved-file h "saved-selection") '((3 1 2) #f))
     (write-datum! (string-append h "/expected.ss") '(3 (3 1 2) #f))
     (passes "restart/selection.ss" h)))

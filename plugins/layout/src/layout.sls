@@ -12,22 +12,23 @@
   "A procedure of the selected view's buffer name that returns the title of every client's page.")
 
 (options:define-option history-limit 10 (lambda (v) (and (integer? v) (exact? v) (>= v 0)))
-  "How many window changes each level's history keeps to go back through; 0 keeps none.")
+  "How many window changes each region's history keeps to go back through; 0 keeps none.")
 
 (options:define-option view-title #f (lambda (v) (or (not v) (string? v)))
   "A view's title, read in the view, for the parts whose atom has no title; #f for its buffer's name.")
 
 (module %internals
-  (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-level
+  (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-region
    open-layout! opened-popups current-index index-atom index-of-id atom-of part-of
-   view-of atom-id selected-id shown-views select-id! set-zoom! current-zoom current-order zoom-level children root-node
+   view-of atom-id selected-id shown-views select-id! set-zoom! current-zoom current-order zoom-region children root-node
    locked-node? locked-in? title-of shown-buffer-name draw-layout draw-popups neighbour-of remove-part! check-removable removed-part removal-refusal node-datum
    note-batch save-now! selected-keymaps enclosing-keymaps most-recent-atom atoms-in order-views
-   enclosing-level reference-atom level-units unit-placed? other-view-in? deselect-id! same-node? same-level? visible-atoms index-atoms
+   enclosing-region reference-atom other-view-in? deselect-id! same-node? same-region? visible-atoms index-atoms
    in-part-mode? enter-part-mode! leave-part-mode! selection-in choose-part! drawn-part-class
    choose-datum! parent-part child-part sibling-part end-part shift-part! lift-part! lower-part! raise-part!
    splice-part! wrap-part! deletion-successor check-unlocked check-holds-no-locked mode-key? beside-in! part-datum? container-entry
-   note-before! note-after! history-step! parent-in holds-range? popups-index index-atom-list datum-attributes with-attributes)
+   note-before! note-after! note-displayed! history-step! parent-in holds-range? popups-index index-atom-list datum-attributes with-attributes
+   rule? region? splittable-in? dedicated-in? keeps-history-in? cycle-atoms after-other-view other-view-set at-prompt?)
 
   (define main-thread (get-thread-id))
 
@@ -81,15 +82,13 @@
          (let ([id (assq 'view (vector-ref d 1))]) (and id (fixnum? (cdr id)) (fx> (cdr id) 0)))
          (let ([b (assq 'buffer (vector-ref d 1))]) (and b (string? (cdr b))))))
 
-  (define (level-datum? d) (and (pair? d) (eq? (car d) 'layout:level)))
+  (define (region-datum? d) (and (pair? d) (eq? (car d) 'layout:region)))
 
-  ;; Two levels with nothing between them would mark one boundary twice,
-  ;; and a zoom counted in levels would count a step that hides nothing.
   (define (part-datum? d known?)
     (or (view-atom-datum? d)
         (and (pair? d) (symbol? (car d)) (pair? (cdr d)) (attributes? (cadr d)) (pair? (cddr d))
              (list? (cddr d)) (known? (car d))
-             (or (not (level-datum? d)) (and (null? (cdddr d)) (not (level-datum? (caddr d)))))
+             (or (not (region-datum? d)) (null? (cdddr d)))
              (for-all (lambda (c) (part-datum? c known?)) (cddr d)))))
 
   (define (true-attribute? attributes key)
@@ -113,7 +112,7 @@
   ;; for its shape only; an edit is checked against the kinds loaded.
   (define (layout-datum? v)
     (and (part-datum? v (lambda (kind) #t))
-         (level-datum? v)
+         (region-datum? v)
          (unlocked-view-datum? v)
          (distinct-ids? (datum-view-ids v '()))))
 
@@ -141,12 +140,11 @@
 
   (define (check-popup-parts node edit) (parts-fit? node edit #t))
 
-  (define (check-level node edit)
+  (define (check-region node edit)
     (let ([s (buffers:edit-start edit)] [datums (document:datums (buffers:piece-document (buffers:edit-inserted edit)))])
       (and (fx= s (fx+ (document:node-start node) 1))
            (fx= (fx+ s (buffers:piece-length (buffers:edit-removed edit))) (fx- (document:node-end node) 1))
            (fx= (length datums) 1)
-           (not (level-datum? (car datums)))
            (parts-fit? node edit #f))))
 
   (saved:define-saved saved-layout #f (lambda (v) (or (not v) (layout-datum? v))))
@@ -324,22 +322,35 @@
 
   (define (selected-id) (current-index) (car view-order))
 
-  (define (level? n) (and (not (document:atom? n)) (eq? (document:node-kind n) 'layout:level)))
+  (define (region? n) (and (not (document:atom? n)) (eq? (document:node-kind n) 'layout:region)))
 
-  (define (enclosing-level ix n)
+  (define (enclosing-region ix n)
     (let loop ([p (parent-in ix n)])
-      (if (or (not p) (level? p)) p (loop (parent-in ix p)))))
+      (if (or (not p) (region? p)) p (loop (parent-in ix p)))))
 
-  (define (zoom-level ix atom target)
-    (let loop ([l (enclosing-level ix atom)] [k 1])
-      (let ([out (enclosing-level ix l)])
+  (define (zoom-region ix atom target)
+    (let loop ([l (enclosing-region ix atom)] [k 1])
+      (let ([out (enclosing-region ix l)])
         (if (or (not out) (and (fixnum? target) (fx= k target))) l (loop out (fx+ k 1))))))
 
-  ;; Zoom draws the zoomed view in place of its level's part, so it is
-  ;; known by that level's start and the view's atom.
+  ;; Zoom draws the zoomed view in place of its region's part, so it is
+  ;; known by that region's start and the view's atom.
   (define (zoom-place ix z)
     (and z (let ([a (index-atom ix (car z))])
-             (and a (cons (document:node-start (zoom-level ix a (cdr z))) a)))))
+             (and a (cons (document:node-start (zoom-region ix a (cdr z))) a)))))
+
+  ;; A region's rules hold only when present, as a lock does, so setting
+  ;; one to #f removes it.
+  (define (rule? n key) (and (document:node-attribute n key #f) #t))
+
+  (define (splittable-in? ix region)
+    (not (or (rule? region 'unsplittable) (locked-in? ix region))))
+
+  (define (dedicated-in? ix n)
+    (let ([r (enclosing-region ix n)]) (and r (rule? r 'dedicated))))
+
+  (define (keeps-history-in? ix region)
+    (not (or (locked-in? ix region) (and (rule? region 'unsplittable) (rule? region 'dedicated)))))
 
   (define (locked-in? ix n)
     (let loop ([n n])
@@ -475,7 +486,7 @@
 
   (define (reference-candidate? ix id)
     (let ([a (index-atom ix id)])
-      (and a (not (locked-in? ix a)) (not (other-view-in? ix a)) (null? (hiding ix a)))))
+      (and a (not (locked-in? ix a)) (null? (hiding ix a)))))
 
   (define (reference-in ix order)
     (let ([atoms (index-atom-list ix)])
@@ -547,7 +558,7 @@
       (set-order! order)
       (fix-zoom! old ix px)))
 
-  ;; A view added to the zoomed level would be hidden by the zoom, so the
+  ;; A view added to the zoomed region would be hidden by the zoom, so the
   ;; zoom ends, as tmux's split-window ends one.
   (define (fix-zoom! old ix px)
     (let ([z zoom-state] [id (and (pair? view-order) (car view-order))])
@@ -560,7 +571,7 @@
   (define (added-to-zoom? old ix z)
     (and old
          (exists (lambda (a) (not (index-atom old (atom-id a))))
-                 (atoms-in ix (zoom-level ix (index-atom ix (car z)) (cdr z))))))
+                 (atoms-in ix (zoom-region ix (index-atom ix (car z)) (cdr z))))))
 
   (define (hand-over old ix r-id order select?)
     (let ([s (successor old ix r-id order)])
@@ -575,19 +586,23 @@
              [(reference-candidate? ix (car os)) (append (reverse before) (cons (atom-id s) os))]
              [else (loop (cdr os) (cons (car os) before))]))])))
 
-  ;; The successor is sought where the leaving view sat, so the level it
-  ;; was in keeps the selection while that level has a view to give.
+  ;; The successor is sought where the leaving view sat, so the region
+  ;; it was in keeps the selection while it has a view to give; else it
+  ;; is the view used last of those C-x o would reach from there.
   (define (successor old ix r-id order)
-    (let ([pins (pins-across old ix r-id)])
-      (or (exists (lambda (level) (most-recent-atom ix (level-candidates ix level pins r-id order) order))
-                  (levels-across old ix r-id))
+    (let* ([pins (pins-across old ix r-id)]
+           [visible (pinned-atoms ix pins r-id)]
+           [usable (lambda (as) (remp (lambda (a) (locked-in? ix a)) as))]
+           [region (region-across old ix r-id)])
+      (or (and region (most-recent-atom ix (usable (region-units ix region visible order)) order))
+          (most-recent-atom ix (usable (outside-stops ix region visible order)) order)
           (most-recent-atom ix (remp (lambda (a) (eqv? (atom-id a) r-id)) (index-atom-list ix)) order))))
 
   (define (surviving-atoms old ix n)
     (filter values (map (lambda (a) (index-atom ix (atom-id a))) (atoms-in old n))))
 
-  ;; An edit may dissolve a level, or a level holding a level, so a part
-  ;; of the old tree is found by the views it held, wherever they went.
+  ;; An edit may rebuild a region, so a part of the old tree is found by
+  ;; the views it held, wherever they went.
   (define (innermost ix atoms keep?)
     (let loop ([n (parent-in ix (car atoms))])
       (cond
@@ -597,14 +612,20 @@
          n]
         [else (loop (parent-in ix n))])))
 
-  (define (levels-across old ix r-id)
-    (let loop ([l (enclosing-level old (index-atom old r-id))] [acc '()])
-      (if (not l)
-          (reverse acc)
-          (let* ([atoms (surviving-atoms old ix l)]
-                 [found (and (pair? atoms) (innermost ix atoms level?))])
-            (loop (enclosing-level old l)
-                  (if (or (not found) (and (pair? acc) (same-node? found (car acc)))) acc (cons found acc)))))))
+  ;; The views a region held may all have gone into a region inside it,
+  ;; so it is found that many regions out from the innermost one holding
+  ;; them, as it was before the edit.
+  (define (region-across old ix r-id)
+    (let* ([l (enclosing-region old (index-atom old r-id))]
+           [held (filter (lambda (a) (index-atom ix (atom-id a))) (atoms-in old l))])
+      (and (pair? held)
+           (let ([steps (let count ([n (innermost old held region?)] [k 0])
+                          (if (same-node? n l) k (count (enclosing-region old n) (fx+ k 1))))])
+             (let up ([n (innermost ix (map (lambda (a) (index-atom ix (atom-id a))) held) region?)] [k steps])
+               (cond
+                 [(not n) #f]
+                 [(fx= k 0) n]
+                 [else (up (enclosing-region ix n) (fx- k 1))]))))))
 
   ;; A container whose kind chooses what it shows is asked with the child
   ;; that held the leaving view as its focused one; otherwise the order
@@ -638,26 +659,74 @@
             (shown-of n kids (if (and pin (holds? (cdr pin))) (cdr pin) (focused-child ix n))))
           kids)))
 
-  ;; What use-other-view weighs, the zoom aside: the zoomed view was
+  ;; What the successor weighs, the zoom aside: the zoomed view was
   ;; selected after every view the zoom hides, so it outranks them anyway.
-  (define (level-candidates ix level pins excluded order)
-    (define (shown-atoms-of n inner)
+  (define (pinned-atoms ix pins excluded)
+    (let walk ([n (root-node)])
       (cond
         [(view-atom? n) (if (eqv? (atom-id n) excluded) '() (list n))]
         [(document:atom? n) '()]
-        [else (fold-right (lambda (c acc) (append (shown-atoms-of c inner) acc)) '()
-                (shown-kids ix n pins
-                  (lambda (c) (exists (lambda (a) (not (or (locked-in? ix a) (unit-placed? ix a inner)))) (shown-atoms-of c inner)))))]))
-    (define (usable? a) (and (not (locked-in? ix a)) (not (unit-placed? ix a level))))
-    (let walk ([n (car (kids-of ix level))])
-      (cond
-        [(view-atom? n) (if (and (not (eqv? (atom-id n) excluded)) (usable? n)) (list n) '())]
-        [(document:atom? n) '()]
-        [(level? n)
-         (let ([s (stand-in ix n (shown-atoms-of n n) order)])
-           (if (and s (usable? s)) (list s) '()))]
         [else (fold-right (lambda (c acc) (append (walk c) acc)) '()
-                (shown-kids ix n pins (lambda (c) (pair? (walk c)))))])))
+                (shown-kids ix n pins (lambda (c) (exists (lambda (a) (not (locked-in? ix a))) (walk c)))))])))
+
+  (define (within n atoms)
+    (filter (lambda (a) (holds-range? a (document:node-start n) (document:node-end n))) atoms))
+
+  ;; A region inside another counts as one view only when it sets
+  ;; other-view; one that does not is its owner's, such as a full-region
+  ;; panel in a sidebar, which the user enters by other means.
+  (define (region-units ix region visible order)
+    (let walk ([n (car (kids-of ix region))])
+      (cond
+        [(view-atom? n) (if (exists (lambda (v) (same-node? v n)) visible) (list n) '())]
+        [(document:atom? n) '()]
+        [(region? n)
+         (let ([s (and (rule? n 'other-view) (most-recent-atom ix (within n visible) order))])
+           (if s (list s) '()))]
+        [else (fold-right (lambda (c acc) (append (walk c) acc)) '() (kids-of ix n))])))
+
+  (define (other-view-regions ix)
+    (let walk ([n (root-node)])
+      (if (document:atom? n)
+          '()
+          (let ([below (fold-right (lambda (c acc) (append (walk c) acc)) '() (kids-of ix n))])
+            (if (and (region? n) (rule? n 'other-view)) (cons n below) below)))))
+
+  ;; Each region outside that sets other-view is one stop, at its most
+  ;; recently used view; one around the given region stands at its view
+  ;; outside that region, or C-x o from a region wrapped inside the
+  ;; user's windows could land where it started.
+  (define (outside-stops ix region visible order)
+    (let ([inside? (lambda (n) (and region (holds-range? n (document:node-start region) (document:node-end region))))])
+      (let loop ([rs (other-view-regions ix)] [acc '()])
+        (if (null? rs)
+            (reverse acc)
+            (let ([s (and (not (inside? (car rs))) (most-recent-atom ix (remp inside? (within (car rs) visible)) order))])
+              (loop (cdr rs) (if (and s (not (memq s acc))) (cons s acc) acc)))))))
+
+  (define (cycle-atoms ix a)
+    (let* ([selected (selected-id)] [region (enclosing-region ix a)] [visible (visible-atoms)] [px (popups-index)]
+           [units (remp (lambda (u) (locked-in? ix u)) (region-units ix region visible view-order))]
+           [joined (append units (outside-stops ix region visible view-order)
+                           (filter (lambda (u) (other-view-in? px u)) (index-atom-list px)))]
+           [m (memp (lambda (u) (eqv? (atom-id u) (atom-id a))) joined)]
+           [from-a (if m (append m (list-head joined (fx- (length joined) (length m)))) joined)]
+           [after (if (and m (eqv? (atom-id a) selected)) (cdr from-a) from-a)])
+      (remp (lambda (u) (eqv? (atom-id u) selected)) after)))
+
+  (define (after-other-view ix a)
+    (let ([selected (selected-id)])
+      (remp (lambda (u) (or (eqv? (atom-id u) selected) (locked-in? ix u)))
+            (region-units ix (enclosing-region ix a) (visible-atoms) view-order))))
+
+  ;; The user's region sets other-view too, so only a locked part that
+  ;; sets it is a waiting prompt.
+  (define (at-prompt? sx sa) (and (locked-in? sx sa) (other-view-in? sx sa)))
+
+  (define (other-view-set ix)
+    (let* ([id (selected-id)] [sx (index-of-id id)] [a (reference-atom ix)])
+      (filter (lambda (u) (and (index-atom ix (atom-id u)) (not (locked-in? ix u))))
+              (if (at-prompt? sx (index-atom sx id)) (after-other-view ix a) (cycle-atoms ix a)))))
 
   (define (deselect-id! id)
     (let ([ix (current-index)] [px last-popups-index] [order view-order])
@@ -723,11 +792,11 @@
                  (draw-plain shown draw)))]))))
 
   ;; Kinds ask for a part's classes as they draw, so the selected part,
-  ;; the selected view's level and the focus path are found once per
+  ;; the selected view's region and the focus path are found once per
   ;; screen; the popups, whose positions may equal a part's, are drawn
   ;; without the first two.
   (define drawn-selection #f)
-  (define drawn-level #f)
+  (define drawn-region #f)
   (define drawn-index #f)
   (define drawn-focus '())
 
@@ -739,14 +808,15 @@
                    (list (and drawn-selection (fx= s (car drawn-selection))
                               (fx= (document:node-end node) (cdr drawn-selection))
                               "part-selected")
-                         ;; A level draws nothing of its own, so the mode
-                         ;; outlines the selected view's level to show how
-                         ;; far the commands that act in it reach.
-                         (and drawn-level (fx= s drawn-level) "part-level")
+                         ;; A region inside an island draws nothing of its
+                         ;; own, so the mode outlines the selected view's
+                         ;; region to show how far the commands that act
+                         ;; in it reach.
+                         (and drawn-region (fx= s drawn-region) "part-region")
                          (and (placed? node) "placed")
                          (and (locked-in? ix node) "locked")
                          (and (not (document:atom? node))
-                              (exists (lambda (c) (or (level? c) (placed? c))) (kids-of ix node))
+                              (exists (lambda (c) (or (region? c) (placed? c))) (kids-of ix node))
                               "frame")
                          (and (memv s drawn-focus) "focus-path")))])
            (and (pair? classes)
@@ -759,7 +829,7 @@
   (define (draw-layout client)
     (let ([ix (current-index)])
       (fluid-let ([drawn-selection (and mode-on? (let ([n (selection-in ix)]) (and n (node-range n))))]
-                  [drawn-level (and mode-on? (document:node-start (enclosing-level ix (reference-atom ix))))])
+                  [drawn-region (and mode-on? (document:node-start (enclosing-region ix (reference-atom ix))))])
         (draw-tree ix (root-node) (zoom-place ix zoom-state) client))))
 
   (define (draw-popups client)
@@ -802,12 +872,15 @@
   (define (holds-range? a s e) (and (fx<= s (document:node-start a)) (fx<= (document:node-end a) e)))
 
   ;; Removing a part also removes each container it leaves empty, since
-  ;; the kinds' checks refuse a container left empty between two.
+  ;; the kinds' checks refuse a container left empty between two. A
+  ;; region the user may split keeps its last view, as Emacs keeps its
+  ;; main window; any other goes with its last part, as a side window
+  ;; does.
   (define (removed-part ix node)
     (let ([layout? (eq? ix (current-index))])
       (let loop ([n node])
         (let ([p (parent-in ix n)])
-          (if (and p (not (and layout? (level? p))) (parent-in ix p) (null? (cdr (kids-of ix p))))
+          (if (and p (not (and layout? (region? p) (splittable-in? ix p))) (parent-in ix p) (null? (cdr (kids-of ix p))))
               (loop p)
               n)))))
 
@@ -816,7 +889,7 @@
     (let ([p (parent-in ix removed)] [layout? (eq? ix (current-index))])
       (cond
         [(not p) "the root"]
-        [(and layout? (level? p)) "the last view of its level"]
+        [(and layout? (region? p) (splittable-in? ix p)) "the last view of its region"]
         [(and layout? (not (unlocked-atoms-outside (document:node-start removed) (document:node-end removed))))
          "the last view that is not locked"]
         [else #f])))
@@ -844,55 +917,20 @@
     (let ([entry (kind-entry n)]) (if entry (container-child-attributes entry) '())))
 
   ;; A part's kind's child attributes belong to its place, which the
-  ;; child takes. A level may not hold a level, so one that would gives
-  ;; way to its part.
+  ;; child takes.
   (define (take-place ix container d)
     (let* ([own (child-attributes-of container)]
            [grand (parent-in ix container)]
            [place (if grand (child-attributes-of grand) '())]
            [kept (remp (lambda (a) (or (memq (car a) own) (memq (car a) place))) (datum-attributes d))]
-           [moved (filter (lambda (a) (memq (car a) place)) (datum-attributes (node-datum ix container)))]
-           [d (with-attributes d (append kept moved))])
-      (if (and grand (level? grand) (level-datum? d)) (caddr d) d)))
+           [moved (filter (lambda (a) (memq (car a) place)) (datum-attributes (node-datum ix container)))])
+      (with-attributes d (append kept moved))))
 
   (define (same-node? a b) (fx= (document:node-start a) (document:node-start b)))
 
-  (define (same-level? ix a b) (same-node? (enclosing-level ix a) (enclosing-level ix b)))
+  (define (same-region? ix a b) (same-node? (enclosing-region ix a) (enclosing-region ix b)))
 
   (define (reference-atom ix) (reference-in ix view-order))
-
-  (define (unit-of ix atom level)
-    (let loop ([n atom] [unit atom])
-      (let ([p (parent-in ix n)])
-        (if (same-node? p level) unit (loop p (if (level? p) p unit))))))
-
-  ;; The atoms of one nested level are adjacent in the layout's order.
-  (define (level-units ix level atoms)
-    (let ([s (document:node-start level)] [e (document:node-end level)] [order view-order])
-      (let loop ([as (filter (lambda (a) (and (fx< s (document:node-start a)) (fx<= (document:node-end a) e))) atoms)]
-                 [acc '()])
-        (if (null? as)
-            (reverse acc)
-            (let ([unit (unit-of ix (car as) level)])
-              (if (eq? unit (car as))
-                  (loop (cdr as) (cons unit acc))
-                  (let-values ([(inside rest) (partition (lambda (a) (holds-range? a (document:node-start unit) (document:node-end unit))) as)])
-                    (loop rest (cons (stand-in ix unit inside order) acc)))))))))
-
-  ;; A nested level stands for the view in it the user would display in,
-  ;; so a part a plugin placed inside it does not hide the rest.
-  (define (stand-in ix level atoms order)
-    (most-recent-atom ix (let ([free (remp (lambda (a) (unit-placed? ix a level)) atoms)]) (if (null? free) atoms free))
-                      order))
-
-  ;; A plugin's placed part carries depth, on its atom or on a container
-  ;; such as tabs that took the atom's place attributes. A level nested in
-  ;; a placed part is a plugin's too, so the walk goes up to the level
-  ;; weighing the unit, not to the atom's own level.
-  (define (unit-placed? ix atom level)
-    (let loop ([n atom])
-      (and (not (same-node? n level))
-           (or (and (document:node-attribute n 'depth #f) #t) (loop (parent-in ix n))))))
 
   (define (selected-keymaps)
     (let* ([id (selected-id)] [ix (index-of-id id)])
@@ -976,7 +1014,7 @@
         (lambda (id) (unless (memv id ids) (hashtable-delete! registered id)))
         (hashtable-keys registered)))
     (follow-focus!)
-    (note-history-levels!)
+    (note-history-regions!)
     (save-now!))
 
   (define (first-buffer)
@@ -984,8 +1022,9 @@
 
   (define (default-datum)
     (let* ([b (or (first-buffer) (buffers:make "*scratch*" ""))] [v (views:make b)])
-      (list 'layout:level '()
-            (vector 'views:view (list (cons 'view (views:id v)) (cons 'buffer (buffers:name b)))))))
+      (list 'layout:region '((unsplittable . #t) (dedicated . #t))
+            (list 'layout:region '((other-view . #t))
+                  (vector 'views:view (list (cons 'view (views:id v)) (cons 'buffer (buffers:name b))))))))
 
   (define (opened-popups) popups-buffer)
 
@@ -1197,7 +1236,7 @@
     (let* ([p (parent-in ix child)] [ks (kids-of ix p)] [old (datums ix ks)])
       (set-children! ix p old (replacing old (position-in child ks) new))))
 
-  ;; The parts outside the view's level persist for it, so the walk
+  ;; The parts outside the view's region persist for it, so the walk
   ;; stops there.
   (define (beside-in! ix atom part direction make)
     (let up ([n atom])
@@ -1207,7 +1246,7 @@
           (assertion-violation 'layout:define-container "a beside clause returned what is not a list of one or more parts or #f" r))
         (cond
           [r (replace-child! ix n r)]
-          [(not (level? p)) (up p)]
+          [(not (region? p)) (up p)]
           [else
            (wrap-part! 'layout:add-beside! ix atom
              (lambda (parts)
@@ -1254,13 +1293,13 @@
       (and c (parent-in ix c)
            (begin
              (check-unlocked who ix c)
-             (if (level? c)
+             (if (region? c)
                  (let ([moved (take-place ix c (node-datum ix n))])
                    (replace-child! ix c (list moved))
                    moved)
                  (let out ([t c] [up (parent-in ix c)])
                    (cond
-                     [(level? up) (let ([g (parent-in ix up)]) (and g (out up g)))]
+                     [(region? up) (let ([g (parent-in ix up)]) (and g (out up g)))]
                      [else
                       (check-unlocked who ix up)
                       (let* ([ks (kids-of ix c)] [k (position-in n ks)] [d (node-datum ix n)]
@@ -1274,22 +1313,22 @@
                         (replace-child! ix t (if (fx= k 0) (cons moved kept) (append kept (list moved))))
                         moved)])))))))
 
-  (define (level-part ix n)
-    (if (level? n) (level-part ix (car (kids-of ix n))) n))
+  (define (region-part ix n)
+    (if (region? n) (region-part ix (car (kids-of ix n))) n))
 
   ;; The container after the part takes it at its start, and one before
-  ;; it at its end, the places on screen nearest the part's own. A level
-  ;; holds one part, so a view that is a level's part is first wrapped in
+  ;; it at its end, the places on screen nearest the part's own. A region
+  ;; holds one part, so a view that is a region's part is first wrapped in
   ;; a container of the moving part's container's kind.
   (define (lower-part! who ix n)
     (let ([c (parent-in ix n)])
-      (and c (not (level? c))
+      (and c (not (region? c))
            (let* ([ks (kids-of ix c)] [k (position-in n ks)]
                   [open? (lambda (x) (not (or (document:atom? x) (locked-in? ix x))))]
                   [after (find open? (list-tail ks (fx+ k 1)))]
                   [target (or after (find open? (reverse (list-head ks k))))])
              (and target
-                  (let ([inner (level-part ix target)])
+                  (let ([inner (region-part ix target)])
                     (check-unlocked who ix c)
                     (check-unlocked who ix inner)
                     (let* ([into (if (document:atom? inner)
@@ -1332,18 +1371,18 @@
 
   ;; Layout does not know which attribute weighs a child, so the children
   ;; share the container's numeric place attributes, such as a strip's
-  ;; size, equally. A level holds one part, so only a container of one
+  ;; size, equally. A region holds one part, so only a container of one
   ;; part is spliced into one.
   (define (splice-part! who ix n)
     (let ([g (parent-in ix n)] [ks (kids-of ix n)])
-      (and g (pair? ks) (or (not (level? g)) (null? (cdr ks)))
+      (and g (pair? ks) (or (not (region? g)) (null? (cdr ks)))
            (begin
              (check-unlocked who ix n)
              (let* ([names (child-attributes-of g)] [count (length ks)]
                     [shares (filter (lambda (a) (and (memq (car a) names) (real? (cdr a))))
                                     (datum-attributes (node-datum ix n)))]
                     [moved (map (lambda (d)
-                                  (if (level? g)
+                                  (if (region? g)
                                       (take-place ix n d)
                                       (arrive n g (with-attributes d
                                                     (append (remp (lambda (a) (assq (car a) shares)) (datum-attributes d))
@@ -1352,108 +1391,90 @@
                (replace-child! ix n moved)
                (car moved))))))
 
-  ;; A level around a level, or around a level's part, would mark one
-  ;; boundary twice, so that wrap changes nothing.
+  ;; A part placed at a side is known by the depth at its place, so the
+  ;; wrapper takes it with the place.
   (define (wrap-part! who ix n make)
     (let* ([p (parent-in ix n)]
-           [place (child-attributes-of p)]
+           [place (cons 'depth (child-attributes-of p))]
            [d (node-datum ix n)]
            [w (make (list (without d place)))])
       (unless (and (list? w) (fx>= (length w) 3) (symbol? (car w)) (container-entry (car w)) (attributes? (cadr w)))
         (assertion-violation who "not the datum of a container" w))
       (check-unlocked who ix p)
-      (and (not (and (level-datum? w) (or (level? n) (level? p))))
-           (let ([moved (with-attributes w (append (cadr w) (filter (lambda (a) (memq (car a) place)) (datum-attributes d))))])
-             (buffers:replace! layout-buffer (document:node-start n) (document:node-end n) moved)
-             moved))))
+      (let ([moved (with-attributes w (append (cadr w) (filter (lambda (a) (memq (car a) place)) (datum-attributes d))))])
+        (buffers:replace! layout-buffer (document:node-start n) (document:node-end n) moved)
+        moved)))
 
   (define (deletion-successor ix n)
     (let ([next (or (sibling-part ix n -1) (sibling-part ix n 1))])
       (and next (node-datum ix next))))
 
-  ;; A level is known to its history by an anchor right after its
-  ;; opening, which follows edits around the level. An edit that removes
-  ;; the level and puts it back, as a collapse or a move around it does,
-  ;; deletes the anchor, so the level is also known as the level so many
-  ;; out from its first view, which such an edit leaves as it was.
+  ;; A region is known to its history by an anchor right after its
+  ;; opening, which follows edits around the region. An edit that removes
+  ;; the region and puts it back, as a collapse or a move around it does,
+  ;; deletes the anchor, so the region is also known as the region so
+  ;; many out from its first view, which such an edit leaves as it was.
   (define-record-type history
     (sealed #t)
     (fields (mutable anchor) (mutable view) (mutable rank) (mutable back) (mutable forward)))
 
   (define histories '())
 
-  (define (rank-of ix level)
-    (let loop ([l (enclosing-level ix (lead-first ix level))] [k 1])
-      (if (same-node? l level) k (loop (enclosing-level ix l) (fx+ k 1)))))
+  (define (rank-of ix region)
+    (let loop ([l (enclosing-region ix (lead-first ix region))] [k 1])
+      (if (same-node? l region) k (loop (enclosing-region ix l) (fx+ k 1)))))
 
   (define (lead-first ix n) (if (document:atom? n) n (lead-first ix (car (kids-of ix n)))))
 
-  (define (history-level! ix h)
+  (define (history-region! ix h)
     (if (buffers:anchor-deleted? (history-anchor h))
         (let ([a (index-atom ix (history-view h))])
           (and a
-               (let ([level (zoom-level ix a (history-rank h))])
-                 (and (fx= (rank-of ix level) (history-rank h))
-                      (fx= (atom-id (lead-first ix level)) (history-view h))
-                      (not (find (lambda (g) (anchored-at? g (fx+ (document:node-start level) 1))) histories))
+               (let ([region (zoom-region ix a (history-rank h))])
+                 (and (fx= (rank-of ix region) (history-rank h))
+                      (fx= (atom-id (lead-first ix region)) (history-view h))
+                      (not (find (lambda (g) (anchored-at? g (fx+ (document:node-start region) 1))) histories))
                       (begin
-                        (history-anchor-set! h (buffers:anchor layout-buffer (fx+ (document:node-start level) 1)))
-                        level)))))
+                        (history-anchor-set! h (buffers:anchor layout-buffer (fx+ (document:node-start region) 1)))
+                        region)))))
         (let ([n (document:token (index-doc ix) (fx- (buffers:anchor-position (history-anchor h)) 1))])
-          (and (document:node? n) (not (document:atom? n)) (level? n) n))))
+          (and (document:node? n) (not (document:atom? n)) (region? n) n))))
 
   (define (anchored-at? h at)
     (and (not (buffers:anchor-deleted? (history-anchor h))) (fx= (buffers:anchor-position (history-anchor h)) at)))
 
   ;; Histories are found again one at a time, in order, since one found
-  ;; by its view may not take a level another history already holds.
+  ;; by its view may not take a region another history already holds.
   (define (locate-histories! ix)
     (set! histories
       (let loop ([hs histories])
         (if (null? hs)
             '()
-            (let* ([h (car hs)] [level (history-level! ix h)])
-              (if level
+            (let* ([h (car hs)] [region (history-region! ix h)])
+              (if region
                   (begin
-                    (history-view-set! h (atom-id (lead-first ix level)))
-                    (history-rank-set! h (rank-of ix level))
+                    (history-view-set! h (atom-id (lead-first ix region)))
+                    (history-rank-set! h (rank-of ix region))
                     (cons h (loop (cdr hs))))
                   (loop (cdr hs))))))))
 
-  ;; Levels move only with the layout's document.
+  ;; Regions move only with the layout's document.
   (define located-doc #f)
 
-  (define (note-history-levels!)
+  (define (note-history-regions!)
     (unless (eq? (layout-doc) located-doc)
-      (let ([ix (current-index)])
-        (locate-histories! ix)
-        (move-root-history! ix))
+      (locate-histories! (current-index))
       (set! located-doc (layout-doc))))
 
-  (define (history-of ix level create?)
-    (let ([at (fx+ (document:node-start level) 1)])
+  (define (history-of ix region create?)
+    (let ([at (fx+ (document:node-start region) 1)])
       (define (here? h) (anchored-at? h at))
       (or (find here? histories)
           (begin (locate-histories! ix) (find here? histories))
           (and create?
-               (let ([h (make-history (buffers:anchor layout-buffer at) (atom-id (lead-first ix level)) (rank-of ix level) '() '())])
+               (let ([h (make-history (buffers:anchor layout-buffer at) (atom-id (lead-first ix region)) (rank-of ix region) '() '())])
                  (set! histories (cons h histories))
                  h)))))
-
-  ;; Parts outside a level persist for its views, so no history may move
-  ;; them: a level holding a placed part, outside the levels inside it,
-  ;; keeps none.
-  (define (holds-placed? ix level)
-    (let walk ([n (car (kids-of ix level))])
-      (or (and (document:node-attribute n 'depth #f) #t)
-          (and (not (document:atom? n)) (not (level? n)) (exists walk (kids-of ix n))))))
-
-  (define (first-level-inside ix level)
-    (let walk ([n (car (kids-of ix level))])
-      (cond
-        [(level? n) n]
-        [(document:atom? n) #f]
-        [else (exists walk (kids-of ix n))])))
 
   ;; An interior is kept as the layout's document, which no edit
   ;; changes, with its range and the names of the buffers its views
@@ -1474,25 +1495,33 @@
       (refreshed (car (document:datums (document:slice (interior-doc i) (interior-start i) (interior-end i))))
                  (lambda (id) (let ([p (assv id names)]) (and p (cdr p)))))))
 
-  (define (current-interior ix level)
-    (let* ([part (car (kids-of ix level))] [atoms (atoms-in ix part)])
+  (define (current-interior ix region)
+    (let* ([part (car (kids-of ix region))] [atoms (atoms-in ix part)])
       (interior-of (index-doc ix) (document:node-start part) (document:node-end part)
                    atoms (map atom-buffer atoms) (map atom-point atoms))))
 
-  ;; A command's level, and the views in it, change only with the
-  ;; layout's document, which most commands leave as it was, so a command
-  ;; in the level of the one before reuses them and reads afresh only the
-  ;; views' buffers and points.
+  ;; The regions, and the views in them, change only with the layout's
+  ;; document, which most commands leave as it was, so a command reuses
+  ;; the scopes of the one before and reads afresh only the views'
+  ;; buffers and points.
   (define-record-type scope
     (sealed #t)
-    (fields doc version level-start history start end atoms))
+    (fields doc version region-start history start end atoms))
 
   (define-record-type before
     (sealed #t)
     (fields scope buffers points))
 
-  (define last-scope #f)
-  (define pending #f)
+  ;; A command that reads waits while the keys typed at its prompt run
+  ;; commands of their own, each in a task of its own, so what a command
+  ;; noted is kept by its task.
+  (define-record-type run
+    (sealed #t)
+    (fields own others (mutable displayed)))
+
+  (define scopes-doc #f)
+  (define scopes (make-eqv-hashtable))
+  (define runs (make-weak-eq-hashtable))
   (define done-command #f)
 
   (define (atoms-in ix part)
@@ -1503,27 +1532,55 @@
 
   (define (atom-point a) (views:point (view-of a)))
 
-  (define (scope-of ix level)
-    (let ([last last-scope])
-      (if (and last (eq? (scope-doc last) (index-doc ix)) (fx= (scope-level-start last) (document:node-start level)))
-          last
-          (let ([part (car (kids-of ix level))])
-            (set! last-scope
-              (make-scope (index-doc ix) (buffers:version layout-buffer) (document:node-start level)
-                          (and (not (holds-placed? ix level)) (history-of ix level #t))
-                          (document:node-start part) (document:node-end part) (atoms-in ix part)))
-            last-scope))))
+  (define (scope-of ix region)
+    (unless (eq? scopes-doc (index-doc ix))
+      (hashtable-clear! scopes)
+      (set! scopes-doc (index-doc ix)))
+    (or (hashtable-ref scopes (document:node-start region) #f)
+        (let* ([part (car (kids-of ix region))]
+               [sc (make-scope (index-doc ix) (buffers:version layout-buffer) (document:node-start region)
+                               (and (keeps-history-in? ix region) (history-of ix region #t))
+                               (document:node-start part) (document:node-end part) (atoms-in ix part))])
+          (hashtable-set! scopes (document:node-start region) sc)
+          sc)))
 
+  (define (before-of sc)
+    (and (scope-history sc)
+         (let ([views (map view-of (scope-atoms sc))])
+           (make-before sc (map views:buffer views) (map views:point views)))))
+
+  (define (regions-in ix)
+    (let walk ([n (root-node)])
+      (if (document:atom? n)
+          '()
+          (let ([below (fold-right (lambda (c acc) (append (walk c) acc)) '() (kids-of ix n))])
+            (if (region? n) (cons n below) below)))))
+
+  ;; A command records in the region it began in; failing that, in the
+  ;; region a display it made landed in, as C-x b from a sidebar shows a
+  ;; buffer among the user's windows. So the interior of every region
+  ;; that keeps a history is noted, the selected view's region first.
+  ;; A key typed at a prompt runs in a task of its own, and the command
+  ;; that reads records what it does, as Emacs records nothing while the
+  ;; minibuffer is active.
   (define (note-before!)
-    (set! pending #f)
-    (let* ([ix (current-index)] [a (index-atom ix (selected-id))])
-      (when (and a (> (history-limit) 0))
-        (let ([sc (scope-of ix (enclosing-level ix a))])
-          (when (scope-history sc)
-            (let ([views (map view-of (scope-atoms sc))])
-              (set! pending (make-before sc (map views:buffer views) (map views:point views)))))))))
+    (hashtable-delete! runs (current-task))
+    (let* ([ix (current-index)] [id (selected-id)] [a (index-atom ix id)] [sx (index-of-id id)])
+      (when (and (> (history-limit) 0) (not (at-prompt? sx (index-atom sx id))))
+        (let ([own (and a (enclosing-region ix a))])
+          (hashtable-set! runs (current-task)
+            (make-run (and own (before-of (scope-of ix own)))
+                      (filter values
+                        (map (lambda (r) (and (not (and own (same-node? r own))) (before-of (scope-of ix r))))
+                             (regions-in ix)))
+                      '()))))))
 
-  ;; An edit at the level's opening or closing may rebuild the level, so
+  (define (note-displayed! v)
+    (let ([r (hashtable-ref runs (current-task) #f)])
+      (when r
+        (run-displayed-set! r (cons (views:id v) (run-displayed r))))))
+
+  ;; An edit at the region's opening or closing may rebuild the region, so
   ;; it counts; when the buffer no longer keeps the edits, any may have
   ;; reached the interior.
   (define (interior-edited? sc)
@@ -1542,39 +1599,51 @@
 
   ;; Making the two datums is most of what recording costs, and an
   ;; interior no edit reached, or whose length or views changed, is told
-  ;; without them. The scope found after a change is the next command's,
-  ;; if it starts in this level.
+  ;; without them.
   (define (changed-interior b)
     (let* ([ix (current-index)] [sc (before-scope b)] [atoms (scope-atoms sc)] [edited? (interior-edited? sc)])
       (and (or edited? (not (for-all (lambda (a buffer) (eq? (atom-buffer a) buffer)) atoms (before-buffers b))))
-           (let ([level (history-level! ix (scope-history sc))])
-             (and level
+           (let ([region (history-region! ix (scope-history sc))])
+             (and region
                   (let ([was (interior-of (scope-doc sc) (scope-start sc) (scope-end sc) atoms (before-buffers b) (before-points b))]
-                        [now (scope-of ix level)])
+                        [now (scope-of ix region)])
                     (and (or (and edited?
                                   (or (not (fx= (fx- (scope-end now) (scope-start now)) (fx- (scope-end sc) (scope-start sc))))
                                       (not (fx= (length (scope-atoms now)) (length atoms)))
                                       (not (for-all (lambda (x y) (eqv? (atom-id x) (atom-id y))) (scope-atoms now) atoms))))
-                             (not (equal? (interior-datum was) (interior-datum (current-interior ix level)))))
+                             (not (equal? (interior-datum was) (interior-datum (current-interior ix region)))))
                          was)))))))
 
   ;; As Emacs's tab-bar history, a change is recorded once per command,
   ;; and not again for the same command repeated in sequence, such as a
   ;; resize key held down.
   (define (note-after! command)
-    (let* ([b pending] [was (and b (changed-interior b))])
-      (set! pending #f)
-      (when (and was (not (eq? command done-command)))
-        (let ([h (scope-history (before-scope b))])
-          (history-back-set! h (list-head* (cons was (history-back h)) (history-limit)))))
-      (set! done-command (and was command))))
+    (let* ([r (hashtable-ref runs (current-task) #f)] [own (and r (run-own r))]
+           [found (and r (or (and own (let ([was (changed-interior own)]) (and was (cons own was))))
+                             (landed-change (run-others r) (run-displayed r))))])
+      (hashtable-delete! runs (current-task))
+      (when (and found (not (eq? command done-command)))
+        (let ([h (scope-history (before-scope (car found)))])
+          (history-back-set! h (list-head* (cons (cdr found) (history-back h)) (history-limit)))))
+      (set! done-command (and found command))))
+
+  (define (landed-change befores displayed)
+    (let ([ix (current-index)])
+      (exists (lambda (id)
+                (let* ([a (index-atom ix id)] [r (and a (enclosing-region ix a))]
+                       [b (and r (find (lambda (b) (let ([at (history-region! ix (scope-history (before-scope b)))])
+                                                     (and at (same-node? at r))))
+                                       befores))]
+                       [was (and b (changed-interior b))])
+                  (and was (cons b was))))
+              (reverse displayed))))
 
   (define (list-head* ls n) (if (fx< n (length ls)) (list-head ls n) ls))
 
   ;; A view the restored interior names that is now elsewhere in the
   ;; layout gets a new view of its buffer, so no view is named twice.
-  (define (restore-interior! ix level d made!)
-    (let ([outside (filter (lambda (a) (not (holds-range? a (document:node-start level) (document:node-end level))))
+  (define (restore-interior! ix region d made!)
+    (let ([outside (filter (lambda (a) (not (holds-range? a (document:node-start region) (document:node-end region))))
                            (index-atom-list ix))])
       (let fresh ([d d])
         (cond
@@ -1612,19 +1681,21 @@
   ;; its in runs. A refused restore leaves the lists as they were, and
   ;; the views made for it, which no part names, go.
   (define (history-step! who back?)
-    (let* ([ix (current-index)] [level (enclosing-level ix (reference-atom ix))]
-           [h (and (not (holds-placed? ix level)) (history-of ix level #f))]
+    (let* ([ix (current-index)] [region (stepped-region ix)]
+           [h (and region (history-of ix region #f))]
            [entries (if h (if back? (history-back h) (history-forward h)) '())])
+      (unless region
+        (error who "no window history here"))
       (when (null? entries)
-        (error who (if back? "no more back history in this level" "no more forward history in this level")))
-      (let ([now (current-interior ix level)] [part (car (kids-of ix level))] [selected (selected-id)] [entry (car entries)])
+        (error who (if back? "no more back history in this region" "no more forward history in this region")))
+      (let ([now (current-interior ix region)] [part (car (kids-of ix region))] [selected (selected-id)] [entry (car entries)])
         (dynamic-wind
           (lambda ()
             (let ([made '()] [restored? #f])
               (dynamic-wind
                 void
                 (lambda ()
-                  (let ([d (restore-interior! ix level (interior-datum entry) (lambda (id v) (set! made (cons (cons id v) made))))]
+                  (let ([d (restore-interior! ix region (interior-datum entry) (lambda (id v) (set! made (cons (cons id v) made))))]
                         [points (by-view entry interior-points)])
                     (buffers:replace! layout-buffer (document:node-start part) (document:node-end part) d)
                     (set! restored? #t)
@@ -1638,23 +1709,19 @@
           void void)
         (let ([ix (current-index)])
           (unless (index-atom ix selected)
-            (let* ([level (history-level! ix h)] [a (and level (most-recent-atom ix (atoms-in ix level) view-order))])
+            (let* ([region (history-region! ix h)] [a (and region (most-recent-atom ix (atoms-in ix region) view-order))])
               (when (and a (not (locked-in? ix a))) (select-id! (atom-id a)))))))))
 
-  ;; A level a plugin's part made around the user's windows holds exactly
-  ;; what the root held before, so the root's history becomes its own.
-  (define (move-root-history! ix)
-    (let* ([root (root-node)] [h (find (lambda (h) (anchored-at? h (fx+ (document:node-start root) 1))) histories)])
-      (when (and h (or (pair? (history-back h)) (pair? (history-forward h))) (holds-placed? ix root))
-        (let ([inner (first-level-inside ix root)])
-          (when inner
-            (let ([g (history-of ix inner #t)])
-              (when (and (null? (history-back g)) (null? (history-forward g)))
-                (history-back-set! g (history-back h))
-                (history-forward-set! g (history-forward h)))))
-          (history-back-set! h '())
-          (history-forward-set! h '()))))))
-
+  ;; From a region that keeps no history, such as a sidebar's, the step
+  ;; is in the region of the view used last of those the user would go
+  ;; to with C-x o, so C-c <left> there takes back a C-x b made from it.
+  (define (stepped-region ix)
+    (let ([own (enclosing-region ix (reference-atom ix))])
+      (if (keeps-history-in? ix own)
+          own
+          (let ([a (most-recent-atom ix (filter (lambda (u) (keeps-history-in? ix (enclosing-region ix u))) (other-view-set ix))
+                                     view-order)])
+            (and a (enclosing-region ix a)))))))
 (import %internals)
 
 (define-syntax define-container
@@ -1769,13 +1836,13 @@
 
 (tables:define-table keymap "The layout's keymap, last on the focus path and for mouse keys on the layout's own drawing.")
 
-(define (%draw-level node shown focused draw-child client)
-  (haml (:div.layout-level ([class (drawn-part-class node)]) (map draw-child shown))))
+(define (%draw-region node shown focused draw-child client)
+  (haml (:div.layout-region ([class (drawn-part-class node)]) (map draw-child shown))))
 
-(buffers:define-kind level (content nodes) (consent check-level))
+(buffers:define-kind region (content nodes) (consent check-region))
 
 (define-values ()
-  (begin (register-container! (buffers:kind-name (buffers:constructor-kind level)) %draw-level #f '() #f #f #f #f #f) (values)))
+  (begin (register-container! (buffers:kind-name (buffers:constructor-kind region)) %draw-region #f '() #f #f #f #f #f) (values)))
 
 (define (%draw-popups node shown focused draw-child client)
   (haml (:div.layout-popups (map draw-child shown))))
@@ -1836,11 +1903,35 @@
   (let-values ([(ix n) (part-of 'layout:locked? node)])
     (locked-in? ix n)))
 
-(define (level-of view)
-  (check-view 'layout:level-of view)
-  (check-main-thread 'layout:level-of)
-  (let* ([ix (current-index)] [a (index-atom ix (views:id view))])
-    (and a (enclosing-level ix a))))
+(define (region-of x)
+  (check-main-thread 'layout:region-of)
+  (cond
+    [(views:view? x)
+     (let* ([ix (current-index)] [a (index-atom ix (views:id x))])
+       (and a (enclosing-region ix a)))]
+    [(document:node? x)
+     (let-values ([(ix n) (part-of 'layout:region-of x)])
+       (and (eq? ix (current-index)) (enclosing-region ix n)))]
+    [else (assertion-violation 'layout:region-of "not a view or a part" x)]))
+
+(define (%region-node who node)
+  (check-main-thread who)
+  (let-values ([(ix n) (part-of who node)])
+    (unless (and (eq? ix (current-index)) (region? n))
+      (assertion-violation who "not a region of the layout" node))
+    (values ix n)))
+
+(define (keeps-history? region)
+  (let-values ([(ix n) (%region-node 'layout:keeps-history? region)])
+    (keeps-history-in? ix n)))
+
+(define (allows-splitting? region)
+  (let-values ([(ix n) (%region-node 'layout:allows-splitting? region)])
+    (splittable-in? ix n)))
+
+(define (dedicated? region)
+  (let-values ([(ix n) (%region-node 'layout:dedicated? region)])
+    (rule? n 'dedicated)))
 
 ;; A plugin removes its own locked part with this procedure; the lock
 ;; binds only the user's commands.
@@ -1991,31 +2082,31 @@
   (check-main-thread 'layout:reuse-view)
   (%showing b (if (inhibit-same-view?) (remq (selected-view) (views)) (views))))
 
-;; The commands that mean the other views act in the level of the view
-;; selected last in the layout, so in a popup, such as a prompt, they act
-;; where the user was.
-(define (%level-units)
-  (let* ([ix (current-index)] [a (reference-atom ix)])
-    (values ix a (level-units ix (enclosing-level ix a) (visible-atoms)))))
+;; A dedicated region keeps its buffers, so a display passes over its
+;; views.
+(define (other-view-for b)
+  (unless (buffers:buffer? b)
+    (assertion-violation 'layout:other-view-for "not a buffer" b))
+  (check-main-thread 'layout:other-view-for)
+  (let* ([ix (current-index)] [selected (selected-id)]
+         [candidates (remp (lambda (u) (or (eqv? (atom-id u) selected) (dedicated-in? ix u))) (other-view-set ix))]
+         [order (current-order)]
+         [age (lambda (u) (let ([m (memv (atom-id u) order)]) (if m (length m) 0)))]
+         [showed (filter (lambda (u) (memq b (views:previous-buffers (view-of u)))) candidates)]
+         [newest (lambda (us) (fold-left (lambda (best u) (if (> (age u) (age best)) u best)) (car us) (cdr us)))]
+         [oldest (lambda (us) (fold-left (lambda (best u) (if (< (age u) (age best)) u best)) (car us) (cdr us)))])
+    (and (pair? candidates)
+         (view-of (if (pair? showed) (newest showed) (oldest candidates))))))
 
 (define (use-other-view b)
   (unless (buffers:buffer? b)
     (assertion-violation 'layout:use-other-view "not a buffer" b))
   (or (reuse-view b)
-      (let-values ([(ix a units) (%level-units)])
-        (let* ([selected (selected-id)]
-               [level (enclosing-level ix a)]
-               [candidates (filter (lambda (u) (not (or (eqv? (atom-id u) selected) (locked-in? ix u) (unit-placed? ix u level))))
-                                   units)]
-               [order (current-order)]
-               [age (lambda (u) (let ([m (memv (atom-id u) order)]) (if m (length m) 0)))]
-               [showed (filter (lambda (u) (memq b (views:previous-buffers (view-of u)))) candidates)]
-               [newest (lambda (us) (fold-left (lambda (best u) (if (> (age u) (age best)) u best)) (car us) (cdr us)))]
-               [oldest (lambda (us) (fold-left (lambda (best u) (if (< (age u) (age best)) u best)) (car us) (cdr us)))])
-          (and (pair? candidates)
-               (let ([v (view-of (if (pair? showed) (newest showed) (oldest candidates)))])
-                 (views:set-buffer! v b)
-                 v))))))
+      (let ([v (other-view-for b)])
+        (and v
+             (begin
+               (views:set-buffer! v b)
+               v)))))
 
 (options:define-option display-action use-other-view procedure?
   "The action layout:display-buffer tries after the rules and the caller's.")
@@ -2034,6 +2125,7 @@
 ;; A view that already showed the buffer keeps its record, so a second
 ;; display of it is undone as the first.
 (define (%note-display! v b before)
+  (note-displayed! v)
   (let ([was (assq v before)])
     (cond
       [(not was) (eq-hashtable-set! %displays v (make-%display b #t))]
@@ -2062,9 +2154,14 @@
              (and action (%check-action-result 'layout:display-buffer (action b)))
              (%check-action-result 'layout:display-buffer ((display-action) b))
              (let ([v (selected-view)])
+               (unless (or (eq? (views:buffer v) b) (not (%dedicated? v)))
+                 (error 'layout:display-buffer "no view can show the buffer"))
                (unless (eq? (views:buffer v) b) (views:set-buffer! v b))
                v))
          b before))]))
+
+(define (%dedicated? v)
+  (let ([a (view-node v)]) (and a (dedicated-in? (current-index) a))))
 
 (hooks:define-hook after-switch-to-buffer
   "Called with the selected view, the buffer it showed and its point there, after layout:switch-to-buffer shows another buffer in it.")
@@ -2072,13 +2169,17 @@
 (define (switch-to-buffer b)
   (unless (buffers:buffer? b)
     (assertion-violation 'layout:switch-to-buffer "not a buffer" b))
-  (let* ([v (selected-view)] [ix (index-of-id (views:id v))] [overriding (%overriding)])
+  (let* ([v (selected-view)] [ix (index-of-id (views:id v))] [overriding (%overriding)]
+         [locked? (locked-in? ix (index-atom ix (views:id v)))] [dedicated? (and (not locked?) (%dedicated? v))]
+         [kept? (or locked? dedicated?)])
     (cond
-      [(or (locked-in? ix (index-atom ix (views:id v)))
-           (and overriding (unbox overriding) (not (buffers:internal-name? (buffers:name b)))))
-       (let* ([overridden? (not (locked-in? ix (index-atom ix (views:id v))))]
+      [(or kept? (and overriding (unbox overriding) (not (buffers:internal-name? (buffers:name b)))))
+       ;; A switch asks for a view, not a new one, so from a dedicated
+       ;; region it goes to the view use-other-view chooses before the
+       ;; display action may split one.
+       (let* ([overridden? (not kept?)]
               [before (map (lambda (shown) (list (car shown) (cdr shown) (views:point (car shown)))) (%views-and-buffers))]
-              [shown (display-buffer b)]
+              [shown (display-buffer b (and dedicated? use-other-view))]
               [was (assq shown before)])
          (select! shown)
          ;; A prefix such as C-x 4 4 sends the buffer to another view,
@@ -2171,9 +2272,32 @@
   (let* ([v (selected-view)] [id (views:id v)] [ix (index-of-id id)])
     (and (eq? ix (current-index))
          (not (locked-in? ix (index-atom ix id)))
+         (not (%dedicated? v))
          (begin
            (unless (eq? (views:buffer v) b) (views:set-buffer! v b))
            v))))
+
+(define (%check-rules who rules)
+  (unless (and (list? rules)
+               (for-all (lambda (p) (and (pair? p) (memq (car p) '(unsplittable dedicated other-view locked)) (boolean? (cdr p)))) rules))
+    (assertion-violation who "not an association list of unsplittable, dedicated, other-view and locked" rules)))
+
+;; Only a view the action made gets the region: one it reused is in a
+;; region already.
+(define (display-in-region rules action)
+  (%check-rules 'layout:display-in-region rules)
+  (unless (procedure? action)
+    (assertion-violation 'layout:display-in-region "not a procedure" action))
+  (let ([rules (filter cdr rules)])
+    (lambda (b)
+      (unless (buffers:buffer? b)
+        (assertion-violation 'layout:display-in-region "not a buffer" b))
+      (let* ([before (map atom-id (append (index-atoms) (index-atom-list (popups-index))))] [v (action b)])
+        (when (and (views:view? v) (not (memv (views:id v) before)))
+          (let* ([ix (current-index)] [a (index-atom ix (views:id v))])
+            (when a
+              (wrap-part! 'layout:display-in-region ix a (lambda (parts) (apply region rules parts))))))
+        v))))
 
 ;; Emacs's override waits through mouse events, as a click that only
 ;; moves point may come before the double click that shows a buffer, so a
@@ -2216,19 +2340,13 @@
         (check-removable 'layout:kill-buffer-and-view ix a)
         (remove-part! ix a)))))
 
-(define (%after-other-view ix)
-  (let ([b (reference-atom ix)] [selected (selected-id)])
-    (filter (lambda (u) (not (or (eqv? (atom-id u) selected) (locked-in? ix u))))
-            (level-units ix (enclosing-level ix b) (visible-atoms)))))
-
 (define (other-views)
   (check-main-thread 'layout:other-views)
-  (let-values ([(ix a units) (%level-units)])
-    (let* ([id (selected-id)] [sx (index-of-id id)])
-      (map view-of
-           (if (other-view-in? sx (index-atom sx id))
-               (%after-other-view ix)
-               (%cycle-atoms ix a units))))))
+  (let* ([ix (current-index)] [a (reference-atom ix)] [id (selected-id)] [sx (index-of-id id)])
+    (map view-of
+         (if (at-prompt? sx (index-atom sx id))
+             (after-other-view ix a)
+             (cycle-atoms ix a)))))
 
 (define (%select-other n)
   (let ([others (other-views)])
@@ -2250,7 +2368,7 @@
 (define (other-view-for-scrolling)
   (check-main-thread 'layout:other-view-for-scrolling)
   (let* ([id (selected-id)] [sx (index-of-id id)] [ix (current-index)])
-    (or (if (or (not (eq? sx ix)) (other-view-in? sx (index-atom sx id)))
+    (or (if (or (not (eq? sx ix)) (at-prompt? sx (index-atom sx id)))
             (view-of (reference-atom ix))
             (find (lambda (v) (let ([b (views:buffer v)]) (and b (not (buffers:internal-name? (buffers:name b))))))
                   (other-views)))
@@ -2270,25 +2388,6 @@
 (commands:define-command (recenter-other-view)
   "Runs views:recenter-top-bottom in layout:other-view-for-scrolling."
   (%in-other-view views:recenter-top-bottom))
-
-(define (%cycle-atoms ix a units)
-  (let* ([selected (selected-id)]
-         [level (enclosing-level ix a)]
-         [px (popups-index)]
-         [outside (append
-                    (filter (lambda (u)
-                              (and (not (holds-range? u (document:node-start level) (document:node-end level)))
-                                   (other-view-in? ix u)))
-                            (visible-atoms))
-                    (filter (lambda (u) (other-view-in? px u)) (index-atom-list px)))]
-         [joined (append units outside)]
-         [m (memp (lambda (u) (eqv? (atom-id u) (atom-id a))) joined)]
-         [from-a (if m (append m (list-head joined (fx- (length joined) (length m)))) joined)]
-         [after (if (and m (eqv? (atom-id a) selected)) (cdr from-a) from-a)])
-    (filter (lambda (u)
-              (not (or (eqv? (atom-id u) selected)
-                       (and (not (memq u outside)) (locked-in? ix u)))))
-            after)))
 
 (commands:define-command (delete-view)
   "Deletes the selected view's part; in the part mode, the selected part, then selects the part before it, else the one after."
@@ -2312,15 +2411,19 @@
       (error who "no other buffer to show"))))
 
 (commands:define-command (quit-view)
-  "Moves the selected view's buffer to the back of buffers:all. Deletes the view's part if layout:display-buffer made it for the buffer the view shows; otherwise shows the view's previous buffer where the view left it, or deletes the part when there is none."
+  "Moves the selected view's buffer to the back of buffers:all. Deletes the view's part if layout:display-buffer made it for the buffer the view shows, or the view's region is dedicated; otherwise shows the view's previous buffer where the view left it, or deletes the part when there is none."
   (let* ([v (selected-view)] [id (views:id v)] [ix (index-of-id id)] [a (index-atom ix id)]
          [d (eq-hashtable-ref %displays v #f)]
          [d (and d (eq? (%display-buffer d) (views:buffer v)) d)])
     (check-unlocked 'layout:quit-view ix a)
     (eq-hashtable-delete! %displays v)
-    (let ([deletable? (not (removal-refusal ix (removed-part ix a)))] [b (views:buffer v)])
+    (let* ([refusal (removal-refusal ix (removed-part ix a))] [deletable? (not refusal)] [b (views:buffer v)])
       (cond
         [(and d (%display-made? d) deletable?)
+         (remove-part! ix a)
+         (when (and b (buffers:live? b)) (buffers:move-to-back! b))]
+        [(%dedicated? v)
+         (when refusal (error 'layout:quit-view refusal))
          (remove-part! ix a)
          (when (and b (buffers:live? b)) (buffers:move-to-back! b))]
         [else
@@ -2335,7 +2438,9 @@
   (let* ([id (views:id v)] [ix (index-of-id id)])
     (unless (eq? ix (current-index))
       (error who "Cannot switch buffers in a popup"))
-    (check-unlocked who ix (index-atom ix id))))
+    (check-unlocked who ix (index-atom ix id))
+    (when (%dedicated? v)
+      (error who "cannot switch buffers here"))))
 
 (commands:define-command (bury-buffer)
   "Moves the selected view's buffer to the back of buffers:all and shows the view's previous buffer."
@@ -2362,7 +2467,7 @@
 (tables:define-table buffer-navigation-keymap "Keys that go on through a view's buffers after C-x <left> or C-x <right>.")
 
 (commands:define-command (zoom [prefix (commands:prefix-argument)])
-  "Zooms the selected view to fill its level; with a number n, the level n out; with C-u, the screen. When zoomed, shows the whole layout again."
+  "Zooms the selected view to fill its region; with a number n, the region n out; with C-u, the screen. When zoomed, shows the whole layout again."
   (if (current-zoom)
       (set-zoom! #f)
       (let* ([ix (current-index)] [a (index-atom ix (selected-id))])
@@ -2372,8 +2477,10 @@
                           [(pair? prefix) 'root]
                           [(and (fixnum? prefix) (fx> prefix 1)) prefix]
                           [else 1])])
-            (when (same-node? (car (children (zoom-level ix a target))) a)
-              (error 'layout:zoom "no other views in this level"))
+            (unless (let ([r (zoom-region ix a target)])
+                      (exists (lambda (b) (and (not (same-node? b a)) (holds-range? b (document:node-start r) (document:node-end r))))
+                              (visible-atoms)))
+              (error 'layout:zoom "no other views in this region"))
             (set-zoom! (cons (atom-id a) target))))))
   (void))
 
@@ -2419,11 +2526,11 @@
   (%select-toward (direction down)))
 
 (commands:define-command (reset-layout)
-  "Deletes every view in the selected view's level but the selected view, locked views and the views of the levels inside it, and ends the zoom."
+  "Deletes every view in the selected view's region but the selected view, locked views and the views of the regions inside it, and ends the zoom."
   (let* ([ix (current-index)] [a (reference-atom ix)]
          [doomed (map atom-id
                       (filter (lambda (x)
-                                (not (or (same-node? x a) (locked-in? ix x) (not (same-level? ix x a)))))
+                                (not (or (same-node? x a) (locked-in? ix x) (not (same-region? ix x a)))))
                               (index-atoms)))])
     (set-zoom! #f)
     ;; Each view goes in its own edit, and a cancel between two would leave
@@ -2505,11 +2612,11 @@
   (%edit! (lambda (ix n) (shift-part! 'layout:shift-forward ix n 1))))
 
 (commands:define-command (lift)
-  "Moves the selected part out of its container, to beside it, passing through levels."
+  "Moves the selected part out of its container, to beside it, passing through regions."
   (%edit! (lambda (ix n) (lift-part! 'layout:lift ix n))))
 
 (commands:define-command (lower)
-  "Moves the selected part into the nearest container among its siblings after it, as its first child, else before it, as its last, passing through levels."
+  "Moves the selected part into the nearest container among its siblings after it, as its first child, else before it, as its last, passing through regions."
   (%edit! (lambda (ix n) (lower-part! 'layout:lower ix n))))
 
 (commands:define-command (raise)
@@ -2521,11 +2628,11 @@
   (%edit! (lambda (ix n) (splice-part! 'layout:splice ix n))))
 
 (commands:define-command (history-back)
-  "Restores the selected view's level's interior as it was before the last command that changed it."
+  "Restores the selected view's region's interior as it was before the last command that changed it."
   (history-step! 'layout:history-back #t))
 
 (commands:define-command (history-forward)
-  "Restores the selected view's level's interior as it was before the last history-back."
+  "Restores the selected view's region's interior as it was before the last history-back."
   (history-step! 'layout:history-forward #f))
 
 (tables:define-table history-keymap "Keys that go on through the window history after C-c <left> or C-c <right>.")
@@ -2536,9 +2643,22 @@
 
 (define (%history-after command) (note-after! command))
 
-(commands:define-command (wrap-in-level)
-  "Wraps the selected part in a level."
-  (wrap! (lambda (parts) (apply level '() parts))))
+(commands:define-command (wrap-in-region)
+  "Wraps the selected part in a region that C-x o enters from outside."
+  (wrap! (lambda (parts) (apply region '((other-view . #t)) parts))))
+
+(commands:define-command (toggle-dedicated)
+  "Makes the selected view's region keep its buffers, so a display shows another buffer elsewhere; again, lets it show any."
+  (let* ([ix (current-index)] [a (index-atom ix (selected-id))])
+    (unless a
+      (error 'layout:toggle-dedicated "a locked part"))
+    (let ([r (enclosing-region ix a)])
+      (check-unlocked 'layout:toggle-dedicated ix r)
+      (unless (parent-in ix r)
+        (error 'layout:toggle-dedicated "the screen's region"))
+      (let ([on? (not (rule? r 'dedicated))])
+        (set-part-attribute! r 'dedicated on?)
+        (ask:message (if on? "The region is now dedicated to its buffers" "The region is no longer dedicated to its buffers"))))))
 
 (define %mode-press (make-thread-parameter #f))
 
@@ -2682,7 +2802,8 @@
 (keys:bind! part-mode-keymap "r" raise)
 (keys:bind! part-mode-keymap "-" splice)
 (keys:bind! part-mode-keymap "x" delete-view)
-(keys:bind! part-mode-keymap "w l" wrap-in-level)
+(keys:bind! part-mode-keymap "w l" wrap-in-region)
+(keys:bind! keys:global "C-x w d" toggle-dedicated)
 (keys:bind! keymap "C-c <left>" history-back)
 (keys:bind! keymap "C-c <right>" history-forward)
 (keys:bind! history-keymap "<left>" history-back)

@@ -24,7 +24,7 @@
 
 (define (%locked? n) (%flag? n 'locked))
 (define (%other-view? n) (%flag? n 'other-view))
-(define (%level? n) (eq? (%node-kind n) 'layout:level))
+(define (%region? n) (eq? (%node-kind n) 'layout:region))
 (define (%tabs? n) (eq? (%node-kind n) 'layout-tabs:container))
 (define (%float? n) (eq? (%node-kind n) 'layout-float:container))
 
@@ -32,14 +32,11 @@
 
 (define (%within? n outer) (or (eq? n outer) (and (memq outer (%ancestors n)) #t)))
 
-(define (%level-of n) (find %level? (%ancestors n)))
+(define (%region-of n) (find %region? (%ancestors n)))
 
 (define (%find-atom root id) (find (lambda (a) (eqv? (%node-id a) id)) (%atoms root)))
 
 (define (%ids n) (map %node-id (%atoms n)))
-
-(define (%placed-below? n top)
-  (let loop ([n n]) (and n (not (eq? n top)) (or (%attribute? n 'depth) (loop (%node-parent n))))))
 
 (define (%mru atoms order)
   (let* ([unlocked (remp %locked? atoms)] [pool (if (null? unlocked) atoms unlocked)])
@@ -48,13 +45,15 @@
              (car pool)))))
 
 (define (%candidate? root id)
-  (let ([a (%find-atom root id)]) (and a (not (%locked? a)) (not (%other-view? a)))))
+  (let ([a (%find-atom root id)]) (and a (not (%locked? a)))))
 
 (define (%reference root order)
   (or (%mru (filter (lambda (a) (%candidate? root (%node-id a))) (%atoms root)) order) (%mru (%atoms root) order)))
 
 ;; Written from the rule's words, not from layout's steps, so that an
-;; error in those steps shows as a disagreement.
+;; error in those steps shows as a disagreement: the region the view left
+;; keeps the selection while it has a view to give, else the view used
+;; last of the stops C-x o would make outside it, else any.
 (define (%successor old new r-id order)
   (let* ([r (%find-atom old r-id)]
          [survivors (lambda (n) (filter (lambda (id) (%find-atom new id)) (%ids n)))]
@@ -69,45 +68,42 @@
     (define (focused n)
       (or (exists (lambda (id) (find (lambda (c) (memv id (%ids c))) (%node-kids n))) order)
           (car (%node-kids n))))
-    (define (shows? n c rel)
+    (define (shows? n c)
       (let ([pin (pin-child n)])
-        (eq? c (if (and pin (holds? pin rel)) pin (focused n)))))
-    (define (visible? w top rel)
+        (eq? c (if (and pin (holds? pin)) pin (focused n)))))
+    (define (visible-in? w top)
       (let loop ([x w])
         (or (eq? x top)
             (let ([p (%node-parent x)])
-              (and (or (not (%tabs? p)) (shows? p x rel)) (loop p))))))
-    (define (holds? c rel)
-      (exists (lambda (w) (and (not (excluded? w)) (not (%locked? w)) (not (%placed-below? w rel)) (visible? w c rel)))
-              (%atoms c)))
-    (define (stand-in m)
-      (let* ([top (car (%node-kids m))]
-             [shown (filter (lambda (w) (and (not (excluded? w)) (visible? w top m))) (%atoms m))]
-             [free (remp (lambda (w) (%placed-below? w m)) shown)])
-        (%mru (if (null? free) shown free) order)))
-    (define (candidates l)
-      (let* ([top (car (%node-kids l))]
-             [usable? (lambda (u) (and u (not (%locked? u)) (not (%placed-below? u l))))]
-             [views (filter (lambda (w) (and (eq? (%level-of w) l) (not (excluded? w)) (visible? w top l) (usable? w)))
-                            (%atoms l))]
-             [nested (let collect ([n top])
-                       (cond
-                         [(eq? (%node-kind n) 'view) '()]
-                         [(%level? n) (list n)]
-                         [else (apply append (map collect (%node-kids n)))]))]
-             [standing (filter usable?
-                         (map stand-in (filter (lambda (m) (visible? m top l)) nested)))]
-             [all (%atoms new)])
-        (filter (lambda (w) (or (memq w views) (memq w standing))) all)))
-    (define (level-found l)
+              (or (not p) (and (or (not (%tabs? p)) (shows? p x)) (loop p)))))))
+    (define (holds? c)
+      (exists (lambda (w) (and (not (excluded? w)) (not (%locked? w)) (visible-in? w c))) (%atoms c)))
+    (define (shown w) (and (not (excluded? w)) (visible-in? w #f)))
+    (define (innermost atoms)
+      (find (lambda (m) (for-all (lambda (a) (%within? a m)) atoms)) (filter %region? (%ancestors (car atoms)))))
+    (define (across l)
       (let ([ids (survivors l)])
         (and (pair? ids)
-             (let* ([enclosing (map (lambda (id) (filter %level? (%ancestors (%find-atom new id)))) ids)]
-                    [common (filter (lambda (m) (for-all (lambda (ls) (memq m ls)) enclosing)) (car enclosing))])
-               (and (pair? common) (car common))))))
-    (or (exists (lambda (l) (let ([m (level-found l)]) (and m (%mru (candidates m) order))))
-                (filter %level? (%ancestors r)))
-        (%mru (remp excluded? (%atoms new)) order))))
+             (let* ([old-atoms (map (lambda (id) (%find-atom old id)) ids)]
+                    [steps (let count ([m (innermost old-atoms)] [k 0]) (if (eq? m l) k (count (%region-of m) (+ k 1))))])
+               (let up ([m (innermost (map (lambda (id) (%find-atom new id)) ids))] [k steps])
+                 (cond [(not m) #f] [(= k 0) m] [else (up (%region-of m) (- k 1))]))))))
+    (define (units region)
+      (let* ([inside (filter shown (%atoms region))]
+             [standing (map (lambda (m) (%mru (filter (lambda (w) (%within? w m)) inside) order))
+                            (filter (lambda (m) (and (%region? m) (eq? (%region-of m) region) (%attribute? m 'other-view)))
+                                    (let all ([n region]) (if (eq? (%node-kind n) 'view) '() (cons n (apply append (map all (%node-kids n))))))))])
+        (filter (lambda (w) (or (eq? (%region-of w) region) (memq w standing))) inside)))
+    (define (outside region)
+      (let ([out? (lambda (n) (not (and region (%within? n region))))])
+        (filter values
+          (map (lambda (m) (and (out? m) (%mru (filter (lambda (w) (and (shown w) (out? w) (%within? w m))) (%atoms m)) order)))
+               (filter (lambda (m) (and (%region? m) (%attribute? m 'other-view)))
+                       (let all ([n new]) (if (eq? (%node-kind n) 'view) '() (cons n (apply append (map all (%node-kids n)))))))))))
+    (let ([region (across (%region-of r))] [unlocked (lambda (ws) (remp %locked? ws))])
+      (or (and region (%mru (unlocked (units region)) order))
+          (%mru (unlocked (outside region)) order)
+          (%mru (remp excluded? (%atoms new)) order)))))
 
 (define (%with-first id order) (cons id (remv id order)))
 
@@ -199,22 +195,24 @@
           (if (fxzero? (random 8)) '((depth . 50)) '())
           (if (fxzero? (random 10)) '((other-view . #t)) '())))
 
-(define (%random-part depth level-ok?)
+(define (%random-part depth)
   (let ([r (if (fx>= depth 4) 0 (random 7))])
     (case r
       [(0 1) (%view-datum (%fresh-view) (%marks))]
       [(2) (apply layout-split:container (cons* (cons 'direction (if (fxzero? (random 2)) 'row 'column)) (%marks))
-                  (map (lambda (k) (%random-part (fx+ depth 1) #t)) (iota (fx+ 2 (random 3)))))]
-      [(3) (apply layout-tabs:container (%marks) (map (lambda (k) (%random-part (fx+ depth 1) #t)) (iota (fx+ 1 (random 3)))))]
-      [(4) (if level-ok?
-               (layout:level (%marks) (%random-part (fx+ depth 1) #f))
-               (%random-part depth #f))]
+                  (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 2 (random 3)))))]
+      [(3) (apply layout-tabs:container (%marks) (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 1 (random 3)))))]
+      [(4) (layout:region (append (%marks) (%rules)) (%random-part (fx+ depth 1)))]
       [(5) (apply layout-scroll:container (%marks)
-                  (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1) #t) '(size . 1/2))) (iota (fx+ 1 (random 4)))))]
+                  (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(size . 1/2))) (iota (fx+ 1 (random 4)))))]
       [else (apply layout-float:container (%marks)
-                   (cons (%random-part (fx+ depth 1) #t)
-                         (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1) #t) '(place box 1/2 1/2)))
+                   (cons (%random-part (fx+ depth 1))
+                         (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(place box 1/2 1/2)))
                               (iota (random 3)))))])))
+
+(define (%rules)
+  (append (if (fxzero? (random 5)) '((unsplittable . #t)) '())
+          (if (fxzero? (random 5)) '((dedicated . #t)) '())))
 
 (define (%with-attribute d a)
   (if (vector? d)
@@ -233,8 +231,9 @@
 (define (%keep report c) (set! %refused c))
 
 (define %refusals
-  '("the last view of its level" "the last view that is not locked" "a locked part"
-    "no more back history in this level" "no more forward history in this level"
+  '("the last view of its region" "the last view that is not locked" "a locked part"
+    "no more back history in this region" "no more forward history in this region" "no window history here"
+    "cannot switch buffers here" "no view can show the buffer"
     "the selected view is in no tabs" "the selected view is in no strip" "no more recent tabs"))
 
 (define (%refused? thunk)
@@ -273,9 +272,8 @@
   (%end-prompts! client)
   (%close-popups!)
   (let loop ([tries 0])
-    (let ([d (%random-part 0 #f)])
-      (unless (and (not (and (pair? d) (eq? (car d) 'layout:level)))
-                   (guard (c [#t #f]) (%set-root! d) #t)
+    (let ([d (%random-part 0)])
+      (unless (and (guard (c [#t #f]) (%set-root! (if (fxzero? (random 4)) d (layout:region '((other-view . #t)) d))) #t)
                    (exists (lambda (a) (not (%locked? a))) (%atoms (%layout))))
         (when (fx< tries 50) (loop (fx+ tries 1))))))
   (do ([k (random 4) (fx- k 1)]) ((fxzero? k))
@@ -326,30 +324,29 @@
          [in-layout (%find-atom tree s)]
          [others (map views:id (layout:other-views))])
     (cond
-      [(or (not in-layout) (%other-view? in-layout))
+      [(or (not in-layout) (and (%locked? in-layout) (%other-view? in-layout)))
        (%check! 'reference-scroll (%node-id r) (views:id (layout:other-view-for-scrolling)))
        (for-each
          (lambda (id)
            (let ([a (%find-atom tree id)])
              (when (and a (not (%other-view? a)))
-               (%check! (list 'reference-level id) #t (%within? a (%level-of r))))))
+               (%check! (list 'reference-region id) #t (%within? a (%region-of r))))))
          others)]
       [(%locked? in-layout)
        (when (and (not (eqv? (%node-id r) s)) (memv (%node-id r) (map views:id (layout:views))))
          (%check! 'reference-first (%node-id r) (and (pair? others) (car others))))])))
 
-(define (%check-nested-levels!)
+(define (%check-nested-regions!)
   (let* ([tree (%layout)] [s (%find-atom tree (%selected-id))])
-    (when (and s (not (%locked? s)) (not (%other-view? s)) (not (layout:zoomed-view)))
-      (let* ([shown (map views:id (layout:views))] [others (map views:id (layout:other-views))] [l (%level-of s)])
+    (when (and s (not (%locked? s)) (not (layout:zoomed-view)))
+      (let* ([shown (map views:id (layout:views))] [others (map views:id (layout:other-views))] [l (%region-of s)])
         (for-each
           (lambda (m)
-            (when (and (eq? (%level-of m) l)
-                       (exists (lambda (w) (and (memv (%node-id w) shown) (not (%locked? w)) (not (%placed-below? w m))))
-                               (%atoms m)))
-              (%check! (list 'nested-level-in-other-views (%ids m)) #t
+            (when (and (eq? (%region-of m) l) (%attribute? m 'other-view)
+                       (exists (lambda (w) (and (memv (%node-id w) shown) (not (%locked? w)))) (%atoms m)))
+              (%check! (list 'nested-region-in-other-views (%ids m)) #t
                        (exists (lambda (id) (and (memv id (%ids m)) #t)) others))))
-          (filter %level? (let all ([n (car (%node-kids l))]) (if (eq? (%node-kind n) 'view) '() (cons n (apply append (map all (%node-kids n))))))))))))
+          (filter %region? (let all ([n (car (%node-kids l))]) (if (eq? (%node-kind n) 'view) '() (cons n (apply append (map all (%node-kids n))))))))))))
 
 (define (%check-stacking! client)
   (test-user:settle)
@@ -531,10 +528,10 @@
 
 (define (%op-reset! client)
   (let* ([tree (%layout)] [order (%order-ids)] [r (%reference tree order)]
-         [inside (%ids (%level-of r))] [before (%ids tree)])
+         [inside (%ids (%region-of r))] [before (%ids tree)])
     (unless (%command! client layout:reset-layout)
       (let* ([after (%ids (%layout))] [gone (remp (lambda (id) (memv id after)) before)])
-        (%check! 'reset-in-level '() (remp (lambda (id) (memv id inside)) gone))
+        (%check! 'reset-in-region '() (remp (lambda (id) (memv id inside)) gone))
         (%check! 'reset-selects (%node-id r) (%selected-id))))))
 
 (define (%op-display! client)
@@ -543,13 +540,13 @@
       (%check-order! 'display before))))
 
 (define (%op-use-other-view! client)
-  (let* ([b (%fresh-buffer)] [tree (%layout)] [s (%find-atom tree (%selected-id))])
-    (when (or (not s) (%locked? s) (%other-view? s))
+  (let* ([b (%fresh-buffer)] [tree (%layout)] [s (or (%find-atom tree (%selected-id)) (%find-atom (%popups) (%selected-id)))])
+    (when (and s (%locked? s) (%other-view? s))
       (let ([r (%reference tree (%order-ids))] [v (%run client (lambda () (layout:use-other-view b)))])
         (when v
           (let ([after (%layout)])
-            (%check! 'use-other-view-level #t
-                     (%within? (%find-atom after (views:id v)) (%level-of (%find-atom after (%node-id r)))))))))))
+            (%check! 'use-other-view-region #t
+                     (%within? (%find-atom after (views:id v)) (%region-of (%find-atom after (%node-id r)))))))))))
 
 (define (%op-other-view-prefix! client)
   (let ([b (%fresh-buffer)])
@@ -625,23 +622,25 @@
     (for-each (lambda (k) (layout:select! (v k))) picks)
     (%op-delete-view! client)))
 
-;; Trees the random ones rarely make: tabs inside tabs, nested levels, a
-;; placed part beside the user's level, a tab kept, a level dissolved.
+;; Trees the random ones rarely make: tabs inside tabs, nested regions, a
+;; placed region beside the user's, a tab kept, a region left inside a
+;; region.
 (define (%cases! client)
   (set! %where '(cases))
-  (let ([split (lambda (dir . parts) (apply layout-split:container (list (cons 'direction dir)) parts))])
-    (%case! client (lambda (v) (layout-tabs:container '() (layout-tabs:container '() (v 0) (split 'row (v 1) (v 2))))) '(0 2 1))
-    (%case! client (lambda (v) (layout-tabs:container '() (v 3) (layout-tabs:container '() (v 0) (split 'row (v 1) (v 2))))) '(0 2 1))
-    (%case! client (lambda (v) (layout-tabs:container '() (layout-tabs:container '() (split 'row (v 1) (v 2)) (v 0)))) '(0 2 1))
-    (%case! client (lambda (v) (layout-tabs:container '() (layout-tabs:container '() (layout-tabs:container '() (v 0)) (v 1) (v 2)))) '(2 1))
-    (%case! client (lambda (v) (layout-tabs:container '() (layout-tabs:container '() (v 0) (v 1) (v 2)))) '(2 1))
-    (%case! client (lambda (v) (split 'row (v 3) (layout:level '((depth . 50)) (layout-tabs:container '() (layout-tabs:container '() (layout-tabs:container '() (v 0)) (v 1) (v 2)))))) '(3 2 1))
-    (%case! client (lambda (v) (split 'row (v 3) (layout:level '() (split 'column (v 0 '(depth . 50)) (v 1))) (v 2))) '(1 0 2))
-    (%case! client (lambda (v) (split 'row (v 0) (layout:level '() (split 'column (v 1) (v 2))))) '(0 2 1))
-    (%case! client (lambda (v) (split 'row (v 0) (layout:level '() (split 'column (v 1) (v 2))))) '(2 0 1))
-    (%case! client (lambda (v) (split 'row (v 3 '(depth . 50)) (layout:level '() (split 'row (v 0) (v 1))))) '(3 0))
-    (%case! client (lambda (v) (layout-tabs:container '() (split 'row (v 0) (v 1)) (v 2))) '(1 2 0))
-    (%case! client (lambda (v) (split 'row (v 3) (layout:level '() (split 'column (v 0) (layout:level '() (v 1)))))) '(1 3 0))))
+  (let ([split (lambda (dir . parts) (apply layout-split:container (list (cons 'direction dir)) parts))]
+        [yours (lambda (part) (layout:region '((other-view . #t)) part))])
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (layout-tabs:container '() (v 0) (split 'row (v 1) (v 2)))))) '(0 2 1))
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (v 3) (layout-tabs:container '() (v 0) (split 'row (v 1) (v 2)))))) '(0 2 1))
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (layout-tabs:container '() (split 'row (v 1) (v 2)) (v 0))))) '(0 2 1))
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (layout-tabs:container '() (layout-tabs:container '() (v 0)) (v 1) (v 2))))) '(2 1))
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (layout-tabs:container '() (v 0) (v 1) (v 2))))) '(2 1))
+    (%case! client (lambda (v) (split 'row (yours (v 3)) (layout:region '((depth . 50) (unsplittable . #t) (dedicated . #t)) (layout-tabs:container '() (layout-tabs:container '() (layout-tabs:container '() (v 0)) (v 1) (v 2)))))) '(3 2 1))
+    (%case! client (lambda (v) (yours (split 'row (v 3) (yours (split 'column (v 0) (v 1))) (v 2)))) '(1 0 2))
+    (%case! client (lambda (v) (yours (split 'row (v 0) (yours (split 'column (v 1) (v 2)))))) '(0 2 1))
+    (%case! client (lambda (v) (yours (split 'row (v 0) (layout:region '() (split 'column (v 1) (v 2)))))) '(2 0 1))
+    (%case! client (lambda (v) (split 'row (layout:region '((depth . 50) (unsplittable . #t)) (v 3)) (yours (split 'row (v 0) (v 1))))) '(3 0))
+    (%case! client (lambda (v) (yours (layout-tabs:container '() (split 'row (v 0) (v 1)) (v 2)))) '(1 2 0))
+    (%case! client (lambda (v) (yours (split 'row (v 3) (yours (split 'column (v 0) (layout:region '() (v 1))))))) '(1 3 0))))
 
 (define (run client seed layouts steps)
   (random-seed seed)
@@ -660,7 +659,7 @@
           ((cdr op) client)
           (%check-live!)
           (%check-reference!)
-          (%check-nested-levels!)))))
+          (%check-nested-regions!)))))
   (%end-prompts! client)
   (values %checks %failures (reverse %failed)))
 

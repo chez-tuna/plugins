@@ -115,9 +115,10 @@
       (check-equal? (list v) (layout:views))
       (check (eq? v (layout:selected-view))))))
 
-(test "q undoes a display that placed a part at a side, though it is its level's only part beside the user's windows, as C-x 0 could delete it"
+(test "q undoes a display that placed a region that refuses splits at a side, which goes with its last view, as C-x 0 could delete it"
   (let-values ([(notes v) (start-notes!)])
-    (let ([explorer (layout:display-buffer (named "*explorer*") (layout-split:display-at-side (layout:direction left) 50 '(columns 20)))])
+    (let ([explorer (layout:display-buffer (named "*explorer*")
+                      (layout-split:display-at-side (layout:direction left) 50 '(columns 20) '((unsplittable . #t))))])
       (layout:select! explorer)
       (commands:run layout:quit-view)
       (check-equal? (list v) (layout:views))
@@ -131,7 +132,7 @@
                     (test-runner:shown-reports-during (lambda () (commands:run layout:quit-view))))
       (check-equal? (list v echo) (layout:views)))))
 
-(test "C-x 4 0 kills the buffer and deletes the view; in the last view of its level the buffer is killed and the deletion refused"
+(test "C-x 4 0 kills the buffer and deletes the view; in the last view of its region the buffer is killed and the deletion refused"
   (let* ([one (views:make (named "one"))] [four (views:make (named "four"))] [four-buffer (views:buffer four)]
          [one-buffer (views:buffer one)])
     (layout-test/parts:set-parts! (layout-split:container '((direction . row)) (atom one) (atom four)))
@@ -139,7 +140,7 @@
     (test-user:press! "C-x 4 0")
     (check-equal? (list one) (layout:views))
     (check (not (buffers:live? four-buffer)))
-    (check-equal? '((layout:kill-buffer-and-view "the last view of its level"))
+    (check-equal? '((layout:kill-buffer-and-view "the last view of its region"))
                   (test-runner:shown-reports-during (lambda () (commands:run layout:kill-buffer-and-view))))
     (check (not (buffers:live? one-buffer)))
     (check-equal? (list one) (layout:views))))

@@ -120,18 +120,18 @@
     (test-user:press! "s-V")
     (check-equal? "b" (selected))))
 
-(test "the part mode's r on a locked part beside the selected view deletes the view; its level keeps only the locked part, so the successor comes from the level around it"
+(test "the part mode's r on a locked part beside the selected view deletes the view; its region keeps only the locked part, so the successor comes from the region around it"
   (let ([l (view-named "l")] [a (view-named "a")] [x (view-named "x")])
     (reset! (layout-split:container '((direction . row))
-              (layout:level '() (layout-split:container '((direction . row)) (atom l '(locked . #t)) (atom a)))
+              (layout:region '() (layout-split:container '((direction . row)) (atom l '(locked . #t)) (atom a)))
               (atom x)))
     (select-in-order! x a)
     (test-user:press! "s-' j")
     (check-equal? "l" (who (layout:part-view (layout:selected-part))))
     (test-user:press! "r RET")
-    (check-equal? '("x" ("l" "echo" "x")) (list (selected) (shown)))))
+    (check-equal? '("x" ("l" "x" "echo")) (list (selected) (shown)))))
 
-(test "the close button of the tab the user was in, clicked while a prompt waits, leaves the prompt selected, and C-g selects the tab left, not a part beside the user's level"
+(test "the close button of the tab the user was in, clicked while a prompt waits, leaves the prompt selected, and C-g selects the tab left, not a part beside the user's region"
   (let ([a (view-named "a")] [b (view-named "b")])
     (reset! (layout-tabs:container '() (atom a) (atom b)))
     (let ([explorer (layout-test/focus:explorer!)])

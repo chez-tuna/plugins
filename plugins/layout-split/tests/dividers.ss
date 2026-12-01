@@ -54,9 +54,9 @@
 
 (define (column . parts) (apply layout-split:container '((direction . column)) parts))
 
-;; Window history brings a level's parts back with views of its own.
+;; Window history brings a region's parts back with views of its own.
 (define (children-attributes)
-  (let ([split (caddr (tree))])
+  (let ([split (caddr (caddr (tree)))])
     (map (lambda (d) (remp (lambda (a) (memq (car a) '(view buffer))) (vector-ref d 1))) (cddr split))))
 
 (test "a split of n parts draws n - 1 dividers, one in each part but the last, each marked with the part after it"
@@ -131,13 +131,13 @@
 
 (test "the dividers of a locked split are fixed, and a split locked during the drag refuses what the page answers"
   (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
-    (set-parts! (row (atom c) (layout:level '((locked . #t)) (row (atom a) (atom b)))))
+    (set-parts! (row (atom c) (layout:region '((locked . #t)) (row (atom a) (atom b)))))
     (test-user:settle)
     (check-equal? "inert" (state-of (divider-before b)))
-    (set-parts! (row (atom c) (layout:level '() (row (atom a) (atom b)))))
+    (set-parts! (row (atom c) (layout:region '() (row (atom a) (atom b)))))
     (layout:select! a)
     (set! reply (lambda (question)
-                  (layout:set-part-attribute! (layout:level-of a) 'locked #t)
+                  (layout:set-part-attribute! (layout:region-of a) 'locked #t)
                   (vector (change 0 500 600) (change 1 500 400))))
     (test-user:take-page-calls! page)
     (check-equal? '((layout-split:mouse-drag-divider "the layout changed during the drag"))
@@ -239,7 +239,7 @@
     (check-equal? '(((weight . 1)) ((weight . 1)) ((size columns 30) (weight . 5)) ((weight . 4) (locked . #t)))
                   (map attributes-of (list a b c d)))))
 
-(test "a drag in a level is one step of its window history, and C-c <left> brings the sizes back"
+(test "a drag in a region is one step of its window history, and C-c <left> brings the sizes back"
   (let ([a (fresh "a")] [b (fresh "b")])
     (set-parts! (row (atom a) (atom b)))
     (layout:select! a)
@@ -249,27 +249,27 @@
     (test-user:press! "C-c <left>")
     (check-equal? '(() ()) (children-attributes))))
 
-(test "between a part placed at a side in columns and the level, a drag of 4 columns gives the part 4 columns more"
+(test "between a region placed at a side in columns and the user's region, a drag of 4 columns gives the placed region 4 columns more"
   (let ([a (fresh "a")])
     (set-parts! (atom a))
     (layout:select! a)
     ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "*explorer*"))
-    (let ([explorer (layout:find-view (named "*explorer*"))] [level (layout:level-of a)])
-      (drag! level (change 0 300 340) (change 1 1000 960))
-      (check-equal? '((depth . 50) (size columns 34)) (attributes-of explorer)))))
+    (let ([explorer (layout:find-view (named "*explorer*"))] [region (layout:region-of a)])
+      (drag! region (change 0 300 340) (change 1 1000 960))
+      (check-equal? '(columns 34) (document:node-attribute (layout:region-of explorer) 'size #f)))))
 
-(test "with the level zoomed, the dividers around it in the screen's frame are drawn and drag"
+(test "with the user's region zoomed, the dividers around it in the screen's frame are drawn and drag"
   (let ([a (fresh "a")] [b (fresh "b")])
     (set-parts! (row (atom a) (atom b)))
     (layout:select! a)
     ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "*explorer*"))
     (test-user:press! "C-x 1")
     (check (layout:zoomed-view))
-    (let ([explorer (layout:find-view (named "*explorer*"))] [level (layout:level-of a)])
-      (check (divider-before level))
+    (let ([explorer (layout:find-view (named "*explorer*"))] [region (layout:region-of a)])
+      (check (divider-before region))
       (check (not (divider-before b)))
-      (drag! level (change 0 300 330) (change 1 1000 970))
-      (check-equal? '((depth . 50) (size columns 33)) (attributes-of explorer)))))
+      (drag! region (change 0 300 330) (change 1 1000 970))
+      (check-equal? '(columns 33) (document:node-attribute (layout:region-of explorer) 'size #f)))))
 
 (define middle-clicked #f)
 

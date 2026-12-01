@@ -25,7 +25,7 @@
       (test-user:press! "C-x 0")
       (check-equal? "b" (selected))
       (check-equal? before (layout-test/focus:front 3)))
-    (check-raises (test-runner:raised-with 'layout:delete-view "the last view of its level")
+    (check-raises (test-runner:raised-with 'layout:delete-view "the last view of its region")
                   (layout-test/focus:in-client layout:delete-view))))
 
 (test "after a prompt answered with RET, the successor below is chosen the same way"
@@ -48,23 +48,23 @@
 
 (test "a locked bar first in the layout is passed over"
   (let ([a (view-named "a")] [bar (view-named "bar")])
-    (layout-test/parts:set-parts!
-      (layout-split:container '((direction . column)) (atom bar '(locked . #t)) (layout:level '() (atom a))))
+    (layout-test/parts:set-screen!
+      (layout-split:container '((direction . column)) (atom bar '(locked . #t)) (layout-test/parts:yours (atom a))))
     (layout:select! a)
     (test-user:press! "C-x 3")
     (made-beside a "b")
     (test-user:press! "C-x 0")
     (check-equal? "b" (selected))))
 
-(test "a view in a nested level hands over to that level's view, whichever order the views beside it were selected in"
+(test "a view in a nested region hands over to that region's view, whichever order the views beside it were selected in"
   (let ([a (view-named "a")] [b (view-named "b")] [c (view-named "c")])
-    (reset! (layout-split:container '((direction . row)) (atom a) (layout:level '() (layout-split:container '((direction . column)) (atom b) (atom c)))))
+    (reset! (layout-split:container '((direction . row)) (atom a) (layout:region '() (layout-split:container '((direction . column)) (atom b) (atom c)))))
     (select-in-order! a c b)
     (prompt!)
     (test-user:press! "C-x 0")
     (check-equal? "c" (selected))
     (let ([b2 (view-named "b2")])
-      (reset! (layout-split:container '((direction . row)) (atom a) (layout:level '() (layout-split:container '((direction . column)) (atom b2) (atom c)))))
+      (reset! (layout-split:container '((direction . row)) (atom a) (layout:region '() (layout-split:container '((direction . column)) (atom b2) (atom c)))))
       (select-in-order! c a b2)
       (test-user:press! "C-x 0")
       (check-equal? "c" (selected)))))
@@ -82,7 +82,7 @@
     (check (layout-test/focus:in-client (lambda () (buffers:kill! (views:buffer a)))))
     (check-equal? '("a" 3) (list (selected) (length (layout:views))))))
 
-(test "C-x 4 0 deletes the view after killing its buffer, and the successor is the level's view selected most recently"
+(test "C-x 4 0 deletes the view after killing its buffer, and the successor is the region's view selected most recently"
   (let ([a (view-named "a")] [b (view-named "b")] [c (view-named "c")])
     (reset! (layout-split:container '((direction . row)) (layout-split:container '((direction . column)) (atom a) (atom c)) (atom b)))
     (select-in-order! c a)
@@ -100,7 +100,7 @@
     (test-user:press! "s-' x RET")
     (check-equal? '("b" ("b" "echo" " *Minibuf*")) (list (selected) (shown)))))
 
-(test "a part placed beside the user's level and used after the new view was made is passed over: the new view took the old one's space"
+(test "a part placed beside the user's region and used after the new view was made is passed over: the new view took the old one's space"
   (let* ([a (begin! "a")] [explorer (layout-test/focus:explorer!)] [b (begin (test-user:press! "C-x 3") (made-beside a "b"))])
     (click-part! explorer)
     (click-part! a)
@@ -108,9 +108,9 @@
     (test-user:press! "C-x 0")
     (check-equal? "b" (selected))))
 
-(test "a view beside a nested level stays outside the choice for a view in it"
+(test "a view beside a nested region stays outside the choice for a view in it"
   (let ([outline (view-named "outline")] [pi (view-named "pi")])
-    (reset! (layout-split:container '((direction . row) (title . "chat")) (atom outline '(size columns 24)) (layout:level '() (atom pi))))
+    (reset! (layout-split:container '((direction . row) (title . "chat")) (atom outline '(size columns 24)) (layout:region '() (atom pi))))
     (layout:select! pi)
     (test-user:press! "C-x 3")
     (made-beside pi "pi2")
@@ -166,9 +166,10 @@
     (test-user:press! "C-x t 0")
     (check-equal? "a" (selected))))
 
-(test "a collapse that dissolves a nested level leaves the level it was in"
+(test "a collapse that leaves a region holding a region keeps the successor in the outer one"
   (let ([x (view-named "x")] [a (view-named "a")] [m (view-named "m")])
-    (reset! (layout-split:container '((direction . row)) (atom x) (layout:level '() (layout-split:container '((direction . column)) (atom a) (layout:level '() (atom m))))))
+    (reset! (layout-split:container '((direction . row)) (atom x)
+              (layout:region '() (layout-split:container '((direction . column)) (atom a) (layout-test/parts:yours (atom m))))))
     (select-in-order! m x a)
     (test-user:press! "C-x 0")
     (check-equal? "m" (selected))))

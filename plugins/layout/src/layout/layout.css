@@ -29,7 +29,7 @@
     margin: 0;
   }
 
-  .layout-level {
+  .layout-region {
     display: flex;
     flex: 1 1 0;
     min-inline-size: 0;
@@ -38,7 +38,7 @@
 
   /* Isolated, so that nothing stacked inside the layout covers the
      popups drawn after it. */
-  .layout-screen > .layout-level {
+  .layout-screen > .layout-region {
     block-size: 100%;
     isolation: isolate;
     background: var(--tuna-surface);
@@ -103,7 +103,7 @@
   /* A list's selected row keeps the selection colour only where keys go.
      Popups keep it: a completion popup is in use while the view it
      completes in is the selected one. */
-  .layout-level .layout-view:not(.selected) {
+  .layout-region .layout-view:not(.selected) {
     --tuna-selected: var(--layout-selected-unfocused, var(--tuna-bar));
   }
 
@@ -114,13 +114,13 @@
     outline-offset: calc(-1 * var(--tuna-border-width-3, 3px));
   }
 
-  .part-level:not(.part-selected) {
+  .part-region:not(.part-selected) {
     outline: var(--tuna-focus-width, 2px) dashed var(--layout-part-mode-color, var(--tuna-violet-10, Highlight));
     outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
   }
 
   /* The screen's element only names the layout's view for a click; the
-     root level's element lays it out. */
+     root region's element lays it out. */
   .layout-screen {
     display: contents;
   }

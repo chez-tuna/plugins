@@ -9,7 +9,7 @@
 
 (define (bottom-names) (map (lambda (attributes) (cdr (assq 'buffer attributes))) (echo-area-test:bottom-parts)))
 
-(test "the echo area sits at the bottom at its content's height, locked, at depth 90, outside the level of the user's windows"
+(test "the echo area sits at the bottom at its content's height, locked, at depth 90, in a region of its own beside the user's"
   (let ([attributes (car (echo-area-test:bottom-parts))])
     (check-equal? '(" *Echo Area*" 90 content #t)
       (map (lambda (key) (cdr (assq key attributes))) '(buffer depth size locked))))

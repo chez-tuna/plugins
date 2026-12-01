@@ -57,21 +57,64 @@
       (cdp-call (page-session page) "Emulation.setEmulatedMedia"
         (list (cons "features" (list->vector (map (lambda (f) (list (cons "name" (car f)) (cons "value" (cdr f)))) features))))))))
 
-(test "a sidebar's part is its strip and a panel as many columns of the views' font as panel-size says; collapsed, its strip alone"
+(define (box element) (test-browser:call (lambda () (element-box element))))
+
+(define (centre element)
+  (let ([r (box element)]) (make-point (+ (rectangle-x r) (/ (rectangle-width r) 2)) (+ (rectangle-y r) (/ (rectangle-height r) 2)))))
+
+(define (sidebar-region) (layout:region-of (layout:part-view (sidebar))))
+
+(define (sidebar-size) (document:node-attribute (sidebar-region) 'size #f))
+
+(define (sidebar-part) (one ".split-child:has(> .layout-region > .tabs)"))
+
+;; The sidebar's region is an island on the screen's frame, with a border.
+(define (island) (one ".layout-region:has(> .tabs)"))
+
+;; A divider carries the marks of the part after it, the user's region.
+(define (sidebar-divider) (one (format ".split-divider[data-at=\"~a\"]" (document:node-start (layout:region-of scratch)))))
+
+(define (cell) (pixels (style (sidebar-part) "--layout-cell-width")))
+
+(define (near? a b) (< (abs (- a b)) 1))
+
+(test "a sidebar's region is as many columns of the views' font as its size says, strip and panel together; collapsed, its strip alone"
   (start!)
-  (let ([part (one ".split-child:has(> .tabs)")] [tabs (one ".tabs")] [strip (one ".tabs-strip")] [panel (one ".tabs-panel")])
-    (check (< (abs (- (width part) (+ (width strip) (width panel) (borders tabs)))) 0.5))
+  (let ([part (sidebar-part)] [strip (one ".tabs-strip")] [panel (one ".tabs-panel")])
+    (check (near? (width part) (* 30 (cell))))
+    (check (< (abs (- (width part) (+ (width strip) (width panel) (borders (island))))) 0.5))
     (check-equal? (style (one ".tabs-panel .view") "font-family") (style panel "font-family"))
-    (check (not (equal? (style strip "font-family") (style panel "font-family"))))
-    (let ([columns (lambda ()
-                     (exists (lambda (c) (let-values ([(columns lines) (views:body-size (layout:find-view tabs-panel) c)]) columns))
-                             (web:clients)))])
-      (test-runner:wait-until columns)
-      (check (<= 27 (columns) 30))))
+    (check (not (equal? (style strip "font-family") (style panel "font-family")))))
   (layout-tabs:set-collapsed! (sidebar) #t)
   (applied)
   (check-equal? '() (query ".tabs-panel"))
-  (check (< (abs (- (width (one ".split-child:has(> .tabs)")) (+ (width (one ".tabs-strip")) (borders (one ".tabs"))))) 0.5)))
+  (check (< (abs (- (width (sidebar-part)) (+ (width (one ".tabs-strip")) (borders (island))))) 0.5)))
+
+(test "dragging the sidebar's edge ten columns wider makes its size (columns 40), drawn so"
+  (start!)
+  (let* ([one-cell (cell)] [at (centre (sidebar-divider))])
+    (check-equal? "col-resize" (style (sidebar-divider) "cursor"))
+    (test-browser:press-button! page (sidebar-divider))
+    (test-browser:move-pointer! page (make-point (+ (point-x at) (* 5 one-cell)) (point-y at)))
+    (test-browser:move-pointer! page (make-point (+ (point-x at) (* 10 one-cell)) (point-y at)))
+    (test-browser:release-button! page)
+    (applied)
+    (check-equal? '(columns 40) (sidebar-size))
+    (check (near? (width (sidebar-part)) (* 40 one-cell)))))
+
+(test "a collapsed sidebar is drawn as its strip beside a fixed divider, and expanded comes back at the width it had"
+  (start!)
+  (let ([one-cell (cell)])
+    (layout-tabs:set-collapsed! (sidebar) #t)
+    (applied)
+    (check-equal? '(columns 30) (sidebar-size))
+    (check (< (abs (- (width (sidebar-part)) (+ (width (one ".tabs-strip")) (borders (island))))) 0.5))
+    (check-equal? "default" (style (sidebar-divider) "cursor"))
+    (layout-tabs:set-collapsed! (sidebar) #f)
+    (applied)
+    (check-equal? '(columns 30) (sidebar-size))
+    (check (near? (width (sidebar-part)) (* 30 one-cell)))
+    (check-equal? "col-resize" (style (sidebar-divider) "cursor"))))
 
 (test "a click on a tab shows and selects it, and the strip stays"
   (start!)

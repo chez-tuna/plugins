@@ -9,8 +9,8 @@
 (define (back!) (test-user:press! "C-c <left>"))
 (define (forward!) (test-user:press! "C-c <right>"))
 
-(define no-back '((layout:history-back "no more back history in this level")))
-(define no-forward '((layout:history-forward "no more forward history in this level")))
+(define no-back '((layout:history-back "no more back history in this region")))
+(define no-forward '((layout:history-forward "no more forward history in this region")))
 
 (define notes #f)
 (define pi #f)
@@ -25,27 +25,30 @@
   (set! echo (layout-test/parts:place-echo! (named " *Echo Area*")))
   (set! explorer ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "*explorer*"))))
 
-(define (user-level-with part)
-  (list 'layout:level (list 'layout-split:container (list 'layout-split:container "*explorer*" (list 'layout:level part)) " *Echo Area*")))
+(define (user-region-with part)
+  (list 'layout:region
+        (list 'layout-split:container
+              (list 'layout-split:container '(layout:region "*explorer*") (list 'layout:region part))
+              '(layout:region " *Echo Area*"))))
 
-(test "C-c <left> steps back over each command that changed the level, C-c <right> forward, and each says when it has no more"
+(test "C-c <left> steps back over each command that changed the region, C-c <right> forward, and each says when it has no more"
   (start!)
   (test-user:press! "C-x 2")
   (test-user:press! "C-x 3")
-  (check-equal? (user-level-with '(layout-split:container (layout-split:container (layout-split:container "notes.org" "notes.org") "notes.org") "*pi*"))
+  (check-equal? (user-region-with '(layout-split:container (layout-split:container (layout-split:container "notes.org" "notes.org") "notes.org") "*pi*"))
                 (outline))
   (back!)
-  (check-equal? (user-level-with '(layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*")) (outline))
+  (check-equal? (user-region-with '(layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*")) (outline))
   (back!)
-  (check-equal? (user-level-with '(layout-split:container "notes.org" "*pi*")) (outline))
+  (check-equal? (user-region-with '(layout-split:container "notes.org" "*pi*")) (outline))
   (check-equal? no-back (test-runner:shown-reports-during back!))
   (forward!)
-  (check-equal? (user-level-with '(layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*")) (outline))
+  (check-equal? (user-region-with '(layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*")) (outline))
   (forward!)
-  (check-equal? (user-level-with '(layout-split:container (layout-split:container (layout-split:container "notes.org" "notes.org") "notes.org") "*pi*"))
+  (check-equal? (user-region-with '(layout-split:container (layout-split:container (layout-split:container "notes.org" "notes.org") "notes.org") "*pi*"))
                 (outline))
   (check-equal? no-forward (test-runner:shown-reports-during forward!))
-  (check-raises (test-runner:raised-with 'layout:history-forward "no more forward history in this level")
+  (check-raises (test-runner:raised-with 'layout:history-forward "no more forward history in this region")
                 (layout:history-forward)))
 
 (test "a step back to a view whose buffer was killed since shows another buffer in it"
@@ -58,24 +61,24 @@
   (let ([restored (find (lambda (v) (not (memq v (list notes echo explorer)))) (layout:views))])
     (check (buffers:buffer? (views:buffer restored)))
     (check (buffers:live? (views:buffer restored)))
-    (check-equal? (user-level-with (list 'layout-split:container "notes.org" (name-of restored))) (outline))))
+    (check-equal? (user-region-with (list 'layout-split:container "notes.org" (name-of restored))) (outline))))
 
-(test "a step restores only the level's interior: parts placed or removed outside it between steps stay as they are"
+(test "a step restores only the region's interior: parts placed or removed outside it between steps stay as they are"
   (start!)
   (test-user:press! "C-x 2")
   (test-user:press! "C-x 3")
   (back!)
-  (layout:delete-part! (layout:view-node explorer))
+  (layout:delete-part! (layout:region-of explorer))
   (back!)
-  (check-equal? '(layout:level (layout-split:container (layout:level (layout-split:container "notes.org" "*pi*")) " *Echo Area*"))
+  (check-equal? '(layout:region (layout-split:container (layout:region (layout-split:container "notes.org" "*pi*")) (layout:region " *Echo Area*")))
                 (outline))
   (let ([side ((layout-split:display-at-side (layout:direction right) 60 '(columns 24)) (named "*outline*"))])
     (forward!)
-    (check-equal? '(layout:level
+    (check-equal? '(layout:region
                     (layout-split:container
-                      (layout-split:container (layout:level (layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*"))
-                        "*outline*")
-                      " *Echo Area*"))
+                      (layout-split:container (layout:region (layout-split:container (layout-split:container "notes.org" "notes.org") "*pi*"))
+                        (layout:region "*outline*"))
+                      (layout:region " *Echo Area*")))
                   (outline))
     (layout:select! side)
     (check-equal? no-back (test-runner:shown-reports-during back!))))
@@ -96,15 +99,15 @@
     (test-user:press! "C-x 2")
     (test-user:press! "C-x o")
     (test-user:press! "C-x 2")
-    (check-equal? '(layout:level (layout-split:container (layout-split:container "one" "one" "one") "two")) (outline))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container (layout-split:container "one" "one" "one") "two")) (outline))
     (back!)
-    (check-equal? '(layout:level (layout-split:container (layout-split:container "one" "one") "two")) (outline))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container (layout-split:container "one" "one") "two")) (outline))
     (back!)
-    (check-equal? '(layout:level (layout-split:container "one" "two")) (outline))))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "two")) (outline))))
 
 (commands:define-command (show-mail) "Shows mail in the selected view." (layout:switch-to-buffer (named "mail")))
 
-(test "a buffer shown in a view is part of the level's interior, and each view gets back its point; moving a point alone is no step"
+(test "a buffer shown in a view is part of the region's interior, and each view gets back its point; moving a point alone is no step"
   (start!)
   (commands:run show-mail)
   (check-equal? '("*explorer*" "mail" "*pi*" " *Echo Area*") (layout-test/parts:names))
@@ -116,57 +119,62 @@
   (back!)
   (check-equal? 5 (views:point notes)))
 
-(test "a view the restored interior names that has since left the level gets a new view of its buffer"
+(test "a view the restored interior names that has since left the region gets a new view of its buffer"
   (start!)
   (layout:select! pi)
   (test-user:press! "s-' I RET")
-  (check-equal? '(layout:level
-                  (layout-split:container (layout-split:container "*explorer*" (layout:level "notes.org") "*pi*") " *Echo Area*"))
+  (check-equal? '(layout:region
+                  (layout-split:container
+                    (layout-split:container (layout:region "*explorer*") (layout:region "notes.org") "*pi*")
+                    (layout:region " *Echo Area*")))
                 (outline))
   (layout:select! notes)
   (back!)
-  (check-equal? '(layout:level
+  (check-equal? '(layout:region
                   (layout-split:container
-                    (layout-split:container "*explorer*" (layout:level (layout-split:container "notes.org" "*pi*")) "*pi*")
-                    " *Echo Area*"))
+                    (layout-split:container (layout:region "*explorer*") (layout:region (layout-split:container "notes.org" "*pi*")) "*pi*")
+                    (layout:region " *Echo Area*")))
                 (outline))
   (check (layout:view-node pi))
   (check-equal? 2 (length (filter (lambda (v) (eq? (views:buffer v) (views:buffer pi))) (layout:views)))))
 
-(test "nested levels keep histories of their own, and a step in the outer level restores the inner one as it was"
+(test "nested regions keep histories of their own, and a step in the outer region restores the inner one as it was"
   (let ([w (views:make (named "work"))] [o (views:make (named "*side*"))] [p (views:make (named "*pi*"))])
-    (layout-test/parts:set-parts!
+    (layout-test/parts:set-screen!
       (layout-split:container '((direction . column))
-        (layout:level '()
+        (layout-test/parts:yours
           (layout-tabs:container '()
             (atom w '(title . "work"))
-            (layout-split:container '((direction . row) (title . "chat")) (atom o) (layout:level '() (atom p)))))
-        (atom (views:make (named " *Echo Area*")) '(depth . 90) '(size . content) '(locked . #t))))
+            (layout-split:container '((direction . row) (title . "chat")) (atom o) (layout-test/parts:yours (atom p)))))
+        (layout:region '((depth . 90) (size . content) (locked . #t)) (atom (views:make (named " *Echo Area*"))))))
     (layout:select! p)
     (test-user:press! "C-x 3")
     (layout:select! o)
     (test-user:press! "C-x 2")
-    (let ([level-with (lambda (chat) (list 'layout:level (list 'layout-split:container (list 'layout:level (list 'layout-tabs:container "work" chat)) " *Echo Area*")))])
-      (check-equal? (level-with '(layout-split:container (layout-split:container "*side*" "*side*") (layout:level (layout-split:container "*pi*" "*pi*"))))
+    (let ([region-with (lambda (chat)
+                         (list 'layout:region
+                               (list 'layout-split:container (list 'layout:region (list 'layout-tabs:container "work" chat))
+                                     '(layout:region " *Echo Area*"))))])
+      (check-equal? (region-with '(layout-split:container (layout-split:container "*side*" "*side*") (layout:region (layout-split:container "*pi*" "*pi*"))))
                     (outline))
       (layout:select! p)
       (back!)
-      (check-equal? (level-with '(layout-split:container (layout-split:container "*side*" "*side*") (layout:level "*pi*"))) (outline))
+      (check-equal? (region-with '(layout-split:container (layout-split:container "*side*" "*side*") (layout:region "*pi*"))) (outline))
       (layout:select! o)
       (back!)
-      (check-equal? (level-with '(layout-split:container "*side*" (layout:level (layout-split:container "*pi*" "*pi*")))) (outline)))))
+      (check-equal? (region-with '(layout-split:container "*side*" (layout:region (layout-split:container "*pi*" "*pi*")))) (outline)))))
 
-(test "the root's history becomes the user's level's when a plugin's part first wraps the user's windows in a level"
+(test "a part placed at a side goes beside the user's region, which keeps its history"
   (let ([a1 (views:make (named "one"))])
     (layout-test/parts:set-parts! (atom a1))
     (layout:select! a1)
     (test-user:press! "C-x 3")
-    (check-equal? '(layout:level (layout-split:container "one" "one")) (outline))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "one")) (outline))
     ((layout-split:display-at-side (layout:direction down) 90 'content '((locked . #t))) (named "*bottom*"))
-    (check-equal? '(layout:level (layout-split:container (layout:level (layout-split:container "one" "one")) "*bottom*")) (outline))
+    (check-equal? '(layout:region (layout-split:container (layout:region (layout-split:container "one" "one")) (layout:region "*bottom*"))) (outline))
     (layout:select! a1)
     (back!)
-    (check-equal? '(layout:level (layout-split:container (layout:level "one") "*bottom*")) (outline))))
+    (check-equal? '(layout:region (layout-split:container (layout:region "one") (layout:region "*bottom*"))) (outline))))
 
 (test "history-limit caps the steps back, and 0 keeps none"
   (let ([a1 (views:make (named "one"))])
@@ -179,11 +187,11 @@
     (back!)
     (back!)
     (check-equal? no-back (test-runner:shown-reports-during back!))
-    (check-equal? '(layout:level (layout-split:container "one" "one")) (outline))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "one")) (outline))
     (options:set! layout:history-limit 0)
     (test-user:press! "C-x 2")
     (check-equal? no-back (test-runner:shown-reports-during back!))
-    (check-raises (test-runner:raised-with 'layout:history-back "no more back history in this level") (layout:history-back))
+    (check-raises (test-runner:raised-with 'layout:history-back "no more back history in this region") (layout:history-back))
     (options:set! layout:history-limit 50)
     (check-equal? 50 (layout:history-limit))
     (options:unset! layout:history-limit)))
@@ -198,7 +206,7 @@
     (let ([after (list (name-of g) (views:point g))])
       (layout:select! g)
       (back!)
-      (check-equal? (list 'layout:level (list 'layout-split:container (car after) "two")) (outline))
+      (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (car after) "two")) (outline))
       (check-equal? after (list (name-of g) (views:point g))))))
 
 (test "a step the layout refuses raises the edit's error, changes nothing, and keeps its state to go back to"
@@ -207,15 +215,15 @@
     (layout:select! d1)
     (test-user:press! "C-x t 2")
     (test-user:press! "C-x 2")
-    (check-equal? '(layout:level (layout-split:container (layout-tabs:container "one" (layout-split:container "one" "one")) "two"))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container (layout-tabs:container "one" (layout-split:container "one" "one")) "two"))
                   (outline))
     (layout-test/parts:set-parts! (layout-split:container '((direction . row)) (atom d1) (atom d2)))
     (layout:select! d1)
     (test-user:press! "C-x 3")
     (unload-owner! (module-owner '(layout-tabs)))
     (back!)
-    (check-equal? '(layout:level (layout-split:container "one" "two")) (outline))
-    (check-equal? '((buffers:replace! "the node refuses the edit" layout:level)) (test-runner:shown-reports-during back!))
-    (check-equal? '(layout:level (layout-split:container "one" "two")) (outline))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "two")) (outline))
+    (check-equal? '((buffers:replace! "the node refuses the edit" layout:region)) (test-runner:shown-reports-during back!))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "two")) (outline))
     (forward!)
-    (check-equal? '(layout:level (layout-split:container "one" "one" "two")) (outline))))
+    (check-equal? (layout-test/parts:screen-outline '(layout-split:container "one" "one" "two")) (outline))))

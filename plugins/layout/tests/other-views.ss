@@ -23,7 +23,7 @@
   (set! three (views:make (named "three")))
   (layout-test/parts:set-parts! (layout-split:container '((direction . row)) (atom one) (atom two) (atom three))))
 
-(test "other-views gives the level's views after the selected one, then the parts that set other-view, then the level's views before"
+(test "other-views gives the region's views after the selected one, then the regions that set other-view, then the region's views before"
   (start-row!)
   (layout:select! one)
   (check-equal? (list two three) (layout:other-views))
@@ -44,7 +44,7 @@
     (check (eq? two (layout:selected-view)))
     (layout:delete-part! (layout:view-node prompt))))
 
-(test "a part outside the level that sets other-view joins C-x o's cycle, locked or not, and from it C-x o goes back into the level"
+(test "a region outside that sets other-view joins C-x o's cycle, locked or not, and from it C-x o goes back into the region"
   (start-row!)
   (layout:delete-part! (layout:view-node three))
   (layout:select! one)
@@ -57,19 +57,19 @@
     (test-user:press! "C-x o")
     (check (eq? one (layout:selected-view)))))
 
-(test "from a waiting prompt the other views are the level's from the first, a nested level counting as its view selected last"
+(test "from a waiting prompt the other views are the region's from the first, a nested region that sets other-view counting as its view selected last"
   (start-row!)
   (let ([prompt (place-prompt! (named "*prompt*"))])
     (layout:select! prompt)
     (check-equal? (list one two three) (layout:other-views)))
   (let ([inner-a (views:make (named "inner-a"))] [inner-b (views:make (named "inner-b"))] [prompt (views:make (named "*prompt-2*"))])
-    (layout-test/parts:set-parts!
+    (layout-test/parts:set-screen!
       (layout-split:container '((direction . column))
-        (layout:level '()
+        (layout-test/parts:yours
           (layout-split:container '((direction . row))
             (atom one)
-            (layout:level '() (layout-split:container '((direction . column)) (atom inner-a) (atom inner-b)))))
-        (atom prompt '(depth . 100) '(locked . #t) '(other-view . #t))))
+            (layout-test/parts:yours (layout-split:container '((direction . column)) (atom inner-a) (atom inner-b)))))
+        (layout:region '((depth . 100) (locked . #t) (other-view . #t)) (atom prompt))))
     (layout:select! inner-b)
     (layout:select! one)
     (check-equal? (list inner-b prompt) (layout:other-views))
@@ -77,15 +77,15 @@
     (check-equal? (list one inner-b) (layout:other-views))
     (check (eq? one (layout:other-view-for-scrolling)))
     (layout:select! inner-b)
-    (check (eq? prompt (layout:other-view-for-scrolling)))))
+    (check (eq? one (layout:other-view-for-scrolling)))))
 
 (test "the view C-M-v scrolls is the first other view showing a buffer that is not internal, so never a waiting prompt"
   (start-row!)
   (let ([prompt (views:make (named " *Minibuf-test*"))])
-    (layout-test/parts:set-parts!
+    (layout-test/parts:set-screen!
       (layout-split:container '((direction . column))
-        (layout:level '() (atom one))
-        (atom prompt '(depth . 100) '(locked . #t) '(other-view . #t))))
+        (layout-test/parts:yours (atom one))
+        (layout:region '((depth . 100) (locked . #t) (other-view . #t)) (atom prompt))))
     (layout:select! one)
     (check-equal? (list prompt) (layout:other-views))
     (check-raises (test-runner:raised-with 'layout:other-view-for-scrolling "no other view")

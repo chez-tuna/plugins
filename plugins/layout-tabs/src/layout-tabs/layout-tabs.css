@@ -164,21 +164,6 @@
     min-inline-size: 0;
     min-block-size: 0;
   }
-
-  /* A panel sized along the container's own axis keeps that length, so a
-     container that fits its content is its strip and this panel. */
-  .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-panel[data-size="columns"],
-  .tabs:not([data-strip="left"], [data-strip="right"]) > .tabs-panel[data-size="lines"] {
-    flex: none;
-  }
-
-  .tabs-panel[data-size="columns"] {
-    inline-size: var(--layout-tabs-panel-size, auto);
-  }
-
-  .tabs-panel[data-size="lines"] {
-    block-size: var(--layout-tabs-panel-size, auto);
-  }
 }
 
 @layer preferences {

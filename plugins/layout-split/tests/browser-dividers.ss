@@ -200,24 +200,28 @@
         (check-compare near? (- a-was 100) (width page a))
         (check-compare (lambda (x y) (< (abs (- x y)) 1/100)) ratio (/ (height page b) (height page c)))))))
 
-(test "a part placed at a side in columns takes the columns the drag showed, and the divider beside a locked part does nothing"
+(define (region-element p v)
+  (car (query p (format ".split-child:has(> .layout-region > .layout-view[data-at=\"~a\"])" (start-of v)))))
+
+(test "a region placed at a side in columns takes the columns the drag showed, and the divider beside a locked region does nothing"
   (let ([a (fresh "a")])
     (show! (atom a))
     ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "*explorer*"))
     ((layout-split:display-at-side (layout:direction down) 90 'content '((locked . #t))) (named "*echo*"))
     (test-browser:wait-for-applied page)
     (let* ([explorer (layout:find-view (named "*explorer*"))] [echo (layout:find-view (named "*echo*"))]
-           [level (layout:level-of a)] [one (cell page explorer)])
-      (held-drag! (divider-before level) (* 4 one) 0)
+           [region (layout:region-of a)]
+           [one (string->number (let ([w (style (region-element page explorer) "--layout-cell-width")]) (substring w 0 (- (string-length w) 2))))])
+      (held-drag! (divider-before region) (* 4 one) 0)
       (test-browser:release-button! page)
-      (check-equal? '((depth . 50) (size columns 34)) (attributes-of explorer))
-      (check-compare near? (* 34 one) (- (width page explorer) (rule-of page explorer)))
-      (check-equal? "default" (style (divider-before echo) "cursor"))
-      (let ([before (list (attributes-of a) (attributes-of echo))])
-        (held-drag! (divider-before echo) 0 -50)
+      (check-equal? '(columns 34) (document:node-attribute (layout:region-of explorer) 'size #f))
+      (check-compare near? (* 34 one) (rectangle-width (box (region-element page explorer))))
+      (check-equal? "default" (style (divider-before (layout:region-of echo)) "cursor"))
+      (let ([before (list (attributes-of a) (attributes-of echo) (document:node-attribute (layout:region-of echo) 'size #f))])
+        (held-drag! (divider-before (layout:region-of echo)) 0 -50)
         (test-browser:release-button! page)
-        (check-equal? before (list (attributes-of a) (attributes-of echo)))))
-    (layout:delete-part! (layout:view-node (layout:find-view (named "*explorer*"))))
+        (check-equal? before (list (attributes-of a) (attributes-of echo) (document:node-attribute (layout:region-of echo) 'size #f)))))
+    (layout:delete-part! (layout:region-of (layout:find-view (named "*explorer*"))))
     (layout:delete-part! (layout:view-node (layout:find-view (named "*echo*"))))))
 
 (test "a key typed during the drag waits, and runs after the release, once the sizes are stored"
@@ -276,7 +280,7 @@
     (check-compare near? (width page a) (- (width page b) (rule-of page b)))
     (test-browser:press! page "C-c <left>")
     (check-equal? '((weight . 3))
-                  (let ([split (caddr (layout-split-test/parts:tree))])
+                  (let ([split (caddr (caddr (layout-split-test/parts:tree)))])
                     (remp (lambda (x) (memq (car x) '(view buffer))) (vector-ref (caddr split) 1))))))
 
 

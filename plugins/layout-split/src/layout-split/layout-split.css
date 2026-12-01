@@ -66,30 +66,30 @@
     background-color: var(--layout-split-divider-hover, var(--tuna-border-strong));
   }
 
-  /* Only the frames outside every level but the screen's are drawn: a
-     frame inside the user's level would put an island inside an island.
-     A frame there is bounded by rules, as any split is. */
+  /* Only the frames outside every region but the screen's are drawn: a
+     frame inside a region in the screen's would put an island inside an
+     island. A frame there is bounded by rules, as any split is. */
   .split.row:not(.frame) > .split-child + .split-child,
-  .layout-level .layout-level .split.row.frame > .split-child + .split-child {
+  .layout-region .layout-region .split.row.frame > .split-child + .split-child {
     border-inline-start: var(--tuna-border-width) solid var(--tuna-border);
   }
 
   .split.column:not(.frame) > .split-child + .split-child,
-  .layout-level .layout-level .split.column.frame > .split-child + .split-child {
+  .layout-region .layout-region .split.column.frame > .split-child + .split-child {
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);
   }
 
-  .split.frame:not(.layout-level .layout-level *) {
+  .split.frame:not(.layout-region .layout-region *) {
     --layout-split-rule: var(--layout-split-frame-gap, var(--tuna-space-2));
     gap: var(--layout-split-frame-gap, var(--tuna-space-2));
     background: var(--tuna-chrome);
   }
 
-  .layout-screen > .layout-level > .split.frame {
+  .layout-screen > .layout-region > .split.frame {
     padding: var(--layout-split-frame-gap, var(--tuna-space-2));
   }
 
-  .split.frame:not(.layout-level .layout-level *) > .split-child > :is(.layout-level, .placed:not(.locked)) {
+  .split.frame:not(.layout-region .layout-region *) > .split-child > :is(.layout-region, .placed):not(.locked) {
     background: var(--layout-split-island-background, var(--tuna-surface));
     border: var(--tuna-border-width) solid var(--tuna-border);
     border-radius: var(--tuna-panel-radius);

@@ -24,7 +24,7 @@
   (let ([side ((layout-split:display-at-side (layout:direction left) 40 '(columns 20)) (buffers:make "*side*" ""))])
     (layout-split:split-view! (view) (layout-split:direction row))
     (check-equal? '("*side*" "notes" "notes") (names-shown (test-user:client)))
-    (layout:delete-part! (layout:view-node side))
+    (layout:delete-part! (layout:region-of side))
     (check-equal? '("notes" "notes") (names-shown (test-user:client)))
     (check-equal? (status-line-test:status-lines (test-user:client)) (status-line-test:status-lines other))))
 

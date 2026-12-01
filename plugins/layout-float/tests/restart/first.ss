@@ -5,9 +5,10 @@
 (let ([n (document:length (buffers:document layout:buffer))])
   (buffers:replace! layout:buffer 1 (- n 1)
     (document:from-datum
-      (layout-scroll:container '() '#(views:view ((view . 301) (buffer . "notes")))
-        (layout-float:container '((size . 1/3)) '#(views:view ((view . 302) (buffer . "other")))
-          '#(views:view ((view . 303) (buffer . "notes") (place box 1/4 1/2))))))))
+      (layout:region '((other-view . #t))
+        (layout-scroll:container '() '#(views:view ((view . 301) (buffer . "notes")))
+          (layout-float:container '((size . 1/3)) '#(views:view ((view . 302) (buffer . "other")))
+            '#(views:view ((view . 303) (buffer . "notes") (place box 1/4 1/2)))))))))
 (layout-float-test/session:end-batch!)
 (layout:select! (views:find 303))
 

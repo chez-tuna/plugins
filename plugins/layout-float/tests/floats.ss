@@ -20,7 +20,7 @@
 
 (define (set-parts! . parts)
   (let ([n (document:length (buffers:document layout:buffer))])
-    (buffers:replace! layout:buffer 1 (- n 1) (apply document:from-datum parts)))
+    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (apply layout:region '((other-view . #t)) parts))))
   (test-user:settle))
 
 (define (shape-of datum)
@@ -96,39 +96,41 @@
 (test "s-v floats the selected view itself in the middle of the float container around it, and on a float in a container with no base makes it the base"
   (views:set-point! va 40)
   (press! "s-v")
-  (check-equal? '((layout:level () (layout-float:container () (vb (place box 1/4 3/4)) (vc (place box 1 0) (width columns 30) (height lines 8))
-                    (va (place box 1/2 1/2) (width . 1/2) (height . 1/2))))
+  (check-equal? '((layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (vb (place box 1/4 3/4)) (vc (place box 1 0) (width columns 30) (height lines 8))
+                    (va (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))
                   va 40)
                 (list (shape) (selected) (views:point (layout:selected-view))))
   (press! "s-v")
-  (check-equal? '((layout:level () (layout-float:container () (vb (place box 1/4 3/4)) (vc (place box 1 0) (width columns 30) (height lines 8))
-                    (va)))
+  (check-equal? '((layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (vb (place box 1/4 3/4)) (vc (place box 1 0) (width columns 30) (height lines 8))
+                    (va))))
                   va 40)
                 (list (shape) (selected) (views:point (layout:selected-view)))))
 
-(test "with no float container around the selected view, s-v makes one around its level's part, and window changes keep no undo history"
+(test "with no float container around the selected view, s-v makes one around its region's part, and window changes keep no undo history"
   (let ([vd (named 'vd (views:make a))] [other (named 'other (views:make b))])
     (set-parts! (layout-split:container '() (atom vd) (atom other)))
     (layout:select! vd)
     (press! "s-v")
-    (check-equal? '(layout:level () (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))
                   (shape))
     (check (eq? vd (layout:selected-view)))
     (check (buffers:silent? layout:buffer)))
   (let ([inner (named 'inner (views:make a))] [left (named 'left (views:make b))] [right (named 'right (views:make b))])
-    (set-parts! (layout-split:container '() (atom left) (layout:level '() (layout-split:container '() (atom inner) (atom right)))))
+    (set-parts! (layout-split:container '() (atom left) (layout:region '() (layout-split:container '() (atom inner) (atom right)))))
     (layout:select! inner)
     (press! "s-v")
-    (check-equal? '(layout:level () (layout-split:container () (left)
-                     (layout:level () (layout-float:container () (right) (inner (place box 1/2 1/2) (width . 1/2) (height . 1/2))))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t))
+                     (layout:region ((other-view . #t))
+                       (layout-split:container () (left)
+                         (layout:region () (layout-float:container () (right) (inner (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))))
                   (shape))))
 
-(test "s-v in a float container holding only the selected view floats it over its level's part, since that container goes with it"
+(test "s-v in a float container holding only the selected view floats it over its region's part, since that container goes with it"
   (let ([vd (named 'vd (views:make a))] [other (named 'other (views:make b))])
     (set-parts! (layout-split:container '() (layout-float:container '() (atom vd)) (atom other)))
     (layout:select! vd)
     (press! "s-v")
-    (check-equal? '(layout:level () (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))
                   (shape))))
 
 (test "the view s-v floats keeps its cursors, mark, narrowing, folds, options and buffer history"
@@ -144,14 +146,14 @@
     (views:set-option! vd views:wrap-lines #f)
     (press! "s-v")
     (check (eq? vd (layout:selected-view)))
-    (check-equal? '(layout:level () (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (other) (vd (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))
                   (shape))
     (let-values ([(lo hi) (views:bounds vd)])
       (check-equal? (list 30 20 2 10 100 #t #f (list b))
                     (list (views:point vd) (views:mark vd) (length (views:cursors vd)) lo hi (views:folded? vd 60)
                           (views:call-with-view vd views:wrap-lines) (views:previous-buffers vd))))))
 
-(test "s-v on the only view of its level says there is no other view to float over, and changes nothing"
+(test "s-v on the only view of its region says there is no other view to float over, and changes nothing"
   (let ([alone (named 'alone (views:make a))])
     (set-parts! (atom alone))
     (layout:select! alone)
@@ -289,7 +291,7 @@
     (set-parts! (layout-float:container '() (atom ve) (layout-split:container '((place box 1/2 1/2)) (atom vf) (atom vg))))
     (layout:select! vf)
     (press! "s-v")
-    (check-equal? '((layout:level () (layout-float:container () (layout-split:container ((direction . row)) (ve) (vf)) (vg (place box 1/2 1/2))))
+    (check-equal? '((layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (layout-split:container ((direction . row)) (ve) (vf)) (vg (place box 1/2 1/2)))))
                     vf)
                   (list (shape) (selected)))))
 
@@ -345,7 +347,7 @@
     (test-user:settle)
     (commands:run layout-float:wrap-in-float)
     (test-user:settle)
-    (check-equal? '(layout:level () (layout-float:container () (vw))) (shape))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (vw)))) (shape))
     (check-equal? layout-float:wrap-in-float (keys:lookup-in (list layout:part-mode-keymap) "w f"))))
 
 (test "s-v on a float puts the view itself back beside the base's view selected last, with its cursors, mark, narrowing, folds, options and buffer history"
@@ -362,7 +364,7 @@
     (views:set-option! vz views:wrap-lines #f)
     (press! "s-v")
     (check (eq? vz (layout:selected-view)))
-    (check-equal? '(layout:level () (layout-float:container () (layout-split:container ((direction . row)) (vx) (vy (weight . 1/2)) (vz (weight . 1/2)))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (layout-split:container ((direction . row)) (vx) (vy (weight . 1/2)) (vz (weight . 1/2))))))
                   (shape))
     (let-values ([(lo hi) (views:bounds vz)])
       (check-equal? (list 30 20 2 10 100 #t #f (list b))
@@ -375,8 +377,8 @@
     (layout:select! vy)
     (press! "C-x 3")
     (named 'vy-right (find (lambda (v) (not (assv (views:id v) names))) (layout:views)))
-    (check-equal? '(layout:level () (layout-float:container () (vx)
-                     (layout-split:container ((direction . row) (place box 1/4 3/4) (width . 1/3)) (vy) (vy-right))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (vx)
+                     (layout-split:container ((direction . row) (place box 1/4 3/4) (width . 1/3)) (vy) (vy-right)))))
                   (shape))))
 
 (test "floating a view, putting it back and floating another leaves one float container, so s-V from the base finds the float"
@@ -387,7 +389,7 @@
     (press! "s-v")
     (layout:select! vy)
     (press! "s-v")
-    (check-equal? '(layout:level () (layout-float:container () (vx) (vy (place box 1/2 1/2) (width . 1/2) (height . 1/2))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container () (vx) (vy (place box 1/2 1/2) (width . 1/2) (height . 1/2)))))
                   (shape))
     (layout:select! vx)
     (press! "s-V")
@@ -401,8 +403,8 @@
     (layout:select! vl)
     (layout:select! vz)
     (press! "s-v")
-    (check-equal? '(layout:level () (layout-float:container ()
-                     (layout-split:container ((direction . row)) (vx (weight . 1/2)) (vz (weight . 1/2)) (vl (locked . #t)))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-float:container ()
+                     (layout-split:container ((direction . row)) (vx (weight . 1/2)) (vz (weight . 1/2)) (vl (locked . #t))))))
                   (shape))
     (set-parts! (layout-float:container '() (atom vl '(locked . #t)) (atom vz '(place box 1/2 1/2))))
     (layout:select! vz)

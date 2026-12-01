@@ -20,7 +20,7 @@
 
 (define (set-parts! . parts)
   (let ([n (document:length (buffers:document layout:buffer))])
-    (buffers:replace! layout:buffer 1 (- n 1) (apply document:from-datum parts)))
+    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (apply layout:region '((other-view . #t)) parts))))
   (test-user:settle))
 
 (define (shape)
@@ -78,8 +78,8 @@
                 (layout-split:container '((direction . column) (size . 1/3)) (atom vb) (atom vc)) (atom vd) (atom ve '(size . 2/3))))
   (layout:select! vb)
   (test-user:settle)
-  (check-equal? '(layout:level () (layout-scroll:container () (va (size . 1/2))
-                   (layout-split:container ((direction . column) (size . 1/3)) (vb) (vc)) (vd) (ve (size . 2/3))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va (size . 1/2))
+                   (layout-split:container ((direction . column) (size . 1/3)) (vb) (vc)) (vd) (ve (size . 2/3)))))
                 (shape)))
 
 (test "each column is an item named by its view selected last; before a client has measured the strip it draws the focused column and enough on each side"
@@ -126,7 +126,7 @@
   (press! desktop "s-c")
   (check-equal? '(ve center ve ((va placeholder) (vb placeholder) vd ve)) (strip desktop)))
 
-(define (strip-parts) (cddr (caddr (car (document:datums (buffers:document layout:buffer))))))
+(define (strip-parts) (cddr (caddr (caddr (car (document:datums (buffers:document layout:buffer)))))))
 
 (define (part-attributes part) (if (vector? part) (vector-ref part 1) (cadr part)))
 
@@ -150,29 +150,29 @@
 
 (test "s-, moves the next column into the focused one, making a column split of a lone view, and s-. moves the last part out"
   (press! desktop "s-,")
-  (check-equal? '(layout:level () (layout-scroll:container () (va (size . 1/2))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va (size . 1/2))
                    (layout-split:container ((direction . column) (size . 1/3)) (vb) (vc))
-                   (layout-split:container ((direction . column) (size . 1/2)) (vd) (ve))))
+                   (layout-split:container ((direction . column) (size . 1/2)) (vd) (ve)))))
                 (shape))
   (press! desktop "s-.")
-  (check-equal? '(layout:level () (layout-scroll:container () (va (size . 1/2))
-                   (layout-split:container ((direction . column) (size . 1/3)) (vb) (vc)) (vd (size . 1/2)) (ve (size . 1/2))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va (size . 1/2))
+                   (layout-split:container ((direction . column) (size . 1/3)) (vb) (vc)) (vd (size . 1/2)) (ve (size . 1/2)))))
                 (shape)))
 
 (test "s-[ and s-] move a view sharing its column out into a new one on that side, and a lone view into the neighbouring column"
   (layout:select! vb)
   (press! desktop "s-]")
-  (check-equal? '(layout:level () (layout-scroll:container () (va (size . 1/2)) (vc (size . 1/3)) (vb (size . 1/2))
-                   (vd (size . 1/2)) (ve (size . 1/2))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va (size . 1/2)) (vc (size . 1/3)) (vb (size . 1/2))
+                   (vd (size . 1/2)) (ve (size . 1/2)))))
                 (shape))
   (press! desktop "s-[")
-  (check-equal? '(layout:level () (layout-scroll:container () (va (size . 1/2))
-                   (layout-split:container ((direction . column) (size . 1/3)) (vc) (vb)) (vd (size . 1/2)) (ve (size . 1/2))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va (size . 1/2))
+                   (layout-split:container ((direction . column) (size . 1/3)) (vc) (vb)) (vd (size . 1/2)) (ve (size . 1/2)))))
                 (shape))
   (layout:select! va)
   (press! desktop "s-]")
-  (check-equal? '(layout:level () (layout-scroll:container ()
-                   (layout-split:container ((direction . column) (size . 1/3)) (vc) (vb) (va)) (vd (size . 1/2)) (ve (size . 1/2))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ()
+                   (layout-split:container ((direction . column) (size . 1/3)) (vc) (vb) (va)) (vd (size . 1/2)) (ve (size . 1/2)))))
                 (shape))
   (check-equal? 'va (selected)))
 
@@ -181,7 +181,7 @@
          [new (named 'new (layout-scroll:display-in-new-column e))])
     (test-user:settle)
     (check-equal? 'new (selected))
-    (check-equal? '(layout-split:container new vd ve) (map car (cddr (caddr (shape)))))
+    (check-equal? '(layout-split:container new vd ve) (map car (cddr (caddr (caddr (shape))))))
     (check-raises (test-runner:raised-with 'layout-scroll:add-column! "not a view in the layout") (layout-scroll:add-column! (views:make e) e))
     (check-raises (test-runner:raised-with 'layout-scroll:display-in-new-column "not a buffer") (layout-scroll:display-in-new-column "e"))
     (set-parts! (atom va))
@@ -225,8 +225,8 @@
                     (layout-split:container '() (atom vh) (atom vj)))))
     (layout:select! vh)
     (press! desktop "s-]")
-    (check-equal? '(layout:level () (layout-scroll:container () (va) (vg (size . 1/3))
-                     (layout-split:container ((size . 1/2)) (vh) (vj))))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va) (vg (size . 1/3))
+                     (layout-split:container ((size . 1/2)) (vh) (vj)))))
                   (shape))
     (check-equal? 'vh (selected))))
 
@@ -240,15 +240,15 @@
   (set-parts! (layout-scroll:container '() (atom va) (layout-split:container '((direction . column)) (atom vg) (atom vh '(locked . #t)))))
   (layout:select! vg)
   (check-equal? '((layout-scroll:expel "a locked part")) (refusals "s-."))
-  (check-equal? '(layout:level () (layout-scroll:container () (va)
-                   (layout-split:container ((direction . column)) (vg) (vh (locked . #t)))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va)
+                   (layout-split:container ((direction . column)) (vg) (vh (locked . #t))))))
                 (shape)))
 
 (test "s-. moves out the last part of a column of any kind, and tabs left with one tab stay, since that kind does not collapse"
   (set-parts! (layout-scroll:container '() (atom va) (layout-tabs:container '((size . 1/3)) (atom vg) (atom vh))))
   (layout:select! vg)
   (press! desktop "s-.")
-  (check-equal? '(layout:level () (layout-scroll:container () (va) (layout-tabs:container ((size . 1/3)) (vg)) (vh (size . 1/2))))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va) (layout-tabs:container ((size . 1/3)) (vg)) (vh (size . 1/2)))))
                 (shape))
   (check-equal? 'vg (selected)))
 
@@ -274,7 +274,7 @@
   (test-user:settle)
   (commands:run layout-scroll:wrap-in-strip)
   (test-user:settle)
-  (check-equal? '(layout:level () (layout-scroll:container () (va))) (shape))
+  (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (va)))) (shape))
   (check-equal? layout-scroll:wrap-in-strip (keys:lookup-in (list layout:part-mode-keymap) "w s")))
 
 (define (unnamed-view) (find (lambda (v) (not (assv (views:id v) names))) (layout:views)))
@@ -286,12 +286,12 @@
     (views:set-point! vi 20)
     (press! desktop "C-x 3")
     (let ([new (named 'vi-new (unnamed-view))])
-      (check-equal? '(layout:level () (layout-scroll:container () (vi (size . 1/3)) (vi-new (size . 1/2)) (vj))) (shape))
+      (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container () (vi (size . 1/3)) (vi-new (size . 1/2)) (vj)))) (shape))
       (check-equal? (list 'vi 20 a) (list (selected) (views:point new) (views:buffer new))))
     (press! desktop "C-x 2")
     (named 'vi-below (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ()
-                     (layout-split:container ((direction . column) (size . 1/3)) (vi) (vi-below)) (vi-new (size . 1/2)) (vj)))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ()
+                     (layout-split:container ((direction . column) (size . 1/3)) (vi) (vi-below)) (vi-new (size . 1/2)) (vj))))
                   (shape))))
 
 (test "C-x 2 in a column strip adds an item after the selected one, and C-x 3 splits the item across"
@@ -300,11 +300,11 @@
     (layout:select! vk)
     (press! desktop "C-x 2")
     (named 'vk-new (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ((direction . column)) (vk) (vk-new (size . 1/2)) (vl))) (shape))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ((direction . column)) (vk) (vk-new (size . 1/2)) (vl)))) (shape))
     (press! desktop "C-x 3")
     (named 'vk-right (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ((direction . column))
-                     (layout-split:container ((direction . row)) (vk) (vk-right)) (vk-new (size . 1/2)) (vl)))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ((direction . column))
+                     (layout-split:container ((direction . row)) (vk) (vk-right)) (vk-new (size . 1/2)) (vl))))
                   (shape))))
 
 (test "C-x 3 in a view of a column split by C-x 2 adds a column after that column, as in a column of one view"
@@ -315,8 +315,8 @@
     (named 'vm-below (unnamed-view))
     (press! desktop "C-x 3")
     (named 'vm-right (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ()
-                     (layout-split:container ((direction . column) (size . 1/3)) (vm) (vm-below)) (vm-right (size . 1/2)) (vn)))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ()
+                     (layout-split:container ((direction . column) (size . 1/3)) (vm) (vm-below)) (vm-right (size . 1/2)) (vn))))
                   (shape))))
 
 (test "a prefix to C-x 3 or C-x 2 sizes the part the new column went beside, a strip's split column too"
@@ -327,8 +327,8 @@
     (named 'vo-below (unnamed-view))
     (press! desktop "C-u 4 0 C-x 3")
     (named 'vo-right (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ()
-                     (layout-split:container ((direction . column) (size columns 40)) (vo) (vo-below)) (vo-right (size . 1/2)) (vp)))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ()
+                     (layout-split:container ((direction . column) (size columns 40)) (vo) (vo-below)) (vo-right (size . 1/2)) (vp))))
                   (shape)))
   (let ([vq (named 'vq (views:make a))] [vr (named 'vr (views:make b))])
     (set-parts! (layout-scroll:container '((direction . column)) (atom vq) (atom vr)))
@@ -337,6 +337,6 @@
     (named 'vq-right (unnamed-view))
     (press! desktop "C-u 6 C-x 2")
     (named 'vq-below (unnamed-view))
-    (check-equal? '(layout:level () (layout-scroll:container ((direction . column))
-                     (layout-split:container ((direction . row) (size lines 6)) (vq) (vq-right)) (vq-below (size . 1/2)) (vr)))
+    (check-equal? '(layout:region ((unsplittable . #t) (dedicated . #t)) (layout:region ((other-view . #t)) (layout-scroll:container ((direction . column))
+                     (layout-split:container ((direction . row) (size lines 6)) (vq) (vq-right)) (vq-below (size . 1/2)) (vr))))
                   (shape))))

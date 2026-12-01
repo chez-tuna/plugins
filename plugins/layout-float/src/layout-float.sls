@@ -333,7 +333,7 @@
 ;; dynamic-wind holds cancels off while its in runs.
 (define (%float! v atom f)
   (let ([d (view-datum v '(place box 1/2 1/2) '(width . 1/2) '(height . 1/2))]
-        [around (document:node-start (or f (layout:level-of v)))])
+        [around (document:node-start (or f (layout:region-of v)))])
     (dynamic-wind
       (lambda ()
         (layout:delete-part! atom)
@@ -375,7 +375,7 @@
     (or (find in? (layout:selection-order)) (find in? (layout:views)))))
 
 (commands:define-command (toggle)
-  "Floats the selected view in the middle of the float container around it, or around its level's part; on a float, puts the view back beside the view of the base selected last, or makes it the base of a container that has none."
+  "Floats the selected view in the middle of the float container around it, or around its region's part; on a float, puts the view back beside the view of the base selected last, or makes it the base of a container that has none."
   (let ([v (layout:selected-view)])
     (let-values ([(atom f child) (%selected-float)])
       (unless (and atom (not (layout:locked? atom)))

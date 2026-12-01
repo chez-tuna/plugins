@@ -26,6 +26,10 @@
 
 (define (attribute key) (document:node-attribute (sidebar) key #f))
 
+(define (sidebar-region) (layout:region-of (layout:part-view (sidebar))))
+
+(define (region-attribute key) (document:node-attribute (sidebar-region) key #f))
+
 (define children-of layout-tabs:tabs)
 
 (define (datum-of node)
@@ -77,16 +81,16 @@
   (start!)
   (let ([v (layout:display-buffer tabs-panel placement)])
     (check (eq? v (view-of tabs-panel)))
-    (check-equal? '(layout:level (layout-split:container (layout-tabs:container " *Tabs panel*") (layout:level "*scratch*"))) (outline))
-    (check-equal? (list 50 'content 'left 'icon '(columns 30) #t)
-                  (map attribute '(depth size strip labels panel-size collapsible)))
+    (check-equal? '(layout:region (layout-split:container (layout:region (layout-tabs:container " *Tabs panel*")) (layout:region "*scratch*"))) (outline))
+    (check-equal? (list 50 '(columns 30) #t #t) (map region-attribute '(depth size unsplittable dedicated)))
+    (check-equal? (list 'left 'icon #t) (map attribute '(strip labels collapsible)))
     (check-equal? '((view buffer)) (map (lambda (c) (map car (vector-ref (datum-of c) 1))) (children-of (sidebar))))
     (check-equal? "*scratch*" (selected))))
 
 (test "a second buffer goes in a tab after the last, the container as it was; a buffer shown already is shown again where it is"
   (panels!)
   (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names))
-  (check-equal? (list 50 'content 'left 'icon '(columns 30) #t) (map attribute '(depth size strip labels panel-size collapsible)))
+  (check-equal? (list 50 '(columns 30) 'left 'icon #t) (append (map region-attribute '(depth size)) (map attribute '(strip labels collapsible))))
   (let ([v (view-of tabs-panel)])
     (check (eq? v (layout:display-buffer tabs-panel placement)))
     (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names)))
@@ -188,8 +192,8 @@
   (check-raises (test-runner:raised-with 'layout-tabs:toggle-side! "not a real number") (layout-tabs:toggle-side! left 'deep)))
 
 (define bottom-placement
-  (layout-tabs:display-in-side-tabs down 40 'content
-    `((strip . ,(layout-tabs:strip up)) (labels . ,(layout-tabs:labels title)) (panel-size lines 15) (collapsible . #t))))
+  (layout-tabs:display-in-side-tabs down 40 '(lines 15) '((unsplittable . #t) (dedicated . #t))
+    `((strip . ,(layout-tabs:strip up)) (labels . ,(layout-tabs:labels title)) (collapsible . #t))))
 
 (define (bottom) (layout-tabs:side-tabs down))
 
@@ -223,7 +227,7 @@
   (test-user:press! "C-c t f")
   (check-equal? '("*scratch*" #f) (list (selected) (collapsed?))))
 
-(test "a sidebar outlasts C-x 1 in the user's level, C-x o never enters it, and window history leaves it as it is"
+(test "a sidebar outlasts C-x 1 in the user's region, C-x o never enters it, and window history leaves it as it is"
   (panels!)
   (test-user:press! "C-x 3 C-x 1")
   (check-equal? '(" *Tabs panel*" "*scratch*") (shown))
@@ -233,7 +237,7 @@
   (check (eq? scratch (layout:selected-view)))
   (layout-tabs:set-collapsed! (sidebar) #t)
   (test-user:press! "C-c <left>")
-  (check-equal? '(#t (layout:level (layout-split:container (layout-tabs:container " *Tabs panel*" " *Counter*") (layout:level "*scratch*"))))
+  (check-equal? '(#t (layout:region (layout-split:container (layout:region (layout-tabs:container " *Tabs panel*" " *Counter*")) (layout:region "*scratch*"))))
                 (list (collapsed?) (outline))))
 
 (test "a tab the user closes stays closed: C-x t 0, a middle click on it, the part mode's x and C-x 0 in its view"
@@ -252,39 +256,40 @@
           (lambda () (test-user:press! "C-x w w x RET"))
           (lambda () (test-user:press! "C-x 0")))))
 
-(test "in a sidebar's view q closes its tab, C-x b shows another buffer there, C-x 2 splits the tab and C-x } changes no size"
+(test "in a fixed sidebar's view q closes its tab and the last takes the sidebar; C-x b shows the buffer among the user's views; C-x 2 refuses; C-x } widens the sidebar"
   (panels!)
   (layout:select! (view-of counter))
   (test-user:press! "q")
   (check-equal? '(" *Tabs panel*") (tab-names))
   (layout:select! (view-of tabs-panel))
   (test-user:press! "q")
-  (check-equal? '(layout:level "*scratch*") (outline))
+  (check-equal? '(layout:region (layout:region "*scratch*")) (outline))
   (panels!)
   (layout:select! (view-of counter))
   (layout:switch-to-buffer (named "notes"))
-  (check-equal? '(" *Tabs panel*" "notes") (tab-names))
-  (test-user:press! "C-x 2")
-  (check-equal? '(layout-tabs:container " *Tabs panel*" (layout-split:container "notes" "notes")) (outline-of-sidebar))
+  (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names))
+  (check-equal? "notes" (selected))
+  (check (eq? (layout:region-of scratch) (layout:region-of (layout:selected-view))))
+  (layout:select! (view-of counter))
+  (check-equal? '((layout-split:split-below "cannot split here")) (refusals-on "C-x 2"))
   (test-user:press! "C-x }")
-  (check-equal? '(content (columns 30)) (list (attribute 'size) (attribute 'panel-size))))
+  (check-equal? '(columns 31) (region-attribute 'size)))
 
-(test "C-x 1 in a sidebar's view zooms the root, so it is the only view shown"
+(test "C-x 1 in a sidebar's view says no other views in this region"
   (panels!)
   (layout:select! (view-of counter))
-  (test-user:press! "C-x 1")
-  (check-equal? '(" *Counter*") (shown))
-  (test-user:press! "C-x 1"))
+  (check-equal? '((layout:zoom "no other views in this region")) (refusals-on "C-x 1"))
+  (check-equal? #f (layout:zoomed-view)))
 
 (test "a sidebar at depth 50 spans one at the bottom at depth 40, and the echo area at depth 90 spans both"
   (panels!)
   (layout:display-buffer (named "*bottom*") bottom-placement)
   (layout:display-buffer (buffers:find " *Echo Area*") (layout-split:display-at-side down 90 'content '((locked . #t))))
-  (check-equal? '(layout:level
+  (check-equal? '(layout:region
                   (layout-split:container
-                    (layout-split:container (layout-tabs:container " *Tabs panel*" " *Counter*")
-                                            (layout-split:container (layout:level "*scratch*") (layout-tabs:container "*bottom*")))
-                    " *Echo Area*"))
+                    (layout-split:container (layout:region (layout-tabs:container " *Tabs panel*" " *Counter*"))
+                                            (layout-split:container (layout:region "*scratch*") (layout:region (layout-tabs:container "*bottom*"))))
+                    (layout:region " *Echo Area*")))
                 (outline)))
 
 (test "turning a panel's plugin off leaves its tab and buffer, and turning it on again finds the buffer rather than making another"
@@ -314,15 +319,18 @@
   (check-raises (test-runner:raised-with 'layout-tabs:side-tabs "not a direction") (layout-tabs:side-tabs 'west))
   (check-raises (test-runner:raised-with 'layout-tabs:side-tabs "not a real number") (layout-tabs:side-tabs left 'deep))
   (check-equal? '(#t #f) (list (and (layout-tabs:side-tabs left 50) #t) (layout-tabs:side-tabs left 40)))
+  (check-raises (test-runner:raised-with 'layout-split:display-at-side "not an association list of unsplittable, dedicated, other-view and locked")
+                (layout-tabs:display-in-side-tabs left 50 '(columns 30) '((depth . 3))))
+  (check-raises (test-runner:raised-with 'layout-tabs:display-in-side-tabs "not a fraction, (columns n) or (lines n)")
+                (layout-tabs:display-in-side-tabs left 50 'content))
   (for-each
-    (lambda (who attributes message)
-      (check-raises (test-runner:raised-with who message) (layout-tabs:display-in-side-tabs left 50 'content attributes)))
-    '(layout-split:display-at-side layout-split:display-at-side layout-tabs:display-in-side-tabs layout-tabs:display-in-side-tabs
-      layout-tabs:display-in-side-tabs layout-tabs:display-in-side-tabs layout-tabs:display-in-side-tabs)
-    '(((depth . 3)) (strip) ((icon . files)) ((strip . sideways)) ((labels . words)) ((panel-size columns -1)) ((collapsed . yes)))
-    '("an attribute the action sets itself" "not an association list of attributes" "an attribute of a tab, which its view gives"
-      "not a strip" "not labels" "not (columns n) or (lines n)" "not a boolean"))
-  (check-raises (test-runner:raised-with 'layout-split:display-at-side "not a direction") (layout-tabs:display-in-side-tabs 'west 50 'content))
+    (lambda (attributes message)
+      (check-raises (test-runner:raised-with 'layout-tabs:display-in-side-tabs message)
+                    (layout-tabs:display-in-side-tabs left 50 '(columns 30) '() attributes)))
+    '(((size . 3)) (strip) ((icon . files)) ((strip . sideways)) ((labels . words)) ((collapsed . yes)) ((panel-size columns 30)))
+    '("an attribute of the sidebar's region" "not an association list of attributes" "an attribute of a tab, which its view gives"
+      "not a strip" "not labels" "not a boolean" "not an attribute of a sidebar's tabs"))
+  (check-raises (test-runner:raised-with 'layout-split:display-at-side "not a direction") (layout-tabs:display-in-side-tabs 'west 50 '(columns 30)))
   (check (layout-split:counted-size? '(lines 15)))
   (check (not (layout-split:counted-size? 'content)))
   (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names))

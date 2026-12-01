@@ -97,7 +97,7 @@
                       (lambda () (list (views:id (views:current)) (buffers:name (buffers:current))))))
       (web:close-client! c2))))
 
-(test "C-x o goes round the views of the level in the layout's order"
+(test "C-x o goes round the views of the region in the layout's order"
   (let-values ([(a b c) (start-boxes!)])
     (commands:run layout:other-view)
     (check (eq? b (layout:selected-view)))
@@ -119,7 +119,7 @@
     (commands:run layout:select-up)
     (check (eq? c (layout:selected-view)))))
 
-(test "zoom draws the selected view in place of its level's part and keeps the parts outside the level; selecting a view it hides ends it"
+(test "zoom draws the selected view in place of its region's part and keeps the parts outside the region; selecting a view it hides ends it"
   (let-values ([(a b c) (start-boxes!)])
     (layout:select! c)
     (let ([echo (layout-test/parts:place-echo! (buffers:make "*Echo*" ""))])
@@ -153,7 +153,7 @@
     (commands:run layout:other-view)
     (check (eq? a (layout:selected-view)))))
 
-(test "C-x o alone in its level says there is no other view to select"
+(test "C-x o alone in its region says there is no other view to select"
   (let ([said '()] [a (fresh notes)])
     (layout-test/parts:set-parts! (layout-test/parts:atom a))
     (layout:select! a)

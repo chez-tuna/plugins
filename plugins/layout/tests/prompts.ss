@@ -43,7 +43,7 @@
     (test-user:press! "C-x 0")
     (check-equal? "b" (selected))))
 
-(test "window history from the echo area steps in the user's level"
+(test "window history from the echo area steps in the user's region"
   (let-values ([(a b) (two!)])
     (layout:select! (echo))
     (test-user:press! "C-c <left>")
@@ -53,20 +53,20 @@
 
 (keys:bind! keys:global "C-c x" show-x)
 
-(test "C-x 4 4 and a command that switches buffers, run from the echo area, show the buffer in the level's view selected least recently, and select it"
+(test "C-x 4 4 and a command that switches buffers, run from the echo area, show the buffer in the region's view selected least recently, and select it"
   (let-values ([(a b) (two!)])
     (or (buffers:find "x") (buffers:make "x" "x\n"))
     (layout:select! (echo))
     (test-user:press! "C-x 4 4 C-c x")
     (check-equal? '("b" "x") (list (selected) (buffers:name (views:buffer b))))))
 
-(test "reset-layout from the echo area deletes the other views of the user's level and keeps a part placed outside it"
+(test "reset-layout from the echo area deletes the other views of the user's region and keeps a part placed outside it"
   (let* ([a (begin! "a")] [explorer (layout-test/focus:explorer!)] [b (begin (test-user:press! "C-x 3") (made-beside a "b"))])
     (layout:select! (echo))
     (in-client layout:reset-layout)
     (check-equal? '("a" ("explorer" "a" "echo")) (list (selected) (shown)))))
 
-(test "from a prompt, with a part placed beside the user's level, C-x o stays in the user's level"
+(test "from a prompt, with a part placed beside the user's region, C-x o stays in the user's region"
   (let* ([a (begin! "a")] [explorer (layout-test/focus:explorer!)] [b (begin (test-user:press! "C-x 3") (made-beside a "b"))])
     (test-user:press! "C-x o")
     (ask!)
@@ -74,7 +74,7 @@
     (check-equal? "a" (selected))
     (end-prompt!)))
 
-(test "q deletes the part a display made and selects the successor, the level's view selected most recently"
+(test "q deletes the part a display made and selects the successor, the region's view selected most recently"
   (let-values ([(a b) (two!)])
     (let ([h (name! (in-client (lambda () (layout:display-buffer (buffers:make (buffers:free-name "h") "h\n") layout-split:display-below))) "h")])
       (layout:select! b)
@@ -108,17 +108,18 @@
     (test-user:press! "q")
     (check-equal? "a" (selected))))
 
-(test "a nested level stands for its view used last that is not placed inside it: C-x o enters it there, and a display from beside it lands there"
+(test "a nested region that sets other-view stands for its view used last: C-x o enters it there, and a display from beside it lands there"
   (let ([a (view-named "a")] [b (view-named "b")] [p (view-named "p")])
-    (reset! (layout-split:container '((direction . row)) (atom a) (layout:level '() (layout-split:container '((direction . column)) (atom p '(depth . 50)) (atom b)))))
+    (reset! (layout-split:container '((direction . row)) (atom a)
+              (layout:region '((other-view . #t)) (layout-split:container '((direction . column)) (atom p) (atom b)))))
     (for-each layout:select! (list b p a))
     (test-user:press! "C-x o")
-    (check-equal? "b" (selected))
-    (layout:select! p)
+    (check-equal? "p" (selected))
+    (layout:select! b)
     (layout:select! a)
     (check-equal? "b" (who (in-client (lambda () (layout:use-other-view (buffers:make (buffers:free-name "shown") "x\n"))))))))
 
-(test "C-x o from a waiting prompt goes to the first view of the level the user was in; a deletion there selects the successor, which stays after C-g"
+(test "C-x o from a waiting prompt goes to the first view of the region the user was in; a deletion there selects the successor, which stays after C-g"
   (let-values ([(a b) (two!)])
     (ask!)
     (test-user:press! "C-x o")
@@ -148,7 +149,7 @@
     (layout:delete-part! (layout:view-node a))
     (test-user:settle)))
 
-(test "a part beside the user's level, used after a new view was made, is never the successor of the view that left during a prompt; from the prompt, C-x o and C-M-v act in the successor's level"
+(test "a part beside the user's region, used after a new view was made, is never the successor of the view that left during a prompt; from the prompt, C-x o and C-M-v act in the successor's region"
   (explorer-used-after!)
   (check-equal? '(" *Minibuf*" "b" "explorer") (list-head (layout-test/focus:order) 3))
   (check-equal? "b" (who (in-client layout:other-view-for-scrolling)))
@@ -183,7 +184,7 @@
   (check-equal? "b" (selected))
   (tables:remove! layout:display-rules minibuffer:buffer?))
 
-(test "from a prompt opened while the echo area was selected, C-M-v scrolls the view the user worked in, and C-x o lists that view's level"
+(test "from a prompt opened while the echo area was selected, C-M-v scrolls the view the user worked in, and C-x o lists that view's region"
   (let-values ([(a b) (two!)])
     (test-user:press! "C-x o")
     (layout:select! (echo))
@@ -202,7 +203,7 @@
     (check-equal? '(layout:zoom "a locked part") (raised (lambda () (in-client (lambda () (layout:zoom #f))))))
     (check-equal? #f (layout:zoomed-view))))
 
-(test "a display from a prompt uses the view of the user's level selected least recently, and the prompt stays selected"
+(test "a display from a prompt uses the view of the user's region selected least recently, and the prompt stays selected"
   (let-values ([(a b) (two!)])
     (test-user:press! "C-x o C-x o")
     (ask!)

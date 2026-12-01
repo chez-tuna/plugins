@@ -131,7 +131,7 @@
   (layout:select! lv)
   (check-equal? '((diagnostics-list:go-to-diagnostic "Nothing at point")) (reports-during (lambda () (test-user:press! "RET")))))
 
-(test "with the list alone in its level, RET splits a view for the source and selects it, keeping the list"
+(test "with the list alone in its region, RET splits a view for the source and selects it, keeping the list"
   (report! (diagnostics-list-test/lists:mark notes "beta" (diagnostics:severity warning) "vague") (diagnostics-list-test/lists:mark notes "zeta" (diagnostics:severity info) "short"))
   (let ([shown (lambda () (map views:buffer (filter (lambda (v) (memq (views:buffer v) (list notes (views:buffer lv)))) (layout:views))))])
     (layout:select! nv)

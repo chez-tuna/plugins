@@ -21,7 +21,7 @@
   (let ([a (named "a")] [b (named "b")] [c (named "c")])
     (let ([n (document:length (buffers:document layout:buffer))])
       (buffers:replace! layout:buffer 1 (- n 1)
-        (document:from-datum (layout-split:container '((direction . row)) (atom a) (atom b) (atom c)))))
+        (document:from-datum (layout:region '((other-view . #t)) (layout-split:container '((direction . row)) (atom a) (atom b) (atom c))))))
     (layout:select! a)
     (test-user:press! "C-x o")
     (pause!)
@@ -103,7 +103,7 @@
 (test "with no other view, s-o does nothing"
   (let ([a (named "a")])
     (let ([n (document:length (buffers:document layout:buffer))])
-      (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (atom a))))
+      (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (layout:region '((other-view . #t)) (atom a)))))
     (layout:select! a)
     (test-user:press! "s-o")
     (check (eq? a (layout:selected-view)))))

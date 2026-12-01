@@ -39,7 +39,7 @@
     (check-equal? "the root" (layout:deletion-refusal (node-at 0)))
     (check-raises (test-runner:raised-with 'layout:deletion-refusal "not a node") (layout:deletion-refusal 'node))))
 
-(test "deleting the selected view selects its level's view selected most recently, and a container left empty goes"
+(test "deleting the selected view selects its region's view selected most recently, and a container left empty goes"
   (let-values ([(a b c echo) (start-with-echo!)])
     (layout:select! b)
     (layout:select! a)
@@ -47,27 +47,27 @@
     (layout:delete-part! (layout:view-node c))
     (check (eq? a (layout:selected-view)))
     (layout:delete-part! (layout:view-node b))
-    (check-equal? (list 'layout:level (list 'layout-split:container (list 'layout:level "notes") (buffers:name (views:buffer echo))))
+    (check-equal? (list 'layout:region (list 'layout-split:container '(layout:region "notes") (list 'layout:region (buffers:name (views:buffer echo)))))
                   (layout-test/parts:outline))
     (check (eq? a (layout:selected-view)))))
 
-(test "a level keeps its part: its last view cannot be deleted, by code or by C-x 0"
+(test "a region the user may split keeps its part: its last view cannot be deleted, by code or by C-x 0"
   (let-values ([(a b c echo) (start-with-echo!)])
     (layout:delete-part! (layout:view-node b))
     (layout:delete-part! (layout:view-node c))
     (layout:select! a)
-    (check-equal? "the last view of its level" (layout:deletion-refusal (layout:view-node a)))
-    (check-raises (test-runner:raised-with 'layout:delete-part! "the last view of its level")
+    (check-equal? "the last view of its region" (layout:deletion-refusal (layout:view-node a)))
+    (check-raises (test-runner:raised-with 'layout:delete-part! "the last view of its region")
                   (layout:delete-part! (layout:view-node a)))
-    (check-equal? '((layout:delete-view "the last view of its level"))
+    (check-equal? '((layout:delete-view "the last view of its region"))
                   (test-runner:shown-reports-during (lambda () (commands:run layout:delete-view))))))
 
-(test "removing a placed part collapses its split, the root gives up the level left inside it, and views whose atoms left are dropped when the batch ends"
+(test "removing the last view of a locked region removes the region, its split collapses, and views whose atoms left are dropped when the batch ends"
   (let*-values ([(a b c echo) (start-with-echo!)] [(ids) (map views:id (list a b c echo))])
     (layout:delete-part! (layout:view-node b))
     (layout:delete-part! (layout:view-node c))
     (layout:delete-part! (layout:view-node echo))
-    (check-equal? '(layout:level "notes") (layout-test/parts:outline))
+    (check-equal? '(layout:region (layout:region "notes")) (layout-test/parts:outline))
     (test-user:settle)
     (check-equal? (list a #f #f #f) (map views:find ids))))
 
@@ -76,15 +76,15 @@
     (layout-test/parts:set-parts!
       (layout-split:container '((title . "work")) (layout-test/parts:atom a) (layout-test/parts:atom titled '(title . "letters"))))
     (check-equal? "letters" (layout:part-title (layout:view-node titled)))
-    (check-equal? "work" (layout:part-title (node-at 1)))
+    (check-equal? "work" (layout:part-title (node-at 2)))
     (layout:select! titled)
     (check-equal? "notes" (layout:part-title (layout:view-node a)))
     (check-equal? "work" (layout:part-title (node-at 0)))
     (layout-test/parts:set-parts! (layout-split:container '() (layout-test/parts:atom a) (layout-test/parts:atom titled)))
     (layout:select! titled)
-    (check-equal? "mail" (layout:part-title (node-at 1)))
+    (check-equal? "mail" (layout:part-title (node-at 2)))
     (layout:select! a)
-    (check-equal? "notes" (layout:part-title (node-at 1)))))
+    (check-equal? "notes" (layout:part-title (node-at 2)))))
 
 (test "a view atom with no title takes layout:view-title read in its view, as its buffer sets it, before the buffer's name"
   (let* ([panel (buffers:make (buffers:free-name " *panel*") "files\n")] [v (fresh panel)] [a (fresh notes)])
@@ -110,14 +110,14 @@
       (check-raises refused?
         (buffers:replace! layout:buffer 1 (- (document:length (doc)) 1)
           (document:from-datum (layout-test/parts:atom a) (layout-test/parts:atom b))))
-      (check-raises refused? (layout-test/parts:set-parts! (layout:level '() (layout-test/parts:atom a))))
       (check-raises refused?
         (layout-test/parts:set-parts!
-          (layout-split:container '() (layout:level '() (layout-test/parts:atom a) (layout-test/parts:atom b)))))
-      (check-raises refused?
-        (layout-test/parts:set-parts!
-          (layout-split:container '() (layout:level '() (layout:level '() (layout-test/parts:atom a))) (layout-test/parts:atom b))))
-      (check-equal? before (layout-test/parts:tree)))))
+          (layout-split:container '() (layout:region '() (layout-test/parts:atom a) (layout-test/parts:atom b)))))
+      (check-equal? before (layout-test/parts:tree))
+      (layout-test/parts:set-parts!
+        (layout-split:container '() (layout:region '() (layout:region '() (layout-test/parts:atom a))) (layout-test/parts:atom b)))
+      (check-equal? (layout-test/parts:screen-outline '(layout-split:container (layout:region (layout:region "notes")) "mail"))
+                    (layout-test/parts:outline)))))
 
 (test "the layout buffer is never killed"
   (check-equal? #f (buffers:kill! layout:buffer))
@@ -135,8 +135,8 @@
   (let ([a (fresh notes)] [b (fresh mail)])
     (layout-test/parts:set-parts! (layout-split:container '((direction . column)) (layout-test/parts:atom a) (layout-test/parts:atom b)))
     (test-user:settle)
-    (let ([e (buffers:replace! layout:buffer 2 3 "")])
-      (buffers:splice! layout:buffer 2 2 (buffers:edit-removed e)))
+    (let ([e (buffers:replace! layout:buffer 3 4 "")])
+      (buffers:splice! layout:buffer 3 3 (buffers:edit-removed e)))
     (test-user:settle)
     (check (eq? a (car (layout:views))))))
 
@@ -145,11 +145,11 @@
     (layout-test/parts:set-parts! (layout-split:container '((direction . column)) (layout-test/parts:atom a) (layout-test/parts:atom b)))
     (layout:select! a)
     (test-user:settle)
-    (let ([id (views:id a)] [e (buffers:replace! layout:buffer 2 3 "")])
+    (let ([id (views:id a)] [e (buffers:replace! layout:buffer 3 4 "")])
       (test-user:settle)
       (check-equal? #f (views:find id))
       (check (eq? b (layout:selected-view)))
-      (buffers:splice! layout:buffer 2 2 (buffers:edit-removed e))
+      (buffers:splice! layout:buffer 3 3 (buffers:edit-removed e))
       (test-user:settle)
       (let ([back (views:find id)])
         (check (views:view? back))
@@ -168,8 +168,8 @@
       (check-equal? version (buffers:version layout:buffer)))
     (layout:set-part-attribute! (layout:view-node a) 'title #f)
     (check-equal? '((weight . 2)) (cddr (layout-test/parts:attributes-of a)))
-    (layout:set-part-attribute! (node-at 1) 'title "split")
-    (check-equal? "split" (layout:part-title (node-at 1)))
+    (layout:set-part-attribute! (node-at 2) 'title "split")
+    (check-equal? "split" (layout:part-title (node-at 2)))
     (check-raises (test-runner:raised-with 'layout:set-part-attribute! "not a symbol")
                   (layout:set-part-attribute! (layout:view-node a) "title" "x"))
     (check-raises (lambda (e) (and (who-condition? e) (eq? 'layout:set-part-attribute! (condition-who e))))
@@ -177,11 +177,14 @@
     (check-raises (test-runner:raised-with 'layout:set-part-attribute! "not plain data")
                   (layout:set-part-attribute! (layout:view-node a) 'title (lambda () 1)))))
 
-(test "level-of gives a view's level, and takes a view"
+(test "region-of gives a view's region, and takes a view; keeps-history? tells a region that keeps a window history"
   (let ([a (fresh notes)])
     (layout-test/parts:set-parts! (layout-test/parts:atom a))
-    (check-equal? 0 (document:node-start (layout:level-of a)))
-    (check-raises (test-runner:raised-with 'layout:level-of "not a view") (layout:level-of 'notes))))
+    (check-equal? 1 (document:node-start (layout:region-of a)))
+    (check-raises (test-runner:raised-with 'layout:region-of "not a view or a part") (layout:region-of 'notes))
+    (check (layout:keeps-history? (layout:region-of a)))
+    (check (not (layout:keeps-history? (node-at 0))))
+    (check-raises (test-runner:raised-with 'layout:keeps-history? "not a region of the layout") (layout:keeps-history? (layout:view-node a)))))
 
 (test "layout's procedures run on the main thread only"
   (check-equal? '(layout:selected-view "not on the main thread") (on-thread layout:selected-view))

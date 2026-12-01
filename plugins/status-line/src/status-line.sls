@@ -172,7 +172,7 @@
       (layout:delete-view))))
 
 (commands:define-command (mouse-reset-layout [event (keys:command-event)])
-  "Selects the view whose status line was clicked and deletes the other views of its level, as layout:reset-layout does, unless it is locked."
+  "Selects the view whose status line was clicked and deletes the other views of its region, as layout:reset-layout does, unless it is locked."
   (let* ([window (%clicked-window 'status-line:mouse-reset-layout event)] [node (and window (layout:view-node window))])
     (when (and node (not (layout:locked? node)))
       (layout:select! window)

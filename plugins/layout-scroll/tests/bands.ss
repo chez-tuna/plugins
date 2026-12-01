@@ -10,7 +10,7 @@
 
 (define (set-parts! . parts)
   (let ([n (document:length (buffers:document layout:buffer))])
-    (buffers:replace! layout:buffer 1 (- n 1) (apply document:from-datum parts)))
+    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (apply layout:region '((other-view . #t)) parts))))
   (test-user:settle))
 
 (define (number e name) (string->number (test-user:element-attribute e name)))

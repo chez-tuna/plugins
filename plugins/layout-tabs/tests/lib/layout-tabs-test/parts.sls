@@ -3,10 +3,16 @@
 
 (define (tree) (car (document:datums (buffers:document layout:buffer))))
 
-(define (set-parts! part)
+(define (set-screen! part)
   (let ([n (document:length (buffers:document layout:buffer))])
     (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum part))
     (void)))
+
+;; A fresh layout's screen holds the user's region, so the parts go in
+;; one.
+(define (set-parts! part) (set-screen! (yours part)))
+
+(define (yours part) (layout:region '((other-view . #t)) part))
 
 (define (atom view . attributes)
   (views:view (cons* (cons 'view (views:id view)) (cons 'buffer (buffers:name (views:buffer view))) attributes)))
@@ -24,7 +30,7 @@
 (define (outline) (outline-of (tree)))
 
 (define (tabs-children)
-  (let* ([doc (buffers:document layout:buffer)] [tabs (document:token doc 1)] [acc '()])
+  (let* ([doc (buffers:document layout:buffer)] [tabs (document:token doc 2)] [acc '()])
     (document:for-each-child tabs (+ (document:node-start tabs) 1) (- (document:node-end tabs) 1)
       (lambda (c at) (when (document:node? c) (set! acc (cons c acc)))))
     (reverse acc)))

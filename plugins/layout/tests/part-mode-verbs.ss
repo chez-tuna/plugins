@@ -30,8 +30,8 @@
   (layout:select! (cdr (assoc (string-append "n" (number->string selected-n)) views-by-name)))
   (test-user:press! "s-'"))
 
-(define (main) (cadr (outline)))
-(define (main-datum) (caddr (layout-test/parts:tree)))
+(define (main) (cadr (cadr (outline))))
+(define (main-datum) (caddr (caddr (layout-test/parts:tree))))
 
 (test "J and L swap the selected part with the part before or after it, with its place attributes; from an end, nothing changes"
   (start! 4 (lambda () (row (v 3 '(weight . 2)) (v 4 '(weight . 3)) (v 5))))
@@ -134,12 +134,12 @@
   (test-user:press! "i -")
   (check-equal? "n3" (main)))
 
-(test "x deletes the selected part, then selects the part before it, else the one after; it never empties a level"
+(test "x deletes the selected part, then selects the part before it, else the one after; it never empties a region the user may split"
   (start! 4 (lambda () (row (v 3) (column (v 4) (v 5)) (v 6))))
   (test-user:press! "i x")
   (check-equal? '((layout-split:container "n3" "n6") "n3" "n3") (list (main) (part) (selected)))
   (start! 3 (lambda () (row (v 3))))
-  (check-equal? '((layout:delete-view "the last view of its level")) (test-runner:shown-reports-during (lambda () (test-user:press! "x")))))
+  (check-equal? '((layout:delete-view "the last view of its region")) (test-runner:shown-reports-during (lambda () (test-user:press! "x")))))
 
 (test "w and a kind's letter wrap the selected part in a container of that kind, which takes the part's place attributes"
   (start! 4 (lambda () (row (v 3) (v 4 '(weight . 2)))))
@@ -208,90 +208,96 @@
                 (list (main) (part) (selected)))
   (test-user:press! "RET"))
 
-(define (level-example! selected-name)
+(define (region-example! selected-name)
   (layout:part-mode-leave)
   (set! views-by-name
     (map (lambda (name) (cons name (views:make (or (buffers:find name) (buffers:make name "")))))
          '("*explorer*" "notes.org" "*pi*" "*Echo*")))
   (let ([w (lambda (name . attributes) (apply atom (cdr (assoc name views-by-name)) attributes))])
-    (layout-test/parts:set-parts!
-      (column (row (w "*explorer*" '(depth . 50) '(size columns 30)) (layout:level '() (row (w "notes.org") (w "*pi*"))))
-              (w "*Echo*" '(depth . 90) '(size . content) '(locked . #t)))))
+    (layout-test/parts:set-screen!
+      (column (row (layout:region '((depth . 50) (size columns 30)) (w "*explorer*"))
+                   (layout-test/parts:yours (row (w "notes.org") (w "*pi*"))))
+              (layout:region '((depth . 90) (size . content) (locked . #t)) (w "*Echo*")))))
   (layout:select! (cdr (assoc selected-name views-by-name))))
 
-(define user-level '(layout:level (layout-split:container "notes.org" "*pi*")))
+(define user-region '(layout:region (layout-split:container "notes.org" "*pi*")))
+(define explorer '(layout:region "*explorer*"))
+(define echo '(layout:region "*Echo*"))
 
-(test "from notes.org, s-' i i j L RET moves the explorer past the level to the right edge"
-  (level-example! "notes.org")
+(test "from notes.org, s-' i i j L RET moves the explorer past the user's region to the right edge"
+  (region-example! "notes.org")
   (test-user:press! "s-' i i")
-  (check-equal? (list user-level "notes.org") (list (part) (selected)))
+  (check-equal? (list user-region "notes.org") (list (part) (selected)))
   (test-user:press! "j L RET")
-  (check-equal? (list 'layout:level (list 'layout-split:container (list 'layout-split:container user-level "*explorer*") "*Echo*")) (outline))
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout-split:container user-region explorer) echo)) (outline))
   (check-equal? "*explorer*" (selected)))
 
-(test "I lifts the explorer before the row it was first in, which collapses, and L moves it below the level"
-  (level-example! "*explorer*")
-  (test-user:press! "s-' I")
-  (check-equal? (list 'layout:level (list 'layout-split:container "*explorer*" user-level "*Echo*")) (outline))
+(test "I on the explorer's region lifts it before the row it was first in, which collapses, and L moves it below the user's region"
+  (region-example! "*explorer*")
+  (test-user:press! "s-' i I")
+  (check-equal? (list 'layout:region (list 'layout-split:container explorer user-region echo)) (outline))
   (test-user:press! "L")
-  (check-equal? (list 'layout:level (list 'layout-split:container user-level "*explorer*" "*Echo*")) (outline))
+  (check-equal? (list 'layout:region (list 'layout-split:container user-region explorer echo)) (outline))
   (test-user:press! "RET"))
 
-(test "I on a view passes through its level, a level holding one part, and puts it beside the level, where it persists"
-  (level-example! "*pi*")
+(test "I on a view passes through its region, a region holding one part, and puts it beside the region, where it persists"
+  (region-example! "*pi*")
   (test-user:press! "s-' I")
-  (check-equal? '(layout:level (layout-split:container (layout-split:container "*explorer*" (layout:level "notes.org") "*pi*") "*Echo*"))
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout-split:container explorer '(layout:region "notes.org") "*pi*") echo))
                 (outline))
   (test-user:press! "RET"))
 
-(test "K moves the explorer into the level's part, wrapping a lone view in a container of the kind of the level's parent"
-  (level-example! "*explorer*")
-  (test-user:press! "s-' K")
-  (check-equal? '(layout:level (layout-split:container (layout:level (layout-split:container "*explorer*" "notes.org" "*pi*")) "*Echo*"))
+(test "K moves the explorer's region into the user's region's part, wrapping a lone view in a container of the kind of the region's parent"
+  (region-example! "*explorer*")
+  (test-user:press! "s-' i K")
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout:region (list 'layout-split:container explorer "notes.org" "*pi*")) echo))
                 (outline))
-  (level-example! "*explorer*")
+  (region-example! "*explorer*")
   (layout:delete-part! (layout:view-node (cdr (assoc "*pi*" views-by-name))))
   (layout:select! (cdr (assoc "*explorer*" views-by-name)))
-  (test-user:press! "s-' K")
-  (check-equal? '(layout:level (layout-split:container (layout:level (layout-split:container "*explorer*" "notes.org")) "*Echo*"))
+  (test-user:press! "s-' i K")
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout:region (list 'layout-split:container explorer "notes.org")) echo))
                 (outline))
-  (check-equal? '((direction . row)) (cadr (caddr (caddr (main-datum)))))
+  (check-equal? '((direction . row)) (cadr (caddr (main-datum))))
   (test-user:press! "RET"))
 
-(test "lifting a level's only part leaves the level empty, so the part takes its place; - splices a level, keeping its part"
-  (level-example! "notes.org")
+(test "lifting a region's only part leaves the region empty, so the part takes its place; - splices a region, keeping its part"
+  (region-example! "notes.org")
   (test-user:press! "s-' i I")
-  (check-equal? '(layout:level (layout-split:container (layout-split:container "*explorer*" (layout-split:container "notes.org" "*pi*")) "*Echo*"))
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout-split:container explorer '(layout-split:container "notes.org" "*pi*")) echo))
                 (outline))
-  (level-example! "notes.org")
+  (region-example! "notes.org")
   (test-user:press! "s-' i i -")
-  (check-equal? '(layout:level (layout-split:container (layout-split:container "*explorer*" (layout-split:container "notes.org" "*pi*")) "*Echo*"))
+  (check-equal? (list 'layout:region (list 'layout-split:container (list 'layout-split:container explorer '(layout-split:container "notes.org" "*pi*")) echo))
                 (outline))
   (test-user:press! "RET"))
 
-(test "w l wraps the selected part in a level; around a level, or a level's part, it changes nothing"
-  (level-example! "*pi*")
+(test "w l wraps the selected part in a region that C-x o enters from outside, around a region too"
+  (region-example! "*pi*")
   (test-user:press! "s-' w l")
-  (let ([wrapped '(layout:level (layout-split:container (layout-split:container "*explorer*" (layout:level (layout-split:container "notes.org" (layout:level "*pi*")))) "*Echo*"))])
-    (check-equal? wrapped (outline))
-    (check-equal? '((layout:level "*pi*") "*pi*") (list (part) (selected)))
-    (test-user:press! "w l k w l")
-    (check-equal? wrapped (outline)))
+  (check-equal? (list 'layout:region (list 'layout-split:container
+                                           (list 'layout-split:container explorer '(layout:region (layout-split:container "notes.org" (layout:region "*pi*"))))
+                                           echo))
+                (outline))
+  (check-equal? '((layout:region "*pi*") "*pi*") (list (part) (selected)))
+  (check-equal? #t (document:node-attribute (layout:selected-part) 'other-view #f))
+  (test-user:press! "w l")
+  (check-equal? '((layout:region (layout:region "*pi*")) "*pi*") (list (part) (selected)))
   (test-user:press! "RET"))
 
-(test "x deletes a level and what it holds"
-  (level-example! "notes.org")
+(test "x deletes a region and what it holds"
+  (region-example! "notes.org")
   (test-user:press! "s-' i i x")
-  (check-equal? '(layout:level (layout-split:container "*explorer*" "*Echo*")) (outline))
+  (check-equal? (list 'layout:region (list 'layout-split:container explorer echo)) (outline))
   (check-equal? "*explorer*" (selected))
   (test-user:press! "RET"))
 
 (test "a locked part is selected and moved without taking focus, and is never deleted or raised over by the user's commands"
-  (level-example! "notes.org")
+  (region-example! "notes.org")
   (test-user:press! "s-' i i i $")
-  (check-equal? '("*Echo*" "notes.org" #t) (list (part) (selected) (layout:locked? (layout:selected-part))))
+  (check-equal? (list echo "notes.org" #t) (list (part) (selected) (layout:locked? (layout:selected-part))))
   (test-user:press! "J")
-  (let ([moved (list 'layout:level (list 'layout-split:container "*Echo*" (list 'layout-split:container "*explorer*" user-level)))])
+  (let ([moved (list 'layout:region (list 'layout-split:container echo (list 'layout-split:container explorer user-region)))])
     (check-equal? moved (outline))
     (check-equal? "notes.org" (selected))
     (check-equal? '((layout:delete-view "a locked part")) (test-runner:shown-reports-during (lambda () (test-user:press! "x"))))

@@ -8,11 +8,14 @@
 
 (define (view name) (views:make (or (buffers:find name) (buffers:make name (string-append name "\n")))))
 
+(define (region-datum? d) (and (pair? d) (eq? (car d) 'layout:region)))
+
 (define (main-datum)
   (let ([p (caddr (layout-test/parts:tree))])
-    (if (and (pair? p) (eq? (car p) 'layout-split:container) (pair? (caddr p)) (eq? (car (caddr p)) 'layout:level))
-        (caddr (caddr p))
-        p)))
+    (cond
+      [(region-datum? p) (caddr p)]
+      [(and (pair? p) (eq? (car p) 'layout-split:container) (region-datum? (caddr p))) (caddr (caddr p))]
+      [else p])))
 
 (define (main) (outline-of (main-datum)))
 
@@ -81,7 +84,7 @@
     (check (not (layout:part-mode?)))
     (check (eq? v1 (layout:selected-view)))))
 
-(test "the selected part is outlined on every client while the mode is on, and the selected view's level too"
+(test "the selected part is outlined on every client while the mode is on, and the selected view's region too"
   (let-values ([(v1 v2 v3) (start-three!)])
     (layout:select! v1)
     (test-user:press! "C-x w w i")
@@ -89,17 +92,17 @@
     (check-equal? '(("split" "row" "part-selected" "focus-path")) (outlined phone "part-selected"))
     (test-user:press! "k")
     (check-equal? '(("layout-view" "selected" "part-selected")) (outlined desktop "part-selected"))
-    (check-equal? '(("layout-level" "part-level" "focus-path")) (outlined desktop "part-level"))
+    (check-equal? '(("layout-region" "part-region" "focus-path")) (outlined desktop "part-region"))
     (test-user:press! "RET")
     (check-equal? '() (outlined phone "part-selected"))
-    (check-equal? '() (outlined phone "part-level"))
+    (check-equal? '() (outlined phone "part-region"))
     (layout-test/parts:set-parts!
       (layout-split:container '((direction . row)) (atom v1)
-        (layout:level '() (layout-split:container '((direction . column)) (atom v2) (atom v3)))))
+        (layout-test/parts:yours (layout-split:container '((direction . column)) (atom v2) (atom v3)))))
     (layout:select! v3)
     (test-user:press! "s-'")
-    (check-equal? '(("layout-level" "part-level" "focus-path")) (outlined desktop "part-level"))
-    (check-equal? 2 (length (outlined desktop "layout-level")))
+    (check-equal? '(("layout-region" "part-region" "focus-path")) (outlined desktop "part-region"))
+    (check-equal? 3 (length (outlined desktop "layout-region")))
     (test-user:press! "RET")))
 
 (test "while the mode is on, its keymap comes before the selected view's on the focus path"
@@ -161,11 +164,11 @@
   (check-equal? "a4" (part))
   (test-user:press! "RET"))
 
-(test "levels are parts the mode visits, and so is a part placed outside them; the root's part has no parent and no siblings; k on a view does nothing"
+(test "regions are parts the mode visits, and so is a part placed outside them; the root's part has no parent and no siblings; k on a view does nothing"
   (start-five!)
   (layout-test/parts:place-echo! (buffers:make (buffers:free-name "*Echo*") ""))
-  (let ([whole (list 'layout-split:container (list 'layout:level (list 'layout-split:container "a1" column "a5"))
-                     (layout-test/parts:name-of (car (last-pair (layout:views)))))])
+  (let ([whole (list 'layout-split:container (list 'layout:region (list 'layout-split:container "a1" column "a5"))
+                     (list 'layout:region (layout-test/parts:name-of (car (last-pair (layout:views))))))])
     (test-user:press! "s-' $ i i i i")
     (check-equal? whole (part))
     (test-user:press! "l j 0 $")
@@ -176,10 +179,10 @@
 
 (test "a locked part is selected but takes no focus"
   (let ([vs (map view '("a1" "a2" "a3"))] [echo-buffer (buffers:make (buffers:free-name "*Echo*") "")])
-    (layout-test/parts:set-parts!
+    (layout-test/parts:set-screen!
       (layout-split:container '((direction . column))
-        (layout:level '() (layout-split:container '((direction . row)) (atom (car vs)) (atom (cadr vs) '(locked . #t)) (atom (caddr vs))))
-        (atom (views:make echo-buffer) '(depth . 90) '(size . content) '(locked . #t))))
+        (layout-test/parts:yours (layout-split:container '((direction . row)) (atom (car vs)) (atom (cadr vs) '(locked . #t)) (atom (caddr vs))))
+        (layout:region '((depth . 90) (size . content) (locked . #t)) (atom (views:make echo-buffer)))))
     (layout:select! (car vs))
     (test-user:press! "s-' l")
     (check-equal? '("a2" "a1") (list (part) (selected)))
@@ -188,7 +191,7 @@
     (test-user:press! "j j")
     (check-equal? '("a1" "a1") (list (part) (selected)))
     (test-user:press! "i i l")
-    (check-equal? (list (buffers:name echo-buffer) "a1") (list (part) (selected)))
+    (check-equal? (list (list 'layout:region (buffers:name echo-buffer)) "a1") (list (part) (selected)))
     (test-user:press! "RET")))
 
 (test "popups are not parts of the layout: from a popup, s-' selects the root's part"
@@ -196,7 +199,7 @@
     (let ([p (layout-float:show-at! (car vs) 0 (buffers:make (buffers:free-name "popup") "") 1/2 1/2)])
       (layout:select! p)
       (test-user:press! "s-'")
-      (check-equal? (main) (part))
+      (check-equal? (list 'layout:region (main)) (part))
       (layout:select! (caddr vs))
       (test-user:press! "RET")
       (check-equal? '(#f "a3") (list (layout:part-mode?) (part)))
@@ -216,16 +219,16 @@
   (layout:part-mode-leave)
   (let ([vs (map (lambda (name) (cons name (view name))) '("files" "main.ss" "*shell*" "notes.org" "*magit*" "*help*"))])
     (define (v name) (cdr (assoc name vs)))
-    (layout-test/parts:set-parts!
+    (layout-test/parts:set-screen!
       (layout-split:container '((direction . column))
-        (layout:level '()
+        (layout-test/parts:yours
           (layout-split:container '((direction . row))
             (atom (v "files") '(weight . 1))
             (layout-scroll:container '((direction . row) (weight . 3))
               (layout-split:container '((direction . column) (size . 1/2)) (atom (v "main.ss")) (atom (v "*shell*")))
               (atom (v "notes.org") '(size . 1/2))
               (layout-float:container '((size . 1/2)) (atom (v "*magit*") '(place box 1/4 1/4)) (atom (v "*help*") '(place box 3/4 3/4))))))
-        (atom (view "*Echo*") '(depth . 90) '(size . content) '(locked . #t))))
+        (layout:region '((depth . 90) (size . content) (locked . #t)) (atom (view "*Echo*")))))
     (layout:select! (v selected-name))))
 
 (define (strip-datum) (cadddr (main-datum)))

@@ -73,9 +73,11 @@
     '("down" "click"))
   (test-user:settle))
 
+;; Each part at the bottom is a region holding a view, so its attributes
+;; are the view atom's and the region's together.
 (define (bottom-parts)
   (let ([root (car (document:datums (buffers:document layout:buffer)))])
-    (map (lambda (d) (vector-ref d 1)) (cdddr (caddr root)))))
+    (map (lambda (d) (append (vector-ref (caddr d) 1) (cadr d))) (cdddr (caddr root)))))
 
 (define (layout-atoms)
   (let walk ([d (car (document:datums (buffers:document layout:buffer)))])

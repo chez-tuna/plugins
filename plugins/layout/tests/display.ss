@@ -26,7 +26,7 @@
 
 (test "display-buffer shows a buffer without selecting it; a buffer already shown is shown where it is"
   (let* ([first (car (start! "scratch"))] [notes (fresh-name "notes")] [v (layout:display-buffer notes)])
-    (check-equal? (list 'layout:level (list 'layout-split:container (name-of first) (buffers:name notes)))
+    (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (name-of first) (buffers:name notes)))
                   (layout-test/parts:outline))
     (check (eq? first (layout:selected-view)))
     (check (eq? v (layout:display-buffer notes)))
@@ -36,8 +36,8 @@
 (test "a rule whose predicate holds places the buffer first"
   (let* ([first (car (start! "scratch"))] [pager (or (buffers:find "*Pager*") (buffers:make "*Pager*" "Pager.\n"))])
     (layout:display-buffer pager)
-    (check-equal? (list 'layout:level (list 'layout-split:container (name-of first) "*Pager*")) (layout-test/parts:outline))
-    (check (equal? '(layout-split:container ((direction . column))) (list-head (caddr (layout-test/parts:tree)) 2)))))
+    (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (name-of first) "*Pager*")) (layout-test/parts:outline))
+    (check (equal? '(layout-split:container ((direction . column))) (list-head (caddr (caddr (layout-test/parts:tree))) 2)))))
 
 (test "rules are tried newest first, then the caller's action, then the option's, then the selected view"
   (let* ([first (car (start! "scratch"))] [mail (fresh-name "mail")] [tried '()]
@@ -72,7 +72,7 @@
       (check (eq? echo-buffer (views:buffer echo))))
     (options:set! layout:display-action layout-split:display-right)))
 
-(test "switch-to-buffer shows the buffer in the selected view; from a locked view it displays it in the level the user was in, and selects it"
+(test "switch-to-buffer shows the buffer in the selected view; from a locked view it displays it in the region the user was in, and selects it"
   (let-values ([(a b c) (apply values (start! "a" "b" "c"))])
     (options:set! layout:display-action layout:use-other-view)
     (layout:select! b)
@@ -96,10 +96,10 @@
     (tables:set! layout:display-rules compilation-buffer? layout-split:display-below)
     (layout:select! (layout:display-buffer (or (buffers:find "*compilation*") (buffers:make "*compilation*" "make\n"))))
     (check-equal? "*compilation*" (layout-test/parts:selected-name))
-    (check-equal? (list 'layout:level (list 'layout-split:container (name-of first) "*compilation*")) (layout-test/parts:outline))
+    (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (name-of first) "*compilation*")) (layout-test/parts:outline))
     (tables:remove! layout:display-rules compilation-buffer?)))
 
-(test "reset-layout deletes the level's other views and ends the zoom, keeping locked views, nested levels and the parts outside"
+(test "reset-layout deletes the region's other views and ends the zoom, keeping locked views, nested regions and the parts outside"
   (let-values ([(a b c d) (apply values (start! "a" "b" "c" "d"))])
     (let ([echo (layout-test/parts:place-echo! (fresh-name "*Echo*"))])
       (layout:select! b)
@@ -115,12 +115,12 @@
         (check (eq? b (layout:selected-view))))
       (let ([first (views:make (fresh-name "1"))] [second (views:make (fresh-name "2"))]
             [third (views:make (fresh-name "3"))] [fourth (views:make (fresh-name "4"))])
-        (layout-test/parts:set-parts!
+        (layout-test/parts:set-screen!
           (layout-split:container '((direction . column))
-            (layout:level '()
+            (layout-test/parts:yours
               (layout-split:container '((direction . row))
-                (atom first) (atom second) (layout:level '() (atom third)) (atom fourth '(locked . #t))))
-            (atom echo '(depth . 90) '(size . content) '(locked . #t))))
+                (atom first) (atom second) (layout:region '() (atom third)) (atom fourth '(locked . #t))))
+            (layout:region '((depth . 90) (size . content) (locked . #t)) (atom echo))))
         (layout:select! second)
         (commands:run layout:reset-layout)
         (check-equal? (list second third fourth echo) (layout:views))

@@ -17,10 +17,10 @@
 (define (atom view)
   (views:view (list (cons 'view (views:id view)) (cons 'buffer (buffers:name (views:buffer view))))))
 
-(test "s-o from a prompt picks among the views of the level the user was in"
+(test "s-o from a prompt picks among the views of the region the user was in"
   (let ([a (views:make (buffers:make "a" ""))])
     (let ([n (document:length (buffers:document layout:buffer))])
-      (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (atom a))))
+      (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (layout:region '((other-view . #t)) (atom a)))))
     (layout:select! a)
     (test-user:press! "C-x 3 C-x o")
     (let ([b (layout:selected-view)])

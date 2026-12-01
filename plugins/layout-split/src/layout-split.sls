@@ -5,8 +5,8 @@
 
 (module %internals
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
-   holding-split balanced evened transposed check-size check-attributes place! axis-of placed-at
-   datum-attributes with-attribute fraction? counted? position-of positive-weight)
+   holding-split balanced evened transposed check-size check-rules place! axis-of placed-at
+   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted?)
 
   (define (parts node)
     (let ([acc '()])
@@ -37,9 +37,12 @@
   (define (least-weight node)
     (fold-left (lambda (least c) (if (weighted? node c) (min least (weight c)) least)) +inf.0 (parts node)))
 
-  (define (flex-text node child least)
+  ;; A collapsed sidebar keeps its size for when it expands, so a child
+  ;; that shows no view is drawn at its content's length instead.
+  (define (flex-text node child least shown?)
     (let ([s (document:node-attribute child 'size #f)])
       (cond
+        [(not shown?) "none"]
         [(fraction? s)
          (string-append "0 0 " (number->string (inexact (* 100 s))) "%")]
         [(eq? s 'content) "none"]
@@ -58,13 +61,13 @@
   (define (placed-datum? d)
     (let ([p (assq 'depth (datum-attributes d))]) (and p (cdr p) #t)))
 
-  (define (kept-whole? d level)
-    (or (vector? d) (locked-datum? d) (eq? (car d) level)))
+  (define (kept-whole? d region)
+    (or (vector? d) (locked-datum? d) (eq? (car d) region)))
 
-  (define (holds-placed? d level)
+  (define (holds-placed? d region)
     (or (placed-datum? d)
-        (and (not (vector? d)) (not (eq? (car d) level))
-             (exists (lambda (c) (holds-placed? c level)) (cddr d)))))
+        (and (not (vector? d)) (not (eq? (car d) region))
+             (exists (lambda (c) (holds-placed? c region)) (cddr d)))))
 
   (define (with-attributes d attributes)
     (if (vector? d) (vector (vector-ref d 0) attributes) (cons* (car d) attributes (cddr d))))
@@ -85,14 +88,15 @@
   (define (replace-node! node content)
     (buffers:replace! layout:buffer (document:node-start node) (document:node-end node) content))
 
-  ;; Resizing takes from the other parts of a split, so it stays in the
-  ;; view's level, as the other commands that mean the other views do.
+  ;; Resizing names one part, as splitting does, so a view in a region
+  ;; with no split along the axis resizes the region in the split around
+  ;; it, as C-x } in a sidebar widens the sidebar.
   (define (holding-split atom kind direction)
-    (let ([doc (buffers:document layout:buffer)] [level (buffers:kind-name (buffers:constructor-kind layout:level))])
+    (let ([doc (buffers:document layout:buffer)])
       (let loop ([n atom])
         (let ([p (document:enclosing doc (document:node-start n))])
           (cond
-            [(or (not p) (eq? (document:node-kind p) level)) (values #f #f)]
+            [(not p) (values #f #f)]
             [(and (split-node? p kind) (eq? (if (column? p) 'column 'row) direction)) (values p n)]
             [else (loop p)])))))
 
@@ -102,10 +106,10 @@
           (with-weight c 1)
           c)))
 
-  (define (balanced d kind level)
-    (if (kept-whole? d level)
+  (define (balanced d kind region)
+    (if (kept-whole? d region)
         d
-        (let ([children (map (lambda (c) (balanced c kind level)) (cddr d))])
+        (let ([children (map (lambda (c) (balanced c kind region)) (cddr d))])
           (cons* (car d) (cadr d) (if (eq? (car d) kind) (map evened children) children)))))
 
   (define (turned attributes)
@@ -117,31 +121,28 @@
 
   ;; A child's size in columns or lines means nothing across its split,
   ;; so it is kept rather than converted, and transposing back gives the
-  ;; layout as it was. Placed parts persist for the level's views, so a
+  ;; layout as it was. Placed parts persist for the region's views, so a
   ;; split holding one keeps its direction: turning it would move them.
-  (define (transposed d kind level)
-    (if (or (kept-whole? d level) (placed-datum? d))
+  (define (transposed d kind region)
+    (if (or (kept-whole? d region) (placed-datum? d))
         d
         (cons* (car d)
-               (if (and (eq? (car d) kind) (not (holds-placed? d level)))
+               (if (and (eq? (car d) kind) (not (holds-placed? d region)))
                    (turned (cadr d))
                    (cadr d))
-               (map (lambda (c) (transposed c kind level)) (cddr d)))))
+               (map (lambda (c) (transposed c kind region)) (cddr d)))))
 
   (define (check-size who v)
     (unless (or (fraction? v) (eq? v 'content) (counted-size? v))
       (assertion-violation who "not a fraction, (columns n), (lines n) or content" v)))
 
-  (define (check-attributes who a)
-    (unless (and (list? a) (for-all (lambda (p) (and (pair? p) (symbol? (car p)))) a))
-      (assertion-violation who "not an association list of attributes" a))
-    (for-each
-      (lambda (p)
-        (when (memq (car p) '(view buffer depth size))
-          (assertion-violation who "an attribute the action sets itself" (car p))))
-      a))
+  (define (check-rules who rules)
+    (unless (and (list? rules)
+                 (for-all (lambda (p) (and (pair? p) (memq (car p) '(unsplittable dedicated other-view locked)) (boolean? (cdr p))))
+                          rules))
+      (assertion-violation who "not an association list of unsplittable, dedicated, other-view and locked" rules)))
 
-  (define (level? node) (split-node? node (buffers:kind-name (buffers:constructor-kind layout:level))))
+  (define (region? node) (split-node? node (buffers:kind-name (buffers:constructor-kind layout:region))))
 
   (define (split? node) (split-node? node (buffers:kind-name (buffers:constructor-kind container))))
 
@@ -153,28 +154,34 @@
   (define (depth-of node)
     (let ([d (document:node-attribute node 'depth #f)]) (and (real? d) d)))
 
-  (define (holds-level? node)
-    (and (not (document:atom? node)) (exists (lambda (c) (or (level? c) (holds-level? c))) (parts node))))
+  ;; No rule names the user's windows: they are the region placed at no
+  ;; side, as Emacs finds its main window as the one that is no side
+  ;; window.
+  (define (users-region? node) (and (region? node) (not (depth-of node))))
 
-  ;; A part holding a placed part is placed too, unless it holds a level:
-  ;; then it is the way to the user's windows.
+  (define (holds-users-region? node)
+    (and (not (document:atom? node))
+         (exists (lambda (c) (and (not (depth-of c)) (or (users-region? c) (holds-users-region? c)))) (parts node))))
+
+  ;; A part holding a placed part is placed too, unless it holds the
+  ;; user's region: then it is the way to the user's windows.
   (define (placed-depth node)
     (or (depth-of node)
-        (and (not (document:atom? node)) (not (holds-level? node))
+        (and (not (document:atom? node)) (not (holds-users-region? node))
              (exists placed-depth (parts node)))))
 
   (define (split-holds-placed? node)
     (and (split? node) (exists placed-depth (parts node))))
 
-  (define (leads-to-level? node)
-    (or (level? node) (and (split? node) (exists leads-to-level? (parts node)))))
+  (define (leads-to-users? node)
+    (or (users-region? node) (and (split? node) (exists leads-to-users? (parts node)))))
 
-  ;; Only splits are entered, so a level made elsewhere, such as inside
+  ;; Only splits are entered, so a region made elsewhere, such as inside
   ;; tabs, is never taken for the user's windows.
   (define (stop-part depth)
     (let loop ([x (car (parts (document:token (buffers:document layout:buffer) 0)))])
       (if (and (split? x) (for-all (lambda (c) (let ([d (placed-depth c)]) (or (not d) (> d depth)))) (parts x)))
-          (let ([c (find leads-to-level? (parts x))])
+          (let ([c (find leads-to-users? (parts x))])
             (if c (loop c) x))
           x)))
 
@@ -186,7 +193,7 @@
   ;; entries keep their order.
   (define (index-in x before? depth)
     (let* ([cs (parts x)] [n (length cs)]
-           [h (let ([c (find leads-to-level? cs)]) (cond [c (position-of c cs)] [before? n] [else -1]))]
+           [h (let ([c (find leads-to-users? cs)]) (cond [c (position-of c cs)] [before? n] [else -1]))]
            [deeper? (lambda (c) (let ([d (placed-depth c)]) (and d (> d depth))))])
       (if before?
           (let loop ([i (fx- h 1)])
@@ -202,7 +209,7 @@
   (define (placed-at side)
     (let ([axis (axis-of side)] [before? (memq side '(left up))])
       (let loop ([x (car (parts (document:token (buffers:document layout:buffer) 0)))] [acc '()])
-        (let ([c (and (split? x) (find leads-to-level? (parts x)))])
+        (let ([c (and (split? x) (find leads-to-users? (parts x)))])
           (if c
               (let* ([cs (parts x)] [k (position-of c cs)]
                      [beside (cond
@@ -214,16 +221,13 @@
 
   (define (place-attribute? a) (memq (car a) '(weight size)))
 
-  ;; Wrapping the user's windows in a level and placing the part beside
-  ;; them is one edit, so no level ever holds a level between the two.
-  (define (place! b side depth size attributes)
+  (define (place! b side depth size rules)
     (let* ([v (views:make b)]
-           [atom (vector 'views:view (append (list (cons 'view (views:id v)) (cons 'buffer (buffers:name b))
-                                                   (cons 'depth depth) (cons 'size size))
-                                             attributes))]
+           [atom (layout:region (cons* (cons 'depth depth) (cons 'size size) rules)
+                   (vector 'views:view (list (cons 'view (views:id v)) (cons 'buffer (buffers:name b)))))]
            [axis (axis-of side)] [before? (memq side '(left up))]
            [x (stop-part depth)] [p (document:enclosing (buffers:document layout:buffer) (document:node-start x))]
-           [main? (or (level? x) (split-holds-placed? x))])
+           [main? (or (users-region? x) (split-holds-placed? x))])
       (cond
         [(and main? (along? x axis) (split-holds-placed? x))
          (insert-at! x (index-in x before? depth) atom)]
@@ -233,20 +237,19 @@
          (let* ([d (node-datum x)]
                 [place (if (split? p) (filter place-attribute? (datum-attributes d)) '())]
                 [bare (with-attributes d (remp place-attribute? (datum-attributes d)))]
-                [inner (if main? bare (layout:level '() bare))]
                 [beside (lambda (kept) (if before? (list atom kept) (list kept atom)))])
            (buffers:replace! layout:buffer (document:node-start x) (document:node-end x)
              (apply document:from-datum
                (if (along? p axis)
-                   (beside (with-attributes inner place))
-                   (list (apply container (cons (cons 'direction axis) place) (beside inner)))))))])
+                   (beside (with-attributes bare place))
+                   (list (apply container (cons (cons 'direction axis) place) (beside bare)))))))])
       v)))
 
 (import %internals)
 
 (define (%kind) (buffers:kind-name (buffers:constructor-kind container)))
 
-(define (%level-kind) (buffers:kind-name (buffers:constructor-kind layout:level)))
+(define (%region-kind) (buffers:kind-name (buffers:constructor-kind layout:region)))
 
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
@@ -257,7 +260,7 @@
               (if (null? cs)
                   '()
                   (let ([c (car cs)])
-                    (cons (haml (:div.split-child ([style "--layout-split-flex:" (flex-text node c least)])
+                    (cons (haml (:div.split-child ([style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
                                   (draw-child c)
                                   (when (pair? (cdr cs))
                                     (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) movable fixed)))))
@@ -269,6 +272,12 @@
   (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")]
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
                              [data-keymap mark]))))
+
+(define (%shows-a-view? part)
+  (let ([s (document:node-start part)] [e (document:node-end part)])
+    (exists (lambda (v) (let ([a (layout:view-node v)])
+                          (and a (fx<= s (document:node-start a)) (fx<= (document:node-end a) e))))
+            (layout:views))))
 
 (define (%movable? split before after)
   (and (not (layout:locked? split)) (pair? (drag-chain split before)) (pair? (drag-chain split after))))
@@ -339,26 +348,72 @@
         (error who (if (eq? axis 'row) "the selected view is in no row split" "the selected view is in no column split")))
       (when (layout:locked? split)
         (error who "a locked part"))
-      (let* ([cs (parts split)] [k (length cs)]
-             [total (fold-left + 0 (map weight cs))]
-             [delta (* sign n total 1/10)])
-        (when (fx= k 1)
+      (let ([cs (parts split)])
+        (when (null? (cdr cs))
           (error who "the selected view has no sibling in its split"))
-        (let ([weights (map (lambda (c)
-                              (if (fx= (document:node-start c) (document:node-start part))
-                                  (+ (weight c) delta)
-                                  (- (weight c) (/ delta (- k 1)))))
-                            cs)])
-          (unless (for-all positive? weights)
+        (let ([sizes (%resized split cs part (* sign n) (%unit axis))])
+          (unless sizes
             (error who "the split cannot change that much"))
           (let ([d (node-datum split)])
-            (replace-node! split (cons* (car d) (cadr d) (map with-weight (cddr d) weights)))
+            (replace-node! split (cons* (car d) (cadr d) sizes))
             (void)))))))
+
+;; As Emacs's enlarge-window-horizontally adds columns, a part counted
+;; in cells changes by cells; when no sibling shares by weight, as beside
+;; a sidebar, the cells come from the nearest counted sibling, as Emacs
+;; takes columns from a side window. A sibling that shows no view is
+;; drawn at its content's length, so it gives nothing.
+(define (%resized split cs part k unit)
+  (let* ([nodes (list->vector cs)] [ds (list->vector (map node-datum cs))]
+         [index (position-of part cs)] [indexes (iota (vector-length nodes))]
+         [kinds (vector-map (lambda (c) (%size-kind split c unit)) nodes)]
+         [siblings (lambda (kind) (filter (lambda (i) (and (not (fx= i index)) (eq? (vector-ref kinds i) kind))) indexes))]
+         [weighted (siblings 'weight)]
+         [nearest (let ([counted (siblings 'count)])
+                    (and (pair? counted)
+                         (fold-left (lambda (best i) (if (< (abs (- i index)) (abs (- best index))) i best)) (car counted) (cdr counted))))]
+         [count-of (lambda (i) (cadr (document:node-attribute (vector-ref nodes i) 'size #f)))]
+         [weight-of (lambda (i) (weight (vector-ref nodes i)))]
+         [size! (lambda (i size) (vector-set! ds i (with-attribute (vector-ref ds i) 'size size)))]
+         [weight! (lambda (i w) (vector-set! ds i (with-weight (vector-ref ds i) w)))]
+         [count! (lambda (i c) (and (>= c 1) (begin (size! i (list unit c)) #t)))]
+         [from-nearest! (lambda () (and nearest (count! nearest (- (count-of nearest) k))))]
+         [changed?
+          (case (vector-ref kinds index)
+            [(count) (and (count! index (+ (count-of index) k)) (or (pair? weighted) (from-nearest!)))]
+            [(fraction)
+             (let ([f (+ (document:node-attribute part 'size #f) (/ k 10))])
+               (and (< 0 f) (<= f 1) (begin (size! index f) #t)))]
+            [(weight)
+             (if (null? weighted)
+                 (from-nearest!)
+                 (let* ([delta (* k 1/10 (fold-left + (weight-of index) (map weight-of weighted)))]
+                        [grown (+ (weight-of index) delta)]
+                        [given (map (lambda (i) (- (weight-of i) (/ delta (length weighted)))) weighted)])
+                   (and (positive? grown) (for-all positive? given)
+                        (begin
+                          (weight! index grown)
+                          (for-each weight! weighted given)
+                          #t))))]
+            [else #f])])
+    (and changed? (vector->list ds))))
+
+(define (%size-kind split c unit)
+  (let ([s (document:node-attribute c 'size #f)])
+    (cond
+      [(not (%shows-a-view? c)) 'fixed]
+      [(counted? s unit) 'count]
+      [(fraction? s) 'fraction]
+      [(weighted? split c) 'weight]
+      [else 'fixed])))
+
+(define (%display-may-split? region)
+  (and region (layout:allows-splitting? region) (not (layout:dedicated? region))))
 
 (define (%display-in b direction)
   (or (layout:reuse-view b)
       (let* ([selected (layout:selected-view)] [atom (layout:view-node selected)])
-        (and atom (not (layout:locked? atom))
+        (and atom (not (layout:locked? atom)) (%display-may-split? (layout:region-of selected))
              (split-view! selected direction b)))))
 
 (define (display-below b)
@@ -377,17 +432,7 @@
   "The fewest columns a view needs for layout-split:display-pop-up to split it beside, or #f never to.")
 
 (options:define-option split-height-threshold 80 %threshold?
-  "The fewest lines a view needs for layout-split:display-pop-up to split it below, or #f never to, except as the only view of its level.")
-
-;; A part that carries depth was placed at a side by a plugin, as
-;; display-at-side places one, and is no window of the user's to split.
-(define (%placed? atom level)
-  (let ([doc (buffers:document layout:buffer)])
-    (let loop ([n atom])
-      (cond
-        [(or (not n) (fx= (document:node-start n) (document:node-start level))) #f]
-        [(document:node-attribute n 'depth #f) #t]
-        [else (loop (document:enclosing doc (document:node-start n)))]))))
+  "The fewest lines a view needs for layout-split:display-pop-up to split it below, or #f never to, except as the only view of its region.")
 
 (define (%size view)
   (let ([client (or (web:current-client)
@@ -404,25 +449,33 @@
         [alone? (split-view! view (direction column) b)]
         [else #f]))))
 
+(define (%same-region? a b) (fx= (document:node-start a) (document:node-start b)))
+
+(define (%split-in region b)
+  (let* ([in-region (filter (lambda (v)
+                              (let ([r (layout:region-of v)])
+                                (and r (%same-region? r region) (not (layout:locked? (layout:view-node v))))))
+                            (layout:views))]
+         [alone? (and (pair? in-region) (null? (cdr in-region)))]
+         [cells (lambda (v) (let-values ([(columns lines) (%size v)]) (if columns (* columns lines) 0)))]
+         [largest (and (pair? in-region)
+                       (fold-left (lambda (best v) (if (> (cells v) (cells best)) v best)) (car in-region) (cdr in-region)))]
+         [least-recent (find (lambda (v) (memq v in-region)) (reverse (layout:selection-order)))])
+    (or (and largest (%split-sensibly largest alone? b))
+        (and least-recent (not (eq? least-recent largest)) (%split-sensibly least-recent alone? b)))))
+
 (define (display-pop-up b)
   (unless (buffers:buffer? b)
     (assertion-violation 'layout-split:display-pop-up "not a buffer" b))
   (or (layout:reuse-view b)
-      (let* ([selected (layout:selected-view)] [level (layout:level-of selected)])
-        (and level
-             (let* ([in-level (filter (lambda (v)
-                                        (let ([l (layout:level-of v)] [atom (layout:view-node v)])
-                                          (and l (fx= (document:node-start l) (document:node-start level))
-                                               (not (layout:locked? atom)) (not (%placed? atom level)))))
-                                      (layout:views))]
-                    [alone? (and (pair? in-level) (null? (cdr in-level)))]
-                    [cells (lambda (v) (let-values ([(columns lines) (%size v)]) (if columns (* columns lines) 0)))]
-                    [largest (and (pair? in-level)
-                                  (fold-left (lambda (best v) (if (> (cells v) (cells best)) v best)) (car in-level) (cdr in-level)))]
-                    [least-recent (find (lambda (v) (memq v in-level)) (reverse (layout:selection-order)))]
-                    [made (or (and largest (%split-sensibly largest alone? b))
-                              (and least-recent (not (eq? least-recent largest)) (%split-sensibly least-recent alone? b)))])
-               made)))
+      (let* ([chosen (layout:other-view-for b)]
+             [theirs (and chosen (layout:region-of chosen))]
+             [own (layout:region-of (layout:selected-view))]
+             [region (cond
+                       [(%display-may-split? theirs) theirs]
+                       [(%display-may-split? own) own]
+                       [else #f])])
+        (and region (%split-in region b)))
       (layout:use-other-view b)))
 
 (define (%prefix-size) (and (commands:prefix-argument) (commands:prefix-number)))
@@ -438,6 +491,8 @@
     (let ([a (layout:view-node v)])
       (unless (and a (not (layout:locked? a)))
         (error who "a locked part")))
+    (unless (layout:allows-splitting? (layout:region-of v))
+      (error who "cannot split here"))
     (unless (views:buffer v)
       (error who "the view shows no buffer"))
     (let ([new (split-view! v direction)])
@@ -463,40 +518,40 @@
   (%split-selected! 'layout-split:split-right (direction row) columns 'columns "a view cannot be 0 columns wide"))
 
 (commands:define-command (enlarge [n (commands:prefix-number)])
-  "Adds n tenths of its row split's total weight to the part holding the selected view in the innermost row split around it, taken evenly from its siblings."
+  "Widens the part holding the selected view in the innermost row split around it: by n columns when its size is in columns, else by n tenths of the split, taken from its siblings."
   (%resize! 'layout-split:enlarge (direction row) n 1))
 
 (commands:define-command (shrink [n (commands:prefix-number)])
-  "Takes n tenths of its row split's total weight from the part holding the selected view in the innermost row split around it, given evenly to its siblings."
+  "Narrows the part holding the selected view in the innermost row split around it: by n columns when its size is in columns, else by n tenths of the split, given to its siblings."
   (%resize! 'layout-split:shrink (direction row) n -1))
 
 (commands:define-command (enlarge-vertically [n (commands:prefix-number)])
-  "Adds n tenths of its column split's total weight to the part holding the selected view in the innermost column split around it, taken evenly from its siblings."
+  "Heightens the part holding the selected view in the innermost column split around it: by n lines when its size is in lines, else by n tenths of the split, taken from its siblings."
   (%resize! 'layout-split:enlarge-vertically (direction column) n 1))
 
 (commands:define-command (shrink-vertically [n (commands:prefix-number)])
-  "Takes n tenths of its column split's total weight from the part holding the selected view in the innermost column split around it, given evenly to its siblings."
+  "Lowers the part holding the selected view in the innermost column split around it: by n lines when its size is in lines, else by n tenths of the split, given to its siblings."
   (%resize! 'layout-split:shrink-vertically (direction column) n -1))
 
 (commands:define-command (balance)
-  "Sets the weight of every child of every split in the selected view's level to 1, but sized and locked children and the levels inside it."
-  (let ([level (layout:level-of (layout:selected-view))])
-    (when (and level (not (layout:locked? level)))
+  "Sets the weight of every child of every split in the selected view's region to 1, but sized and locked children and the regions inside it."
+  (let ([region (layout:region-of (layout:selected-view))])
+    (when (and region (not (layout:locked? region)))
       (for-each
         (lambda (child)
-          (let* ([d (node-datum child)] [b (balanced d (%kind) (%level-kind))])
+          (let* ([d (node-datum child)] [b (balanced d (%kind) (%region-kind))])
             (unless (equal? d b) (replace-node! child b))))
-        (parts level)))
+        (parts region)))
     (void)))
 
 (commands:define-command (transpose)
-  "Turns each split in the selected view's level between side by side and stacked, leaving as they are its locked parts, its placed parts and the splits holding them, and the levels inside it."
-  (let* ([level (layout:level-of (layout:selected-view))]
-         [part (and level (not (layout:locked? level)) (car (parts level)))]
+  "Turns each split in the selected view's region between side by side and stacked, leaving as they are its locked parts, its placed parts and the splits holding them, and the regions inside it."
+  (let* ([region (layout:region-of (layout:selected-view))]
+         [part (and region (not (layout:locked? region)) (car (parts region)))]
          [before (and part (node-datum part))]
-         [after (and before (transposed before (%kind) (%level-kind)))])
+         [after (and before (transposed before (%kind) (%region-kind)))])
     (when (equal? before after)
-      (error 'layout-split:transpose "no split to transpose in the selected view's level"))
+      (error 'layout-split:transpose "no split to transpose in the selected view's region"))
     (replace-node! part after)
     (void)))
 
@@ -508,20 +563,24 @@
   "Wraps the selected part in a column split."
   (layout:wrap! (lambda (parts) (apply container '((direction . column)) parts))))
 
+;; With no rules given the region refuses splits, as an Emacs side window
+;; does, so C-x 0 in its last view closes it; a region that allows them
+;; keeps its last view.
 (define display-at-side
   (case-lambda
-    [(side depth size) (display-at-side side depth size '())]
-    [(side depth size attributes)
+    [(side depth size) (display-at-side side depth size '((unsplittable . #t)))]
+    [(side depth size rules)
      (unless (enum-set-member? side (enum-set-universe (layout:directions)))
        (assertion-violation 'layout-split:display-at-side "not a direction" side))
      (unless (real? depth)
        (assertion-violation 'layout-split:display-at-side "not a real number" depth))
      (check-size 'layout-split:display-at-side size)
-     (check-attributes 'layout-split:display-at-side attributes)
-     (lambda (b)
-       (unless (buffers:buffer? b)
-         (assertion-violation 'layout-split:display-at-side "not a buffer" b))
-       (or (layout:find-view b) (place! b side depth size attributes)))]))
+     (check-rules 'layout-split:display-at-side rules)
+     (let ([rules (filter cdr rules)])
+       (lambda (b)
+         (unless (buffers:buffer? b)
+           (assertion-violation 'layout-split:display-at-side "not a buffer" b))
+         (or (layout:find-view b) (place! b side depth size rules))))]))
 
 (define (counted-size? v) (or (counted? v 'columns) (counted? v 'lines)))
 
@@ -545,7 +604,7 @@
   (unless (and (document:node? split) (list? parts) (pair? parts))
     (assertion-violation 'layout-split:drag-chain "not a split and the parts on one side of a divider" split parts))
   (let ([nearest (car parts)])
-    (if (or (layout:locked? nearest) (eq? (document:node-attribute nearest 'size #f) 'content))
+    (if (or (layout:locked? nearest) (eq? (document:node-attribute nearest 'size #f) 'content) (not (%shows-a-view? nearest)))
         '()
         (list nearest))))
 
@@ -578,7 +637,7 @@
   (map (lambda (p)
          (unless (memp (lambda (c) (fx= (document:node-start c) (document:node-start p))) side)
            (assertion-violation 'layout-split:drag-chain "not a part on the divider's side" p))
-         (when (eq? (document:node-attribute p 'size #f) 'content)
+         (when (or (eq? (document:node-attribute p 'size #f) 'content) (not (%shows-a-view? p)))
            (assertion-violation 'layout-split:drag-chain "a part that fits its content" p))
          (list (cons "index" (position-of p cs)) (cons "minimum" (minimum p (%axis split)))
                (cons "counted" (counted? (document:node-attribute p 'size #f) (%unit (%axis split))))))
@@ -640,7 +699,7 @@
 
 (tables:define-table divider-keymap "The keymap of a divider the mouse can drag.")
 
-(tables:define-table fixed-divider-keymap "The keymap of a divider that cannot move, beside a locked part or one that fits its content.")
+(tables:define-table fixed-divider-keymap "The keymap of a divider that cannot move, beside a locked part, one that fits its content, or one that shows no view.")
 
 (tables:define-table resize-keymap "Keys that go on resizing after C-x {, C-x } or C-x ^.")
 

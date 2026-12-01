@@ -16,12 +16,13 @@
   (check-equal? '() (prompt-elements))
   (check-equal? "" (test-user:element-text (car (test-user:elements (test-user:screen) "minibuffer-prompts")))))
 
-(test "the prompts' part sits at the bottom of the layout, locked"
+(test "the prompts' part is a region at the bottom of the layout, locked, which C-x o enters only while a prompt waits"
   (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
-    (let ([node (layout:view-node (prompt-view))])
-      (check-equal? '(#t 100 content)
-        (map (lambda (name) (document:node-attribute node name #f)) '(locked depth size))))
-    (minibuffer-test/reading:quit! r)))
+    (let* ([view (prompt-view)] [node (layout:region-of view)])
+      (check-equal? '(#t 100 content #t)
+        (map (lambda (name) (document:node-attribute node name #f)) '(locked depth size other-view)))
+      (minibuffer-test/reading:quit! r)
+      (check-equal? #f (document:node-attribute (layout:region-of view) 'other-view #f)))))
 
 (test "nested prompts: only the innermost shows, marked with its depth; it is answered first, and the outer one comes back with its input and point"
   (let ([outer (minibuffer-test/reading:start! (lambda () (minibuffer:read "Outer: ")))])
@@ -112,7 +113,7 @@
     (check-raises cancelled? (minibuffer-test/reading:result r))
     (check-equal? #f (minibuffer-test/reading:prompt))))
 
-(test "C-x o reaches the prompt after the level's views; deleting a view while the prompt waits selects the level's other view"
+(test "C-x o reaches the prompt after the region's views; deleting a view while the prompt waits selects the region's other view"
   (test-user:show! "notes|")
   (set! name (selected-buffer-name))
   (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])

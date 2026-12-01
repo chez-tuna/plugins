@@ -20,8 +20,8 @@
     '(kind-draw-symbol kind-keymap-number kind-adopt-symbol kind-beside-symbol kind-shown-symbol kind-reveal-symbol)
     '("not a procedure" "not a keymap or #f" "not a procedure or #f" "not a procedure or #f" "not a procedure or #f" "not a procedure or #f")))
 
-(test "a container's kind carries its keymap, and a level's none"
-  (check-equal? #f (buffers:kind-keymap (buffers:constructor-kind layout:level)))
+(test "a container's kind carries its keymap, and a region's none"
+  (check-equal? #f (buffers:kind-keymap (buffers:constructor-kind layout:region)))
   (check (eq? layout-test/boxes:box-keys (buffers:kind-keymap (buffers:constructor-kind layout-test/boxes:box)))))
 
 (define (draw-column node children focused draw-child client) (haml (:div.column (map draw-child children))))
@@ -46,13 +46,13 @@
 
 (define (row parts) (apply layout-split:container '((direction . row)) parts))
 
-(test "add-beside! walks out from the view to its level, asking each container's beside clause about the child holding the view; the first to give parts places the part"
+(test "add-beside! walks out from the view to its region, asking each container's beside clause about the child holding the view; the first to give parts places the part"
   (let* ([notes (buffers:make (buffers:free-name "notes") "one\n")]
          [a (views:make notes)] [b (views:make notes)] [c (views:make notes)]
          [atom layout-test/parts:atom] [new (atom (views:make notes))])
     (layout-test/parts:set-parts! (pile '() (layout-split:container '((direction . row)) (atom a) (atom b)) (atom c)))
     (layout:add-beside! a new (layout:direction down) row)
-    (check-equal? (list 'layout:level '() (pile '() (layout-split:container '((direction . row)) (atom a) (atom b)) new (atom c)))
+    (check-equal? (layout-test/parts:screen (pile '() (layout-split:container '((direction . row)) (atom a) (atom b)) new (atom c)))
                   (layout-test/parts:tree))))
 
 (test "when every container declines, add-beside! wraps the view and the part in the container make gives, which takes the view's place in its parent"
@@ -60,8 +60,8 @@
          [c (views:make notes)] [d (views:make notes)] [atom layout-test/parts:atom] [new (atom (views:make notes))])
     (layout-test/parts:set-parts! (pile '() (atom c '(share . 2) '(title . "c")) (atom d)))
     (layout:add-beside! c new (layout:direction left) row)
-    (check-equal? (list 'layout:level '()
-                        (pile '() (layout-split:container '((direction . row) (share . 2)) new (atom c '(title . "c"))) (atom d)))
+    (check-equal? (layout-test/parts:screen
+                    (pile '() (layout-split:container '((direction . row) (share . 2)) new (atom c '(title . "c"))) (atom d)))
                   (layout-test/parts:tree))))
 
 (test "add-beside! checks its arguments and what a beside clause and make return"
@@ -92,6 +92,6 @@
         (column '((weight . 3) (title . "c")) (layout-test/parts:atom a '(share . 1) '(weight . 7)) (layout-test/parts:atom b))
         (layout-test/parts:atom c)))
     (layout:delete-part! (layout:view-node b))
-    (check-equal? (list 'layout:level (list 'layout-split:container (buffers:name notes) (buffers:name notes)))
+    (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (buffers:name notes) (buffers:name notes)))
                   (layout-test/parts:outline))
     (check-equal? '((weight . 3)) (cddr (layout-test/parts:attributes-of a)))))

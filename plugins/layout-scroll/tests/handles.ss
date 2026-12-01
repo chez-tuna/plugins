@@ -17,7 +17,7 @@
 
 (define (set-parts! part)
   (let ([n (document:length (buffers:document layout:buffer))])
-    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum part)))
+    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (layout:region '((other-view . #t)) part))))
   (test-user:settle))
 
 (define (strip . columns) (apply layout-scroll:container '() columns))

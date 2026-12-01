@@ -10,7 +10,7 @@
 
 (define (show! . columns)
   (let ([n (document:length (buffers:document layout:buffer))])
-    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (apply layout-scroll:container '() columns))))
+    (buffers:replace! layout:buffer 1 (- n 1) (document:from-datum (layout:region '((other-view . #t)) (apply layout-scroll:container '() columns)))))
   (layout:select! (car (layout:views)))
   (test-browser:wait-for-applied page))
 

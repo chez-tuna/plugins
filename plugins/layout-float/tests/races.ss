@@ -21,8 +21,9 @@
 (let ([n (document:length (buffers:document layout:buffer))])
   (buffers:replace! layout:buffer 1 (- n 1)
     (document:from-datum
-      (layout-scroll:container '() (atom (views:make notes)) (atom (views:make notes))
-        (layout-float:container '() (atom (views:make notes)))))))
+      (layout:region '((other-view . #t))
+        (layout-scroll:container '() (atom (views:make notes)) (atom (views:make notes))
+          (layout-float:container '() (atom (views:make notes))))))))
 (test-user:settle)
 
 (define (atom-ids d)

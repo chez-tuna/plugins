@@ -71,8 +71,7 @@
 (define (whole? d)
   (or (and (vector? d) (eq? (vector-ref d 0) 'views:view) (fixnum? (cdr (assq 'view (vector-ref d 1)))))
       (and (pair? d) (pair? (cddr d)) (for-all whole? (cddr d))
-           (or (not (eq? (car d) 'layout:level))
-               (and (null? (cdddr d)) (not (and (pair? (caddr d)) (eq? (car (caddr d)) 'layout:level))))))))
+           (or (not (eq? (car d) 'layout:region)) (null? (cdddr d))))))
 
 (define (ids-once? ids) (or (null? ids) (and (not (memv (car ids) (cdr ids))) (ids-once? (cdr ids)))))
 
@@ -146,12 +145,12 @@
             [(1) (layout-tabs:wrap-in-tabs)]
             [(2) (layout-scroll:wrap-in-strip)]
             [else (layout-float:wrap-in-float)])]
-    [(12) (layout:wrap-in-level)]
+    [(12) (layout:wrap-in-region)]
     [(13) (case (mod k 4)
             [(0) (layout:zoom (if (even? (div k 4)) #f '(4)))]
             [(1) (when (pair? (layout:other-views)) (layout:other-view 1))]
-            [(2) ((layout-split:display-at-side (layout:direction left) 50 '(columns 20)) side)]
-            [else (let ([v (layout:find-view side)]) (when v (layout:delete-part! (layout:view-node v))))])]
+            [(2) ((layout-split:display-at-side (layout:direction left) 50 '(columns 20) '((unsplittable . #t))) side)]
+            [else (let ([v (layout:find-view side)]) (when v (delete! (layout:view-node v))))])]
     [(14) (layout:screen (test-user:client))]
     [(15) (layout:part-mode-leave) (layout:part-mode)]
     [(16) (layout-split:split-below #f)]
