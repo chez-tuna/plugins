@@ -47,9 +47,12 @@
 (define (asked) (cons (shown) (replace-test:asked)))
 
 ;; Once a file's session ends, the driver reads the next files in its
-;; own task, which a key's press does not wait for.
+;; own task, which a key's press does not wait for. Answers typed ahead
+;; are woken by the file's first question and continue only in the next
+;; batch, so the question is read after they have run.
 (define (asked-in! name)
   (test-runner:wait-until (lambda () (and (replace-test:session) (string=? name (shown)))))
+  (test-user:settle)
   (asked))
 
 (define (prompt-for from to) (string-append "Query replacing " from " with " to ": (? for help) "))

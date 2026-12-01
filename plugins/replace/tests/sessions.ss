@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (keys) (buffers) (views) (layout) (web) (editing) (undo)
-        (jump-history) (search) (isearch) (replace) (isearch-test) (replace-test))
+        (jump-history) (minibuffer) (search) (isearch) (replace) (isearch-test) (replace-test) (minibuffer-test screen))
 
 (define asked replace-test:asked)
 
@@ -8,8 +8,6 @@
 (define (at! p) (views:set-point! (isearch-test:view) p))
 
 (define (prompt-for from to) (string-append "Query replacing " from " with " to ": (? for help) "))
-
-(define (starts-with? prefix s) (and (>= (string-length s) (string-length prefix)) (string=? prefix (substring s 0 (string-length prefix)))))
 
 (buffers:define-layer locked (read-only) (sticky before))
 
@@ -31,7 +29,7 @@
         (replace-test:replace! "M-%" "x" "y")
         (test-user:press! "!")
         (check-equal? '(#f "y1 x2 y3\n") (list (replace-test:session) (text)))
-        (check (starts-with? "Replaced 1 occurrence (skipped 1" (car (isearch-test:take-said!))))))))
+        (check-equal? '("Replaced 1 occurrence (skipped 1 read-only)") (isearch-test:take-said!))))))
 
 (test "a match touching an atom's text is passed over and counted"
   (let ([a (buffers:make "atoms" (buffers:text '() "foo " (chip '()) " foo\n"))])
@@ -40,13 +38,13 @@
     (replace-test:replace! "M-%" "foo" "bar")
     (test-user:press! "!")
     (check-equal? "bar foo bar\n" (text))
-    (check (starts-with? "Replaced 2 occurrences (skipped 1" (car (isearch-test:take-said!))))))
+    (check-equal? '("Replaced 2 occurrences (skipped 1 in atoms)") (isearch-test:take-said!))))
 
 (test "C-r pauses the session so keys edit as usual, and C-M-c goes on from the current match; C-w deletes the match first"
   (isearch-test:show! "p" "x1 x2 x3\n")
   (replace-test:replace! "M-%" "x" "y")
   (test-user:press! "C-r")
-  (check-equal? "Editing; C-M-c goes on with the replace" (keys:prompt (test-user:client)))
+  (check-equal? '(1 "Editing; C-M-c goes on with the replace") (list (isearch-test:point) (keys:prompt (test-user:client))))
   (test-user:press! "C-e Z")
   (check-equal? "x1 x2 x3Z\n" (text))
   (test-user:press! "C-M-c")
@@ -157,8 +155,92 @@
 
 (test "replace-string and replace-regexp replace every match from point without asking"
   (isearch-test:show! "rs" "one one\n")
-  (views:with-view (isearch-test:view) (replace:replace-string "one" "two"))
+  (views:with-view (isearch-test:view) (replace:replace-string "one" "two" #f))
   (check-equal? '("two two\n" ("Replaced 2 occurrences")) (list (text) (isearch-test:take-said!)))
   (isearch-test:show! "rr" "a1 b22\n")
-  (views:with-view (isearch-test:view) (replace:replace-regexp "[0-9]+" "<\\&>"))
+  (views:with-view (isearch-test:view) (replace:replace-regexp "[0-9]+" "<\\&>" #f))
   (check-equal? '("a<1> b<22>\n" ("Replaced 2 occurrences")) (list (text) (isearch-test:take-said!))))
+
+(test "M-% in a buffer that refuses text at point refuses before reading"
+  (let ([b (isearch-test:show! "refusing" "x1 x2\n")])
+    (buffers:set-read-only! b #t)
+    (check (pair? (test-runner:reports-during (lambda () (test-user:press! "M-%")))))
+    (check-equal? #f (minibuffer:current-prompt))
+    (buffers:set-read-only! b #f)
+    (buffers:add-span! (buffers:layer b locked) 1 3 'locked)
+    (check (pair? (test-runner:reports-during (lambda () (test-user:press! "M-%")))))
+    (check-equal? #f (minibuffer:current-prompt))))
+
+(test "M-% from a backward search replaces forward from the current match's start, and its prompt names the search's style"
+  (isearch-test:show! "b" "foo x foo y foo\n")
+  (at! 16)
+  (test-user:press! "C-r f o o C-r M-%")
+  (check-equal? "Query replace foo with: " (minibuffer-test/screen:question))
+  (test-user:type! "bar")
+  (test-user:press! "RET")
+  (check-equal? (list 10 (prompt-for "foo" "bar") "foo") (asked))
+  (test-user:press! "q")
+  (at! 1)
+  (test-user:press! "M-s w f o o M-%")
+  (check-equal? "Query replace word foo with: " (minibuffer-test/screen:question))
+  (check (isearch-test:cancelling! "C-g"))
+  (at! 16)
+  (test-user:press! "C-r f o o M-- M-%")
+  (check-equal? "Query replace backward foo with: " (minibuffer-test/screen:question))
+  (test-user:type! "bar")
+  (test-user:press! "RET")
+  (check-equal? (list 13 "Query replacing backward foo with bar: (? for help) " "foo") (asked))
+  (test-user:press! "q")
+  (isearch-test:take-said!))
+
+(test "M-% from a search refuses as M-% does, a read-only buffer or text at point that refuses, and the search goes on"
+  (let ([b (isearch-test:show! "bro" "foo bar\n")])
+    (test-user:press! "C-s f o o")
+    (buffers:set-read-only! b #t)
+    (check (pair? (test-runner:reports-during (lambda () (test-user:press! "M-%")))))
+    (check-equal? '(#f #t) (list (minibuffer:current-prompt) (isearch:search? (isearch:current (test-user:client)))))
+    (test-user:press! "RET")
+    (buffers:set-read-only! b #f)
+    (buffers:add-span! (buffers:layer b locked) 3 6 'locked)
+    (at! 1)
+    (test-user:press! "C-s f o o")
+    (check (pair? (test-runner:reports-during (lambda () (test-user:press! "M-%")))))
+    (check-equal? '(#f #t) (list (minibuffer:current-prompt) (isearch:search? (isearch:current (test-user:client)))))
+    (test-user:press! "RET")))
+
+(test "a match in a fold opens the fold while it is asked about; ! opens none; with isearch:search-folds off matches in folds are passed over and counted"
+  (isearch-test:show! "f" "x one\ny one\nz one\n")
+  (let ([v (isearch-test:view)])
+    (views:fold! v 7 12)
+    (replace-test:replace! "M-%" "one" "two")
+    (test-user:press! "n")
+    (check-equal? (list (list 12 (prompt-for "one" "two") "one") '()) (list (asked) (views:folds-at v 9)))
+    (test-user:press! "n")
+    (check-equal? (list (list 18 (prompt-for "one" "two") "one") '((7 . 12))) (list (asked) (views:folds-at v 9)))
+    (test-user:press! "q")
+    (at! 1)
+    (replace-test:replace! "M-%" "one" "two")
+    (test-user:press! "n q")
+    (check-equal? '() (views:folds-at v 9))
+    (views:fold! v 7 12)
+    (at! 1)
+    (replace-test:replace! "M-%" "one" "two")
+    (test-user:press! "!")
+    (check-equal? '("x two\ny two\nz two\n" ((7 . 12))) (list (text) (views:folds-at v 9)))
+    (at! 1)
+    (isearch-test:take-said!)
+    (isearch-test:with-setting isearch:search-folds #f
+      (lambda ()
+        (replace-test:replace! "M-%" "two" "one")
+        (test-user:press! "!")))
+    (check-equal? '("x one\ny two\nz one\n" ("Replaced 2 occurrences (skipped 1 in folds)")) (list (text) (isearch-test:take-said!)))))
+
+(test "M-% from a search with M-s i off passes over the matches in folds and counts them"
+  (isearch-test:show! "folds-off" "x one\ny one\nz one\n")
+  (views:fold! (isearch-test:view) 7 12)
+  (test-user:press! "C-s o n e M-s i M-%")
+  (test-user:type! "two")
+  (test-user:press! "RET")
+  (isearch-test:take-said!)
+  (test-user:press! "!")
+  (check-equal? '("x two\ny one\nz two\n" ("Replaced 2 occurrences (skipped 1 in folds)")) (list (text) (isearch-test:take-said!))))

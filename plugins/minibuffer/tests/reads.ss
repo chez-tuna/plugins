@@ -134,7 +134,7 @@
     (check-equal? '("beginning of history") (minibuffer-test/screen:report-messages (lambda () (test-user:press! "M-p"))))
     (minibuffer-test/reading:quit! r)))
 
-(test "read-entry's own entries come before the history under M-p and are never saved; one recalled as it was is given by position"
+(test "read-entry's own entries come before the history under M-p and are never saved; one recalled as it was is given by position, and the one the input was last recalled from, edited or not"
   (saved:set! minibuffer:history '("hi"))
   (let ([r (minibuffer-test/reading:start! (lambda () (call-with-values (lambda () (minibuffer:read-entry "Pick: " minibuffer:history '("one" "two"))) list)))])
     (test-user:press! "M-p M-p")
@@ -142,18 +142,18 @@
     (test-user:press! "M-p")
     (check-equal? "hi" (minibuffer-test/reading:input))
     (test-user:press! "M-n RET")
-    (check-equal? '("two" 1) (minibuffer-test/reading:result r))
+    (check-equal? '("two" 1 1) (minibuffer-test/reading:result r))
     (check-equal? '("hi") (minibuffer:history)))
   (let ([r (minibuffer-test/reading:start! (lambda () (call-with-values (lambda () (minibuffer:read-entry "Pick: " minibuffer:history '("one" "two"))) list)))])
     (test-user:type! "two")
     (test-user:press! "RET")
-    (check-equal? '("two" #f) (minibuffer-test/reading:result r))
+    (check-equal? '("two" #f #f) (minibuffer-test/reading:result r))
     (check-equal? "two" (car (minibuffer:history))))
   (let ([r (minibuffer-test/reading:start! (lambda () (call-with-values (lambda () (minibuffer:read-entry "Pick: " minibuffer:history '("one" "two"))) list)))])
     (test-user:press! "M-p")
     (test-user:type! "x")
     (test-user:press! "RET")
-    (check-equal? '("onex" #f) (minibuffer-test/reading:result r))))
+    (check-equal? '("onex" #f 0) (minibuffer-test/reading:result r))))
 
 (test "exit! on a prompt that has ended raises"
   (let* ([p #f]
@@ -276,3 +276,17 @@
   (test-user:press-together! "RET C-c n")
   (test-runner:wait-until (lambda () (= 2 (length order))))
   (check-equal? '("ab" noted) (reverse order)))
+
+(test "set-question! changes a reading prompt's question, keeping its input and the cursor; prompt-question gives it"
+  (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
+    (test-user:type! "abc")
+    (test-user:press! "C-b")
+    (let ([p (minibuffer-test/reading:prompt)])
+      (check-equal? "Name: " (minibuffer:prompt-question p))
+      (minibuffer:set-question! p "3 Name: ")
+      (test-user:settle)
+      (check-equal? '("3 Name: " "3 Name: " "abc" 2)
+                    (list (minibuffer:prompt-question p) (minibuffer-test/screen:question) (minibuffer-test/reading:input) (point-in-input))))
+    (test-user:type! "x")
+    (test-user:press! "RET")
+    (check-equal? "abxc" (minibuffer-test/reading:result r))))

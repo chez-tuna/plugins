@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (keys) (views) (editing) (search) (isearch) (isearch-test))
+(import (tuna) (test) (test-user) (saved) (keys) (views) (editing) (minibuffer) (search) (isearch) (isearch-test) (minibuffer-test screen))
 
 (define here isearch-test:here)
 
@@ -75,3 +75,54 @@
   (check-equal? '(16 12) (map views:cursor-point (views:cursors (isearch-test:view))))
   (views:remove-cursor! (isearch-test:view) (cadr (views:cursors (isearch-test:view))))
   (reset!))
+
+(test "a failing search whose case rule is exact says case-sensitive"
+  (isearch-test:show! "cs" "Foo foo\n")
+  (test-user:press! "C-s F o o f")
+  (check-equal? '(4 "Failing case-sensitive I-search: Foo{f}" "Foo") (here))
+  (check (isearch-test:cancelling! "C-g C-g"))
+  (test-user:press! "C-s f o o f")
+  (check-equal? '(4 "Failing I-search: foo{f}" "Foo") (here))
+  (check (isearch-test:cancelling! "C-g C-g")))
+
+(test "a paste is added as a yank: downcased while the search folds case, and quoted in a regexp search"
+  (isearch-test:show! "pa" "axb foo a.b Foo\n")
+  (test-user:press! "C-s")
+  (keys:run-as-input (test-user:client) editing:paste "Foo")
+  (test-user:settle)
+  (check-equal? '(8 "I-search: foo" "foo") (here))
+  (test-user:press! "RET")
+  (reset!)
+  (test-user:press! "C-M-s")
+  (keys:run-as-input (test-user:client) editing:paste "a.b")
+  (test-user:settle)
+  (check-equal? '(12 "Regexp I-search: a\\.b" "a.b") (here))
+  (test-user:press! "RET"))
+
+(test "M-p opens M-e's prompt with the newest past search, and M-p and M-n there step through the history; RET searches"
+  (saved:set! search:history '("bar" "foo"))
+  (isearch-test:show! "mp" "foo bar foo baz\n")
+  (test-user:press! "C-s M-p")
+  (check-equal? '("bar" "I-search: ") (list (minibuffer:input (minibuffer:current-prompt)) (minibuffer-test/screen:question)))
+  (test-user:press! "M-p")
+  (check-equal? "foo" (minibuffer:input (minibuffer:current-prompt)))
+  (test-user:press! "M-n")
+  (check-equal? "bar" (minibuffer:input (minibuffer:current-prompt)))
+  (test-user:press! "RET")
+  (check-equal? '(8 "I-search: bar" "bar") (here))
+  (test-user:press! "RET"))
+
+(test "a click ends the search at the match, as a key the keymap does not bind does, and then runs"
+  (isearch-test:show! "cl" "foo bar foo baz\n")
+  (test-user:press! "C-s b a r")
+  (test-user:click! (isearch-test:view) 13)
+  (check-equal? '(13 #f #f) (here)))
+
+(test "C-s with an active region keeps it active, following point to each match and after the search ends"
+  (isearch-test:show! "rg" "foo bar baz\n")
+  (views:set-mark! (isearch-test:view) 1)
+  (views:set-point! (isearch-test:view) 3)
+  (test-user:press! "C-s b a z")
+  (check-equal? '(12 1) (list (isearch-test:point) (views:mark (isearch-test:view))))
+  (test-user:press! "RET")
+  (check-equal? '(12 1) (list (isearch-test:point) (views:mark (isearch-test:view)))))

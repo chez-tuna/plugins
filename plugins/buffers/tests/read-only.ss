@@ -70,3 +70,12 @@
     (check-equal? '(buffers:set-read-only! "not on the main thread") (buffers-test:on-thread (lambda () (buffers:set-read-only! b #t))))
     (buffers:kill! b)
     (check-raises (test-runner:raised-with 'buffers:set-read-only! "not a live buffer") (buffers:set-read-only! b #t))))
+
+(test "check-takes-text raises, under the caller's name, the refusal text put in a range would meet, and edits nothing"
+  (let ([b (buffers-test:fresh "abc def\n")])
+    (buffers:check-takes-text 'user:command b 1 1)
+    (buffers:add-span! (buffers:layer b kept) 5 8 'kept)
+    (check-raises (lambda (c) (and (buffers:refused? c) (eq? 'user:command (condition-who c)))) (buffers:check-takes-text 'user:command b 6 6))
+    (buffers:set-read-only! b #t)
+    (check-raises (buffers-test:raised-with? 'user:command (read-only-of b) '()) (buffers:check-takes-text 'user:command b 1 1))
+    (check-equal? '(0 "abc def\n") (list (buffers:version b) (text b)))))

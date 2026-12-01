@@ -49,14 +49,14 @@
 (define-record-type %state
   (sealed #t)
   (fields text style case spaces filter folds? partial? direction match success? wrapped? overwrapped? error matched-length
-          (mutable query)))
+          pending? (mutable query)))
 
 (define-record-type (%search %new-search search?)
   (sealed #t)
   (fields view client origin folds-filter (mutable states) (mutable scan) (mutable scan-bounds) (mutable highlights)
           (mutable end-keymap)
-          (mutable reading?) (mutable opened) (mutable timer) (mutable note) (mutable ring-index) (mutable yanked?)
-          (mutable ended?)))
+          (mutable reading?) folds (mutable timer) (mutable note) (mutable ring-index) (mutable yanked?)
+          (mutable yank-end) (mutable barrier) (mutable ended?)))
 
 (define %searches (make-weak-eq-hashtable))
 
@@ -72,9 +72,10 @@
 (define (search-view s) (%check 'isearch:search-view s) (%search-view s))
 (define (search-client s) (%check 'isearch:search-client s) (%search-client s))
 (define (search-direction s) (%check 'isearch:search-direction s) (%state-direction (%top s)))
-(define (search-match s) (%check 'isearch:search-match s) (%state-match (%top s)))
+(define (search-match s) (%check 'isearch:search-match s) (%current-match (%top s)))
 (define (search-origin s) (%check 'isearch:search-origin s) (buffers:anchor-position (%search-origin s)))
 (define (search-scan s) (%check 'isearch:search-scan s) (%search-scan s))
+(define (search-folds? s) (%check 'isearch:search-folds? s) (%state-folds? (%top s)))
 
 (define (%buffer s) (views:buffer (%search-view s)))
 
@@ -86,9 +87,11 @@
         (%state-query-set! state q)
         q)))
 
+(define (%state-query-with state filter)
+  (search:make-query (%state-text state) (%state-style state) (%state-case state) (%state-spaces state) filter))
+
 (define (%whole-query s state)
-  (search:make-query (%state-text state) (%state-style state) (%state-case state) (%state-spaces state)
-                     (if (%state-folds? state) (%state-filter state) (%search-folds-filter s))))
+  (%state-query-with state (if (%state-folds? state) (%state-filter state) (%search-folds-filter s))))
 
 ;; Made once per search, with the given query's own filter, so every
 ;; state's query has the same filter and its scan stays.
@@ -102,16 +105,63 @@
 (define (%hidden? view start end)
   (exists (lambda (f) (and (< start (cdr f)) (<= end (cdr f)))) (views:folds-at view start)))
 
+(define (match-hidden? view start end)
+  (unless (views:view? view) (assertion-violation 'isearch:match-hidden? "not a view" view))
+  (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end)) (assertion-violation 'isearch:match-hidden? "not a range" start end))
+  (%hidden? view start end))
+
+(define-record-type (%fold-opener %make-fold-opener fold-opener?)
+  (sealed #t)
+  (fields view (mutable opened)))
+
+(define (make-fold-opener view)
+  (unless (views:view? view) (assertion-violation 'isearch:make-fold-opener "not a view" view))
+  (%make-fold-opener view '()))
+
+(define (%check-opener who o m)
+  (unless (fold-opener? o) (assertion-violation who "not a fold opener" o))
+  (unless (or (not m) (search:match? m)) (assertion-violation who "neither a match nor #f" m)))
+
+(define (fold-opener-show! o m)
+  (%check-opener 'isearch:fold-opener-show! o m)
+  (let-values ([(kept closed) (partition (lambda (f) (and m (<= (car f) (search:match-start m) (cdr f))))
+                                         (%fold-opener-opened o))])
+    (let ([v (%fold-opener-view o)])
+      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) closed)
+      (%fold-opener-opened-set! o (if m
+                                     (let ([folds (views:folds-at v (search:match-start m))])
+                                       (unless (null? folds) (views:unfold! v (search:match-start m)))
+                                       (append kept folds))
+                                     '())))))
+
+;; views:reveal! rather than unfold!, so a fold's maker records it open,
+;; as Emacs's isearch-open-invisible tells an overlay's owner.
+(define (fold-opener-finish! o m)
+  (%check-opener 'isearch:fold-opener-finish! o m)
+  (let ([v (%fold-opener-view o)] [opened (%fold-opener-opened o)])
+    (%fold-opener-opened-set! o '())
+    (unless (null? opened)
+      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) opened)
+      (when m (views:reveal! v (search:match-start m) (search:match-end m))))))
+
+;; Folds are a view's and a query knows no view, so the search's rule for
+;; them is isearch:search-folds?, which each user of the query applies.
 (define (search-query s)
   (%check 'isearch:search-query s)
-  (%whole-query s (%top s)))
+  (let ([state (%top s)]) (%state-query-with state (%state-filter state))))
 
 (define (%last-success s)
-  (let loop ([states (%search-states s)])
-    (cond
-      [(null? states) #f]
-      [(%state-success? (car states)) (car states)]
-      [else (loop (cdr states))])))
+  (find (lambda (state) (and (%state-success? state) (not (%state-error state)))) (%search-states s)))
+
+;; As Emacs's isearch-fail-pos: after a repeat fails, all of the text
+;; fails, since the last state that matched has the same text.
+(define (%fail-position s text)
+  (let* ([last (%last-success s)] [good (if last (%state-text last) "")] [n (string-length good)])
+    (if (and (< n (string-length text)) (string=? good (substring text 0 n))) n 0)))
+
+(define (%folds-case? s state)
+  (guard (c [(search:pattern-error? c) (not (eq? (%state-case state) (search:case exact)))])
+    (search:query-caseless? (%query-of s state) (%buffer s))))
 
 (define (%count-text s state)
   (let ([scan (%search-scan s)] [m (%state-match state)])
@@ -120,22 +170,27 @@
           (format "~a/~a " (if i (+ i 1) "?") (if (search:scan-done? scan) (search:scan-count scan) "?")))
         "")))
 
+(define (%head s state word)
+  (let* ([failing? (not (or (%state-success? state) (string=? (%state-text state) "")))]
+         [words (filter (lambda (w) (not (string=? w "")))
+                        (list (if failing? "failing" "")
+                              (if (%state-pending? state) "pending" "")
+                              (cond [(%state-overwrapped? state) "overwrapped"] [(%state-wrapped? state) "wrapped"] [else ""])
+                              (if (and failing? (not (%folds-case? s state))) "case-sensitive" "")
+                              (string-downcase (search:style-description (%state-style state)))
+                              word
+                              (if (eq? (%state-direction state) 'backward) "backward" "")))]
+         [head (apply string-append (map (lambda (w) (string-append w " ")) words))])
+    (string-append (if (lazy-count) (%count-text s state) "")
+                   (string (char-upcase (string-ref head 0))) (substring head 1 (- (string-length head) 1)) ": ")))
+
 (define (prompt s)
   (%check 'isearch:prompt s)
   (let* ([state (%top s)] [text (%state-text state)]
-         [description (search:style-description (%state-style state))]
-         [words (filter (lambda (w) (not (string=? w "")))
-                        (list (if (or (%state-success? state) (string=? text "")) "" "failing")
-                              (cond [(%state-overwrapped? state) "overwrapped"] [(%state-wrapped? state) "wrapped"] [else ""])
-                              (string-downcase description)
-                              "I-search"
-                              (if (eq? (%state-direction state) 'backward) "backward" "")))]
-         [head (apply string-append (map (lambda (w) (string-append w " ")) words))]
-         [head (string-append (string (char-upcase (string-ref head 0))) (substring head 1 (- (string-length head) 1)) ": ")]
          [matched (min (%state-matched-length state) (string-length text))]
          [error (%state-error state)])
     (append
-      (list (string-append (if (lazy-count) (%count-text s state) "") head))
+      (list (%head s state "I-search"))
       (if (> matched 0) (list (cons #f (substring text 0 matched))) '())
       (if (< matched (string-length text))
           (list (cons fail (substring text matched (string-length text))))
@@ -157,6 +212,8 @@
               [(cancelled? c) (values #f #f)])
       (values (search:find (%buffer s) (%query-of s state) (max start (min end position)) direction start end start end) #f))))
 
+;; Pending is never carried to a new state: it names only the state its
+;; key made, as Emacs's isearch-adjusted lasts until the next key.
 (define (%with state . fields)
   (let* ([get (lambda (key default) (let ([p (memq key fields)]) (if p (cadr p) default)))]
          [text (get 'text (%state-text state))] [style (get 'style (%state-style state))] [rule (get 'case (%state-case state))]
@@ -166,7 +223,7 @@
                  (get 'direction (%state-direction state)) (get 'match (%state-match state))
                  (get 'success? (%state-success? state)) (get 'wrapped? (%state-wrapped? state))
                  (get 'overwrapped? (%state-overwrapped? state)) (get 'error (%state-error state))
-                 (get 'matched-length (%state-matched-length state))
+                 (get 'matched-length (%state-matched-length state)) (get 'pending? #f)
                  (and (string=? text (%state-text state)) (eq? style (%state-style state)) (eq? rule (%state-case state))
                       (eq? spaces (%state-spaces state)) (eq? folds? (%state-folds? state)) (eq? partial? (%state-partial? state))
                       (%state-query state)))))
@@ -181,35 +238,19 @@
                       'overwrapped? (and (%state-wrapped? state)
                                          (let ([o (search-origin s)])
                                            (if (eq? direction 'forward) (>= (search:match-start m) o) (<= (search:match-end m) o)))))]
-            [else (%with state 'success? #f 'error error
-                         'matched-length (let ([last (%last-success s)]) (if last (%state-matched-length last) 0)))])))))
+            ;; As Emacs's isearch-search, a pattern that does not compile
+            ;; runs no search, so it neither succeeds nor fails.
+            [error (%with state 'error error 'matched-length (%fail-position s (%state-text state)))]
+            [else (%with state 'success? #f 'error #f 'matched-length (%fail-position s (%state-text state)))])))))
 
+;; A state whose pattern does not compile keeps the last match, and point
+;; waits at its start, where the next search starts.
 (define (%point-of state)
   (let ([m (%state-match state)])
     (cond
       [(not m) #f]
-      [(eq? (%state-direction state) 'forward) (search:match-end m)]
-      [else (search:match-start m)])))
-
-(define (%show-match! s m)
-  (let-values ([(kept closed) (partition (lambda (f) (and m (<= (car f) (search:match-start m) (cdr f))))
-                                         (%search-opened s))])
-    (let ([v (%search-view s)])
-      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) closed)
-      (%search-opened-set! s (if m
-                                 (let ([folds (views:folds-at v (search:match-start m))])
-                                   (unless (null? folds) (views:unfold! v (search:match-start m)))
-                                   (append kept folds))
-                                 '())))))
-
-;; Folds a search opened stay open once it ends at a match inside them,
-;; as Emacs's isearch-open-invisible does, and their makers are told.
-(define (%reveal-match! s m)
-  (let ([v (%search-view s)] [opened (%search-opened s)])
-    (%search-opened-set! s '())
-    (unless (null? opened)
-      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) opened)
-      (when m (views:reveal! v (search:match-start m) (search:match-end m))))))
+      [(or (%state-error state) (eq? (%state-direction state) 'backward)) (search:match-start m)]
+      [else (search:match-end m)])))
 
 (define (%push! s state)
   (%search-states-set! s (cons state (%search-states s)))
@@ -225,7 +266,7 @@
   (let ([state (%top s)])
     (let ([p (%point-of state)])
       (when p (views:set-point! (%search-view s) p)))
-    (%show-match! s (%state-match state))
+    (fold-opener-show! (%search-folds s) (%state-match state))
     (%rescan! s)
     (updated s)))
 
@@ -260,8 +301,12 @@
 
 ;; A failing state keeps the last match, which stays drawn, as Emacs keeps
 ;; the part of the text that matched highlighted.
+;; A pattern that does not compile has no current match, as in Emacs,
+;; though its state keeps the last one for the next search to start at.
+(define (%current-match state) (and (not (%state-error state)) (%state-match state)))
+
 (define (%set-current! s)
-  (let ([m (%state-match (%top s))])
+  (let ([m (%current-match (%top s))])
     (for-each (lambda (h) (search:set-current! h m faces:match)) (%search-highlights s))))
 
 ;; A scan stands while the new state's query has its matches, as after a
@@ -316,12 +361,11 @@
     (if cancelled?
         (begin
           (views:set-point! view origin)
-          (%show-match! s #f))
+          (fold-opener-show! (%search-folds s) #f))
         (begin
-          (let ([last (or success state)])
-            (unless (string=? (%state-text last) "")
-              (search:add-to-history! (%whole-query s last))))
-          (%reveal-match! s (and success (%state-match success)))
+          (unless (string=? (%state-text state) "")
+            (search:add-to-history! (%whole-query s state)))
+          (fold-opener-finish! (%search-folds s) (and success (%state-match success)))
           (unless (= (views:point view) origin)
             (jump-history:push! (%buffer s) origin))))
     (%end-highlights! s)
@@ -340,8 +384,8 @@
                          (list (make-%state (search:query-text query) (search:query-style query) (search:query-case query)
                                             (search:query-spaces query) (search:query-filter query) (search-folds)
                                             (search:query-partial? query)
-                                            direction #f #t #f #f #f 0 #f))
-                         #f #f '() #f #f '() #f #f #f #f #f)])
+                                            direction #f #t #f #f #f 0 #f #f))
+                         #f #f '() #f #f (make-fold-opener view) #f #f #f #f #f point #f)])
     (let ([old (current client)]) (when old (%finish! old #f)))
     (%clear-lingering! view)
     (%search-highlights-set! s (list (search:highlight! view client #f)))
@@ -404,70 +448,131 @@
   (let-values ([(a z) (syntax:symbol-bounds (views:buffer view) (views:point view))])
     (and a (< a z) (cons a z))))
 
+;; The symbol's text is added as a yank, as Emacs's
+;; isearch-forward-symbol-at-point adds it, so a capital in it does not
+;; make the search exact.
 (commands:define-command (forward-symbol-at-point [n (and (commands:prefix-argument) (commands:prefix-number))])
   "Starts a symbol search forward for the symbol at point, from its start; with a count n, goes n matches on, backward for a negative n."
-  (let* ([view (views:current)] [bounds (%symbol-at view)])
-    (unless bounds (error 'isearch:forward-symbol-at-point "No symbol at point"))
-    (views:set-point! view (car bounds))
-    (let ([s (start! view (web:current-client)
-                     (search:make-query (buffers:text-between (buffers:document (views:buffer view)) (car bounds) (cdr bounds)) search:symbol)
-                     (search:direction forward))])
-      (cond
-        [(not n) (void)]
-        [(< n 0) (%repeat! s (search:direction backward) (- n))]
-        [else (%repeat! s (search:direction forward) n)]))))
+  (let* ([view (views:current)] [bounds (%symbol-at view)] [s (%start search:symbol (search:direction forward))])
+    (cond
+      [bounds
+       (views:set-point! view (car bounds))
+       (%yank! s (buffers:text-between (buffers:document (views:buffer view)) (car bounds) (cdr bounds)))
+       (when n (%repeat-toward! s (search:direction forward) n #t))]
+      [else (%push! s (%with (%top s) 'error "No symbol at point"))])))
 
 (commands:define-command (forward-thing-at-point)
   "Starts a search forward for the active region's text, deactivating the region, or else the symbol at point."
   (let* ([view (views:current)] [mark (views:mark view)] [point (views:point view)]
+         [s (%start search:literal (search:direction forward))]
          [bounds (if (and mark (not (= mark point)))
                      (begin (views:set-mark! view #f) (cons (min mark point) (max mark point)))
                      (%symbol-at view))])
-    (unless bounds (error 'isearch:forward-thing-at-point "No thing at point"))
-    (views:set-point! view (car bounds))
-    (start! view (web:current-client)
-            (search:make-query (buffers:text-between (buffers:document (views:buffer view)) (car bounds) (cdr bounds)))
-            (search:direction forward))))
+    (cond
+      [bounds
+       (views:set-point! view (car bounds))
+       (%yank! s (buffers:text-between (buffers:document (views:buffer view)) (car bounds) (cdr bounds)))]
+      [else (%push! s (%with (%top s) 'error "No thing at point"))])))
 
-;; Under the smart case rule, text added from the buffer is downcased, so
-;; it adds no capital that would make the search exact.
-(define (%downcased s text)
-  (if (eq? (%state-case (%top s)) (search:case smart)) (string-downcase text) text))
+;; Every text a search takes from elsewhere is added as Emacs's
+;; isearch-yank-string adds it: downcased while the search folds case, so
+;; it adds no capital that would make the search exact, and quoted in a
+;; regexp search, since it is text to find.
+(define (%yank! s text)
+  (let* ([state (%top s)] [text (if (%folds-case? s state) (string-downcase text) text)])
+    (%add! s (if (eq? (%state-style state) search:regexp) (search:regexp-quote text) text) #t #f)))
 
 ;; Adding to a failing search searches again only for a regexp, which
 ;; added characters can make match; a longer literal, word or symbol text
-;; cannot.
-(define (%add! s added)
+;; cannot. In a backward search the match keeps its start when it can,
+;; though only a yank may then end past the origin, as in Emacs.
+;; FALLBACK, a position or #f, is where the search goes back to for a
+;; character that loosens a regexp.
+(define (%add! s added yank? fallback)
   (let* ([state (%top s)] [text (string-append (%state-text state) added)]
          [new (%with state 'text text 'partial? #t)])
     (%search-yanked?-set! s #f)
     (if (and (not (%state-success? state)) (not (string=? (%state-text state) "")) (not (eq? (%state-style state) search:regexp)))
-        (%push! s (%with new 'error #f))
+        (%push! s (%with new 'error #f 'matched-length (%fail-position s text)))
         (let* ([m (%state-match state)]
                [origin (search-origin s)]
                [position (if m (search:match-start m) (views:point (%search-view s)))]
-               [stay (and m (eq? (%state-direction state) 'backward)
+               [stay (and m (not fallback) (eq? (%state-direction state) 'backward)
                           (let-values ([(here error) (%find s new (search:match-start m) (search:direction forward))])
-                            (and here (= (search:match-start here) (search:match-start m)) (<= (search:match-end here) origin) here)))])
-          (%push! s (if stay
-                        (%with new 'match stay 'success? #t 'error #f 'matched-length (string-length text))
-                        (%searched s new (if (eq? (%state-direction state) 'backward)
-                                             (if m (min origin (search:match-end m)) position)
-                                             position))))))))
+                            (and here (= (search:match-start here) (search:match-start m)) (or yank? (<= (search:match-end here) origin))
+                                 here)))])
+          (%push! s (cond
+                      [stay (%with new 'match stay 'success? #t 'error #f 'matched-length (string-length text))]
+                      [fallback (%with (%searched s new fallback) 'pending? #t)]
+                      [else (%searched s new (if (eq? (%state-direction state) 'backward)
+                                                 (if m (min origin (search:match-end m)) position)
+                                                 position))]))))))
 
-(define (%add-repeated! s text n) (%add! s (apply string-append (make-list (max n 0) text))))
+(define (%escaped-at-end? text)
+  (let loop ([i (string-length text)] [odd? #f])
+    (if (and (> i 0) (char=? (string-ref text (- i 1)) #\\))
+        (loop (- i 1) (not odd?))
+        odd?)))
+
+(define (%other-end s state)
+  (let ([m (%state-match state)])
+    (cond
+      [(not m) (%search-barrier s)]
+      [(eq? (%state-direction state) 'forward) (search:match-start m)]
+      [else (search:match-end m)])))
+
+;; As Emacs's isearch-fallback, in PCRE2's syntax: an unescaped * or ?
+;; goes back past the states that end in a postfix operator or hold an
+;; error, to the match before the last term, so the looser pattern can
+;; match before the current match; a } that closes a {...} also goes back
+;; past the states typed inside the braces, which PCRE2 reads as text
+;; where Emacs's \{ is an error; | goes back to where the last search key
+;; started, its barrier. Nothing goes back after two states with errors,
+;; but for }.
+(define (%fallback-position s c)
+  (let* ([states (%search-states s)] [state (car states)] [text (%state-text state)])
+    (define (postfix-end? frame)
+      (let* ([t (%state-text frame)] [n (string-length t)])
+        (and (> n 0) (memv (string-ref t (- n 1)) '(#\* #\? #\+ #\})) (not (%escaped-at-end? (substring t 0 (- n 1)))))))
+    (define (opening-brace)
+      (let loop ([i (- (string-length text) 1)])
+        (cond
+          [(< i 0) #f]
+          [(and (char=? (string-ref text i) #\{) (not (%escaped-at-end? (substring text 0 i)))) i]
+          [else (loop (- i 1))])))
+    (define (back-to position)
+      (let ([barrier (%search-barrier s)])
+        (if (eq? (%state-direction state) 'forward) (max position barrier) (min position barrier))))
+    (and (eq? (%state-style state) search:regexp)
+         (memv c '(#\* #\? #\} #\|))
+         (not (%escaped-at-end? text))
+         (or (char=? c #\}) (not (%state-error state)) (null? (cdr states)) (not (%state-error (cadr states))))
+         (cond
+           [(char=? c #\|) (%search-barrier s)]
+           [(and (char=? c #\}) (not (opening-brace))) #f]
+           [else
+            (let* ([inside (if (char=? c #\}) (opening-brace) (string-length text))]
+                   [stack (let skip ([stack states])
+                            (if (and (pair? (cdr stack)) (> (string-length (%state-text (car stack))) inside)) (skip (cdr stack)) stack))])
+              (let loop ([stack stack])
+                (if (and (pair? (cdr stack)) (or (%state-error (car stack)) (postfix-end? (car stack))))
+                    (loop (cdr stack))
+                    (back-to (if (pair? (cdr stack)) (%other-end s (cadr stack)) (%search-barrier s))))))]))))
+
+(define (%add-char! s c n)
+  (%add! s (make-string (max n 0) c) #f (%fallback-position s c)))
 
 (commands:define-command (printing-char [n (commands:prefix-number)])
   "Adds the typed character, n times, and searches again."
   (let ([c (keys:typed-char)])
     (unless c (assertion-violation 'isearch:printing-char "no character was typed"))
-    (%add-repeated! (%current 'isearch:printing-char) (string c) n)))
+    (%add-char! (%current 'isearch:printing-char) c n)))
 
 (commands:define-command (quote-char [n (commands:prefix-number)])
   "Reads a key and adds its character, n times."
   (let* ([s (%current 'isearch:quote-char)] [c (keys:key-char (keys:read-key))])
     (unless c (error 'isearch:quote-char "not a character"))
-    (%add-repeated! s (string c) n)))
+    (%add-char! s c n)))
 
 (commands:define-command (delete-char)
   "Goes back to the state before the last key that changed the search."
@@ -484,7 +589,10 @@
          [kept (substring text 0 (max 0 (- (string-length text) n)))] [m (%state-match state)])
     (%push! s (%searched s (%with state 'text kept 'partial? #t) (if m (search:match-start m) (search-origin s))))))
 
+;; A repeat starts at point, which is where | goes back to, as Emacs's
+;; isearch-repeat sets isearch-barrier.
 (define (%repeat! s direction n)
+  (%search-barrier-set! s (views:point (%search-view s)))
   (let loop ([n n])
     (when (> n 0)
       (let* ([state (%top s)] [turned? (not (eq? direction (%state-direction state)))]
@@ -495,12 +603,15 @@
              [state (%with state 'text text 'direction direction 'partial? #f)]
              [m (%state-match state)])
         (cond
-          [(string=? text "") (void)]
+          [(string=? text "")
+           (unless turned? (%push! s (%with state 'error "No previous search string")))]
           [(and turned? m (not (repeat-on-direction-change)))
-           (%push! s (%with state 'success? #t 'error #f))]
-          [(and (not (%state-success? state)) (not (eq? (wrap) 'never)) (%state-error state)) (void)]
+           (%push! s (%with state 'success? #t 'error #f))
+           (loop (- n 1))]
+          [(and (not (%state-success? state)) (not (eq? (wrap) 'never)) (%state-error state)) (loop (- n 1))]
           [(and (not (%state-success? state)) (eq? (wrap) 'pause))
-           (%push! s (%wrapped s state direction))]
+           (%push! s (%wrapped s state direction))
+           (loop (- n 1))]
           [else
            (let ([next (%searched s state (cond
                                             [(not m) (views:point (%search-view s))]
@@ -509,26 +620,46 @@
                                             [else (if (= (search:match-start m) (search:match-end m)) (- (search:match-start m) 1) (search:match-start m))]))])
              (%push! s (if (and (not (%state-success? next)) (eq? (wrap) 'immediately))
                            (%wrapped s state direction)
-                           next)))])
-        (loop (- n 1))))))
+                           next)))
+           (loop (- n 1))])))))
+
+(define (%turn! s direction)
+  (let ([state (%top s)])
+    (unless (or (eq? direction (%state-direction state)) (not (%state-match state)))
+      (%push! s (%with state 'direction direction)))))
+
+(define (%opposite direction)
+  (if (eq? direction 'forward) (search:direction backward) (search:direction forward)))
+
+;; As Emacs's isearch-repeat-forward, turning around takes one step of the
+;; repeat, which a count given adds, so C-u 2 C-r in a forward search goes
+;; back two; a negative count goes back that many matches and then turns
+;; again on the match reached.
+(define (%repeat-toward! s direction n counted?)
+  (cond
+    [(< n 0)
+     (%repeat-toward! s (%opposite direction) (- n) #t)
+     (%turn! s direction)]
+    [(and counted? (not (repeat-on-direction-change)) (not (eq? direction (%state-direction (%top s)))))
+     (%repeat! s direction (+ n 1))]
+    [else (%repeat! s direction n)]))
 
 (define (%wrapped s state direction)
   (let-values ([(start end) (%bounds s)])
     (%searched s (%with state 'wrapped? #t) (if (eq? direction 'forward) start end))))
 
 (commands:define-command (repeat-forward [n (commands:prefix-number)])
-  "Goes to the nth next match, turning the search forward; backward for a negative n."
-  (let ([s (%current 'isearch:repeat-forward)])
-    (if (< n 0) (%repeat! s (search:direction backward) (- n)) (%repeat! s (search:direction forward) n))))
+  "Goes to the nth next match, turning the search forward; for a negative n, goes back that many and turns forward there."
+  (%repeat-toward! (%current 'isearch:repeat-forward) (search:direction forward) n (and (commands:prefix-argument) #t)))
 
 (commands:define-command (repeat-backward [n (commands:prefix-number)])
   "As isearch:repeat-forward, backward."
-  (let ([s (%current 'isearch:repeat-backward)])
-    (if (< n 0) (%repeat! s (search:direction forward) (- n)) (%repeat! s (search:direction backward) n))))
+  (%repeat-toward! (%current 'isearch:repeat-backward) (search:direction backward) n (and (commands:prefix-argument) #t)))
 
 (define (%from-end! s from-start? n)
   (let-values ([(start end) (%bounds s)])
-    (let* ([state (%with (%top s) 'direction (if from-start? (search:direction forward) (search:direction backward)) 'wrapped? #f 'partial? #f)])
+    (let* ([direction (%state-direction (%top s))]
+           [state (%with (%top s) 'direction (if from-start? (search:direction forward) (search:direction backward)) 'wrapped? #f 'partial? #f)])
       (let loop ([k n] [position (if from-start? start end)] [last #f])
         (if (= k 0)
             (%push! s last)
@@ -536,7 +667,8 @@
               (if (and (%state-success? next) (%state-match next))
                   (let ([m (%state-match next)])
                     (loop (- k 1) (if from-start? (search:match-end m) (search:match-start m)) next))
-                  (%push! s next))))))))
+                  (%push! s next)))))
+      (%turn! s direction))))
 
 (commands:define-command (beginning-of-buffer [n (commands:prefix-number)])
   "Goes to the nth match from the start of the view's bounds."
@@ -565,41 +697,50 @@
   "Ends the search at the current match; with no text typed, reads one and searches once."
   (let ([s (%current 'isearch:exit)])
     (if (string=? (%state-text (%top s)) "")
-        (begin (edit-string) (let ([s (current (web:current-client))]) (when s (%finish! s #f))))
+        (begin (%edit! s "search" #f) (let ([s (current (web:current-client))]) (when s (%finish! s #f))))
         (%finish! s #f))))
 
-(define (%after-match s)
-  (let ([m (%state-match (%top s))])
-    (if m (search:match-end m) (views:point (%search-view s)))))
+;; While the search fails its match stays, so each yank goes on from
+;; where the last one ended, as Emacs's isearch-yank-internal does.
+(define (%yank-start s)
+  (let ([state (%top s)])
+    (or (and (not (%state-success? state)) (%search-yank-end s))
+        (let ([m (%state-match state)])
+          (if m (search:match-end m) (views:point (%search-view s)))))))
 
-(define (%yank-to! s to)
-  (let ([from (%after-match s)])
-    (when (> to from)
-      (%add! s (%downcased s (buffers:text-between (buffers:document (%buffer s)) from to))))))
+(define (%yank-to! s from to)
+  (%search-yank-end-set! s (and (not (%state-success? (%top s))) to))
+  (when (> to from)
+    (%yank! s (buffers:text-between (buffers:document (%buffer s)) from to))))
 
-(define (%word-char? s c)
-  (or (char-alphabetic? c) (char-numeric? c)
-      (exists (lambda (x) (char=? c x)) (string->list (syntax:buffer-word-characters (%buffer s))))))
+(define (%class-at? s p classes)
+  (and (<= p (document:length (buffers:document (%buffer s))))
+       (memq (syntax:character-class-after (%buffer s) p) classes)))
 
-(define (%char-after s p)
-  (let ([doc (buffers:document (%buffer s))])
-    (and (< p (document:length doc)) (let ([t (document:token doc p)]) (and (char? t) t)))))
+;; As Emacs's isearch--yank-char-or-syntax, a word or symbol is taken when
+;; it starts at the next character or the one after it, so C-w after foo
+;; in foo-bar takes -bar.
+(define (%char-or-syntax-end s from n classes past)
+  (let loop ([k (max n 1)] [p from])
+    (cond
+      [(= k 0) p]
+      [(or (%class-at? s p classes) (%class-at? s (+ p 1) classes)) (loop (- k 1) (past p))]
+      [else (loop (- k 1) (%char-end s p))])))
 
 (commands:define-command (yank-word-or-char [n (commands:prefix-number)])
-  "Adds the next n words after the match, or the next character when one that is not a word character follows."
-  (let* ([s (%current 'isearch:yank-word-or-char)] [from (%after-match s)] [c (%char-after s from)])
-    (%yank-to! s (if (and c (%word-char? s c))
-                     (editing:forward-word-position (%buffer s) from (max n 1))
-                     (%char-end s from)))))
+  "Adds the next n words after the match, each a word when one starts at the next character or the one after it, else a character."
+  (let* ([s (%current 'isearch:yank-word-or-char)] [from (%yank-start s)])
+    (%yank-to! s from (%char-or-syntax-end s from n (list (syntax:character-class word))
+                                           (lambda (p) (editing:forward-word-position (%buffer s) p 1))))))
 
 (define (%char-end s from)
   (min (+ from 1) (document:length (buffers:document (%buffer s)))))
 
 (commands:define-command (yank-symbol-or-char [n (commands:prefix-number)])
-  "Adds the next n symbols after the match, or the next character when no symbol follows."
-  (let* ([s (%current 'isearch:yank-symbol-or-char)] [b (%buffer s)] [from (%after-match s)])
-    (let-values ([(a z) (syntax:symbol-bounds b from)])
-      (%yank-to! s (if (and a (> z from)) (%symbols-end b from (max n 1)) (%char-end s from))))))
+  "As isearch:yank-word-or-char, with symbols."
+  (let* ([s (%current 'isearch:yank-symbol-or-char)] [from (%yank-start s)])
+    (%yank-to! s from (%char-or-syntax-end s from n (list (syntax:character-class word) (syntax:character-class symbol))
+                                           (lambda (p) (%symbols-end (%buffer s) p 1))))))
 
 (define (%symbols-end b from n)
   (let ([len (document:length (buffers:document b))])
@@ -614,68 +755,79 @@
 
 (commands:define-command (yank-char [n (commands:prefix-number)])
   "Adds the next n characters after the match."
-  (let ([s (%current 'isearch:yank-char)])
-    (%yank-to! s (min (+ (%after-match s) (max n 1)) (document:length (buffers:document (%buffer s)))))))
+  (let* ([s (%current 'isearch:yank-char)] [from (%yank-start s)])
+    (%yank-to! s from (min (+ from (max n 1)) (document:length (buffers:document (%buffer s)))))))
 
-(commands:define-command (yank-until-char [char (keys:key-char (keys:read-key))] [n (commands:prefix-number)])
-  "Reads a character and adds the text after the match up to the nth following one, inclusive."
-  (let* ([s (%current 'isearch:yank-until-char)] [doc (buffers:document (%buffer s))] [len (document:length doc)])
-    (let loop ([p (%after-match s)] [k (max n 1)])
+;; As Emacs's search-forward under the buffer's case-fold-search, the
+;; character is found by search:case-fold, not by the search's own rule.
+(define (%nth-char-position s from char n)
+  (let* ([doc (buffers:document (%buffer s))] [len (document:length doc)]
+         [same? (if (eq? (search:case-fold) (search:case exact)) char=? char-ci=?)])
+    (let loop ([p from] [k n])
       (cond
-        [(>= p len) (error 'isearch:yank-until-char "Not found")]
-        [(eqv? (document:token doc p) char) (if (= k 1) (%yank-to! s (+ p 1)) (loop (+ p 1) (- k 1)))]
+        [(>= p len) #f]
+        [(let ([t (document:token doc p)]) (and (char? t) (same? t char))) (if (= k 1) p (loop (+ p 1) (- k 1)))]
         [else (loop (+ p 1) k)]))))
 
+(commands:define-command (yank-until-char [char (keys:key-char (keys:read-key "Yank until character: "))] [n (commands:prefix-number)])
+  "Reads a character and adds the text after the match up to the nth following one, without it."
+  (unless char (error 'isearch:yank-until-char "not a character"))
+  (let* ([s (%current 'isearch:yank-until-char)] [from (%yank-start s)] [to (%nth-char-position s from char (max n 1))])
+    (if to
+        (%yank-to! s from to)
+        (%note! s (format "`~a' not found" char) 2))))
+
 (commands:define-command (yank-line [n (commands:prefix-number)])
-  "Adds the rest of the line after the match, and n - 1 lines more."
-  (let* ([s (%current 'isearch:yank-line)] [doc (buffers:document (%buffer s))] [from (%after-match s)]
-         [line (+ (document:line doc from) (max n 1) -1)]
+  "Adds the rest of the line after the match, and n - 1 lines more; at a line's end, the next n lines."
+  (let* ([s (%current 'isearch:yank-line)] [doc (buffers:document (%buffer s))] [from (%yank-start s)]
          [last (document:line doc (- (document:length doc) 1))]
+         [line-end? (or (>= from (- (document:length doc) 1)) (eqv? (document:token doc from) #\newline))]
+         [line (+ (document:line doc from) (max n 1) (if line-end? 0 -1))]
          [to (if (< line last) (- (document:line-start doc (+ line 1)) 1) (- (document:length doc) 1))])
-    (%yank-to! s (max to from))))
+    (%yank-to! s from (max to from))))
 
 (commands:define-command (yank-kill)
   "Adds the newest kill's text."
   (let ([s (%current 'isearch:yank-kill)] [kill (kill-ring:current)])
     (unless kill (error 'isearch:yank-kill "Kill ring is empty"))
-    (let ([text (%downcased s (kill-ring:text kill))])
-      (%add! s text)
-      (%search-yanked?-set! s #t))))
+    (%yank! s (kill-ring:text kill))
+    (%search-yanked?-set! s #t)))
 
 (commands:define-command (yank-pop [n (commands:prefix-number)])
   "Replaces the text the last yank added with the nth older kill."
   (let ([s (%current 'isearch:yank-pop)])
     (if (not (%search-yanked? s))
         (yank-kill)
-        (let* ([kill (kill-ring:rotate! n)] [text (%downcased s (kill-ring:text kill))])
+        (let ([kill (kill-ring:rotate! n)])
           (%search-states-set! s (cdr (%search-states s)))
-          (%add! s text)
+          (%yank! s (kill-ring:text kill))
           (%search-yanked?-set! s #t)))))
 
 (commands:define-command (paste text)
-  "Adds pasted TEXT, for editing:paste, which the search's keymap remaps here."
+  "Adds pasted TEXT as a yank, for editing:paste, which the search's keymap remaps here."
   (unless (string? text) (assertion-violation 'isearch:paste "not a string" text))
-  (%add! (%current 'isearch:paste) text))
+  (%yank! (%current 'isearch:paste) text))
 
 (define (%ring s)
   (if (eq? (%state-style (%top s)) search:regexp) (search:regexp-history) (search:history)))
 
-(define (%ring-move! s step)
+;; M-p opens M-e's prompt rather than searching, as Emacs does under
+;; search-ring-update's default, so a past text can be mended first.
+(define (%ring-edit! s step)
   (let ([ring (%ring s)])
-    (unless (null? ring)
-      (let* ([i (mod (+ (or (%search-ring-index s) (if (< step 0) 0 -1)) step) (length ring))] [text (list-ref ring i)])
-        (%search-ring-index-set! s i)
-        (%search-states-set! s (cons (%with (%top s) 'text text 'partial? #f 'error #f 'matched-length (string-length text))
-                                     (%search-states s)))
-        (updated s)))))
+    (if (null? ring)
+        (%edit! s "I-search" #f)
+        (let ([i (mod (+ (or (%search-ring-index s) (if (< step 0) 0 -1)) step) (length ring))])
+          (%search-ring-index-set! s i)
+          (%edit! s "I-search" (+ i 1))))))
 
 (commands:define-command (ring-retreat)
-  "Replaces the text with the previous one of the search's history, round from the oldest to the newest, without searching until the next key."
-  (%ring-move! (%current 'isearch:ring-retreat) 1))
+  "Reads the text in the minibuffer, as isearch:edit-string, starting with the previous one of the search's history, round from the oldest to the newest."
+  (%ring-edit! (%current 'isearch:ring-retreat) 1))
 
 (commands:define-command (ring-advance)
   "As isearch:ring-retreat, toward newer texts."
-  (%ring-move! (%current 'isearch:ring-advance) -1))
+  (%ring-edit! (%current 'isearch:ring-advance) -1))
 
 (define (%edit-exit direction)
   (lambda ()
@@ -703,40 +855,110 @@
     (%push-keymap! s)
     v))
 
-(commands:define-command (edit-string)
-  "Reads the text in the minibuffer, starting with the current text, then searches with what was read."
-  (let* ([s (%current 'isearch:edit-string)] [state (%top s)])
+;; As Emacs's minibuffer-lazy-highlight-setup, the highlight follows the
+;; search's own lazy-highlight options, and the total shows before the
+;; question only once the scan has counted every match. A stop passes
+;; every handler, so a winder ends the highlight; it also runs at each
+;; pause of the task, which ends nothing.
+(define (call-with-input-highlight view client start end query-of thunk)
+  (define who 'isearch:call-with-input-highlight)
+  (unless (views:view? view) (assertion-violation who "not a view" view))
+  (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end)) (assertion-violation who "not a range" start end))
+  (unless (procedure? query-of) (assertion-violation who "not a procedure" query-of))
+  (unless (procedure? thunk) (assertion-violation who "not a procedure" thunk))
+  (let ([b (views:buffer view)] [shown #f] [timer #f] [prompt #f] [question #f] [task (current-task)])
+    (define (count! scan)
+      (when (and prompt (lazy-count) shown (eq? scan (car shown)) (search:scan-done? scan))
+        (minibuffer:set-question! prompt (format "~a ~a" (search:scan-count scan) question))))
+    (define (scan! input)
+      (set! timer #f)
+      (guard (c [(search:pattern-error? c) (void)])
+        (let ([scan (search:scan b (query-of input) start end (max start (min end (views:point view))) count!)])
+          (set! shown (cons scan (search:highlight! view client scan))))))
+    (define (unshow!)
+      (when timer (timers:cancel! timer) (set! timer #f))
+      (when shown
+        (search:end-highlight! (cdr shown))
+        (search:stop-scan! (car shown))
+        (set! shown #f)))
+    (define (show! input)
+      (unshow!)
+      (when (and prompt (lazy-count)) (minibuffer:set-question! prompt question))
+      (unless (or (string=? input "") (eq? (lazy-highlight) 'none))
+        (if (or (>= (string-length input) (lazy-highlight-no-delay-length)) (zero? (lazy-highlight-delay)))
+            (scan! input)
+            (set! timer (call-as-owner %self (lambda () (timers:run-after (lazy-highlight-delay) (lambda () (scan! input)))))))))
+    (define (follow p) (when (eq? p prompt) (show! (minibuffer:input p))))
+    (define (end!)
+      (set! prompt #f)
+      (if (or (lazy-highlight-cleanup) (not shown))
+          (unshow!)
+          (begin
+            (search:end-highlight! (cdr shown))
+            (%clear-lingering! view)
+            (eq-hashtable-set! %lingering view (search:highlight! view #f (car shown)))
+            (set! shown #f))))
+    (hooks:add! minibuffer:input-changed follow)
+    (dynamic-wind
+      void
+      (lambda ()
+        (minibuffer:call-with-setup
+          (lambda (p)
+            (set! prompt p)
+            (set! question (minibuffer:prompt-question p))
+            (show! (minibuffer:input p)))
+          thunk))
+      (lambda ()
+        (unless (memq (task-state task) '(paused woken))
+          (hooks:remove! minibuffer:input-changed follow)
+          (end!))))))
+
+;; As Emacs's isearch-edit-string, the cursor starts on the failing part,
+;; the part to mend.
+(define (%edit! s word recalled)
+  (let* ([state (%top s)] [text (%state-text state)] [regexp? (eq? (%state-style state) search:regexp)])
     (let ([answer (guard (c [(cancelled? c) (abort) (raise c)])
                     (call-suspended s
                       (lambda ()
-                        (minibuffer:call-with-setup
-                          (lambda (p)
-                            (minibuffer:set-input! p (%state-text state))
-                            (minibuffer:add-keymap! p edit-keymap))
-                          (lambda ()
-                            (minibuffer:read (string-append (car (prompt s)) "")
-                                             (if (eq? (%state-style state) search:regexp) search:regexp-history search:history)))))))])
-      (let* ([text (if (pair? answer) (cdr answer) answer)]
+                        (let-values ([(start end) (%bounds s)])
+                          (call-with-input-highlight (%search-view s) (%search-client s) start end
+                            (lambda (input) (%whole-query s (%with state 'text input 'partial? #f)))
+                            (lambda ()
+                              (minibuffer:call-with-setup
+                                (lambda (p)
+                                  (if recalled
+                                      (minibuffer:recall! p recalled)
+                                      (let ([v (minibuffer:prompt-view p)])
+                                        (minibuffer:set-input! p text)
+                                        (when v
+                                          (views:set-point! v (+ (minibuffer:input-start p) (min (%state-matched-length state) (string-length text)))))))
+                                  (minibuffer:add-keymap! p edit-keymap))
+                                (lambda ()
+                                  (minibuffer:read (%head s state word) (if regexp? search:regexp-history search:history))))))))))])
+      (let* ([typed (if (pair? answer) (cdr answer) answer)]
+             [text (if (string=? typed "") (let ([ring (%ring s)]) (if (null? ring) "" (car ring))) typed)]
              [direction (if (pair? answer) (car answer) (%state-direction state))]
              [m (%state-match state)])
         (%push! s (%searched s (%with state 'text text 'direction direction 'wrapped? #f 'partial? #f)
                              (if m (search:match-start m) (search-origin s))))))))
 
+(commands:define-command (edit-string)
+  "Reads the text in the minibuffer, starting with the current text, then searches with what was read, or with the newest past search for an empty answer."
+  (%edit! (%current 'isearch:edit-string) "I-search" #f))
+
 (define (%toggled! s . fields)
   (let* ([state (apply %with (%top s) 'partial? #f fields)] [m (%state-match state)])
     (%push! s (%searched s state (if m (search:match-start m) (search-origin s))))))
 
-(define (%note! s text)
+(define (%note! s text seconds)
   (%search-note-set! s text)
-  (call-as-owner %self (lambda () (timers:run-after 1 (lambda () (%search-note-set! s #f))))))
+  (call-as-owner %self (lambda () (timers:run-after seconds (lambda () (%search-note-set! s #f))))))
 
 (commands:define-command (toggle-case-fold)
   "Switches the search between the fold and exact case rules."
-  (let* ([s (%current 'isearch:toggle-case-fold)]
-         [exact? (guard (c [(search:pattern-error? c) (eq? (%state-case (%top s)) (search:case exact))])
-                   (not (search:query-caseless? (%query-of s (%top s)) (%buffer s))))])
+  (let* ([s (%current 'isearch:toggle-case-fold)] [exact? (not (%folds-case? s (%top s)))])
     (%toggled! s 'case (if exact? (search:case fold) (search:case exact)))
-    (%note! s (if exact? "case insensitive" "case sensitive"))))
+    (%note! s (if exact? "case insensitive" "case sensitive") 1)))
 
 (define (%toggle-style! who style)
   (let ([s (%current who)])
@@ -756,13 +978,15 @@
 
 (commands:define-command (toggle-lax-whitespace)
   "Switches the search's whitespace rule between lax and literal."
-  (let ([s (%current 'isearch:toggle-lax-whitespace)])
-    (%toggled! s 'spaces (if (eq? (%state-spaces (%top s)) (search:spaces lax)) (search:spaces literal) (search:spaces lax)))))
+  (let* ([s (%current 'isearch:toggle-lax-whitespace)] [lax? (not (eq? (%state-spaces (%top s)) (search:spaces lax)))])
+    (%toggled! s 'spaces (if lax? (search:spaces lax) (search:spaces literal)))
+    (%note! s (if lax? "match spaces loosely" "match spaces literally") 1)))
 
 (commands:define-command (toggle-search-folds)
   "Switches whether this search finds matches in folds."
-  (let ([s (%current 'isearch:toggle-search-folds)])
-    (%toggled! s 'folds? (not (%state-folds? (%top s))))))
+  (let* ([s (%current 'isearch:toggle-search-folds)] [folds? (not (%state-folds? (%top s)))])
+    (%toggled! s 'folds? folds?)
+    (%note! s (if folds? "match also invisible text" "match only visible text") 1)))
 
 (commands:define-command (clear-highlights [view (views:current)])
   "Removes the highlights that ended searches left in VIEW."

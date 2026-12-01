@@ -48,7 +48,7 @@
   (let ([ended-run (runs:start-for-user "*ended*" "echo some output")])
     (shell-commands-test:ended ended-run)
     (check-equal? '((1 5)) (shell-commands-test:regions! ended-run '(1 5)))
-    (check-equal? '((buffers:check-writable "*ended* is read-only"))
+    (check-equal? '((shell-commands:shell-command-on-region "*ended* is read-only"))
                   (test-runner:shown-reports-during
                     (lambda () (run shell-commands:shell-command-on-region "touch $HOME/ran; tr a-z A-Z" '(4)))))
     (check-equal? #f (file-exists? (shell-commands-test:home-path "ran")))))

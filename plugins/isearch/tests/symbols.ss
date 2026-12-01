@@ -95,3 +95,38 @@
   (test-user:press! "C-r M-s _ f o o")
   (check-equal? '(5 "Symbol I-search backward: foo" "foo") (here))
   (test-user:press! "RET"))
+
+(test "M-s . with no symbol at point starts an empty symbol search that says so until a key changes it"
+  (isearch-test:show! "ns" "( foo\n")
+  (test-user:press! "M-s .")
+  (check-equal? '(1 "Symbol I-search:  [No symbol at point]" #f) (here))
+  (test-user:press! "f")
+  (check-equal? '(4 "Symbol I-search: f" "f") (here))
+  (check (isearch-test:cancelling! "C-g")))
+
+(test "M-s M-. with no region and no symbol at point starts an empty search that says so"
+  (isearch-test:show! "nt" "( foo\n")
+  (test-user:press! "M-s M-.")
+  (check-equal? '(1 "I-search:  [No thing at point]" #f) (here))
+  (check (isearch-test:cancelling! "C-g C-g")))
+
+(test "M-s . and M-s M-. add their text as a yank, so it is downcased and the search folds case"
+  (isearch-test:show! "cap" "Foo foo Foo\n")
+  (test-user:press! "M-s .")
+  (check-equal? '(4 "Symbol I-search: foo" "Foo") (here))
+  (test-user:press! "C-s")
+  (check-equal? '(8 "Symbol I-search: foo" "foo") (here))
+  (test-user:press! "RET")
+  (at! 1)
+  (views:set-mark! (isearch-test:view) 4)
+  (test-user:press! "M-s M-.")
+  (check-equal? '(4 "I-search: foo" "Foo") (here))
+  (test-user:press! "C-s")
+  (check-equal? '(8 "I-search: foo" "foo") (here))
+  (test-user:press! "RET"))
+
+(test "C-M-w adds the symbol when the next character or the one after it starts one"
+  (isearch-test:show! "s2" "foo-bar baz\n")
+  (test-user:press! "C-s f o o - b a r C-M-w")
+  (check-equal? '(12 "I-search: foo-bar baz" "foo-bar baz") (here))
+  (test-user:press! "RET"))

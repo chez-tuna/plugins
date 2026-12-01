@@ -109,7 +109,7 @@
     (lambda ()
       (at! 30)
       (test-user:press! "C-s f o o - b a r C-s C-s")
-      (check-equal? '(37 "Failing I-search: foo-bar" "foo-bar") (here))
+      (check-equal? '(37 "Failing I-search: {foo-bar}" "foo-bar") (here))
       (check (isearch-test:cancelling! "C-g C-g")))))
 
 (test "with repeat-on-direction-change on, turning around goes to another match"

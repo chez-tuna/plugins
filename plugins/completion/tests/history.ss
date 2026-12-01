@@ -37,7 +37,7 @@
     (test-user:press! "RET")
     (check-equal? "two" (minibuffer-test/reading:input))
     (test-user:press! "RET")
-    (check-equal? '("two" 1) (minibuffer-test/reading:result r))))
+    (check-equal? '("two" 1 1) (minibuffer-test/reading:result r))))
 
 (test "M-r on a prompt with no history raises History is empty, and the read waits"
   (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Word: " #f)))])

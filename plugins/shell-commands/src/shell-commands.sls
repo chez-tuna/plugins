@@ -179,12 +179,7 @@
       [else #f])))
 
 (define (%check-takes-text who b ranges)
-  (buffers:check-writable b)
-  (for-each
-    (lambda (range)
-      (when (buffers:refuses-text? b (car range) (cdr range))
-        (error who (format "~a refuses the output" (buffers:name b)))))
-    ranges))
+  (for-each (lambda (range) (buffers:check-takes-text who b (car range) (cdr range))) ranges))
 
 (define (%cursor-ranges view c)
   (let ([ranges (views:region-bounds view c)])

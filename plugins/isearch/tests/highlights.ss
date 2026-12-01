@@ -144,7 +144,7 @@
   (let ([v (isearch-test:view)])
     (views:fold! v 7 12)
     (test-user:press! "C-s o n e M-s i C-s")
-    (check-equal? '(18 "I-search: one" "one") (here))
+    (check-equal? '(18 "I-search: one [match only visible text]" "one") (here))
     (test-user:press! "RET")
     (views:unfold! v 9)))
 

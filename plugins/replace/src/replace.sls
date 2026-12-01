@@ -1,6 +1,8 @@
 #!tuna
 (import (search) (isearch) (buffers) (document) (views) (layout) (files) (keys) (commands) (minibuffer) (ask)
-        (jump-history) (faces) (web) (hooks) (options) (tables) (saved))
+        (jump-history) (faces) (web) (hooks) (options) (tables) (saved) (timers))
+
+(define %self (current-owner))
 
 (options:define-option preserve-case #t boolean?
   "Whether a replacement takes the case of what it replaces.")
@@ -39,10 +41,11 @@
 
 (define-record-type (%session %new-session session?)
   (sealed #t)
-  (fields view buffer client query direction origin range-start range-end regexp? run
+  (fields view buffer client query text word-regexp? direction origin range-start range-end regexp? run skips-folds?
           (mutable replacement) (mutable match) (mutable count) (mutable scan) (mutable highlight)
           (mutable end-keymap) (mutable shown) (mutable exact-case?) (mutable visited) (mutable replacements)
-          (mutable skipped) (mutable help?) (mutable waiting?) (mutable resume) (mutable ended?) (mutable outcome)))
+          (mutable read-only-skipped) (mutable atoms-skipped) (mutable folds-skipped)
+          (mutable help?) (mutable note) (mutable waiting?) (mutable resume) (mutable ended?) (mutable outcome) (mutable folds)))
 
 (define %sessions (make-weak-eq-hashtable))
 
@@ -76,59 +79,55 @@
 
 (define (%text b start end) (buffers:text-between (buffers:document b) start end))
 
-(define (%capital? text) (exists char-upper-case? (string->list text)))
+(define (%word-char? c) (or (char-alphabetic? c) (char-numeric? c)))
 
-(define (%words text)
-  (let loop ([cs (string->list text)] [word '()] [acc '()])
-    (define (flush) (if (null? word) acc (cons (list->string (reverse word)) acc)))
-    (cond
-      [(null? cs) (reverse (flush))]
-      [(or (char-alphabetic? (car cs)) (char-numeric? (car cs))) (loop (cdr cs) (cons (car cs) word) acc)]
-      [else (loop (cdr cs) '() (flush))])))
-
-(define (%capitalized word)
-  (let ([letters (filter char-alphabetic? (string->list word))])
-    (or (null? letters)
-        (and (char-upper-case? (car letters)) (for-all (lambda (c) (not (char-upper-case? c))) (cdr letters))))))
-
-(define (%capitalize text)
+(define (%upcase-initials text)
   (let ([out (string-copy text)])
-    (let loop ([i 0] [start? #t])
+    (let loop ([i 0] [after-word? #f])
       (when (< i (string-length out))
         (let ([c (string-ref out i)])
-          (if (or (char-alphabetic? c) (char-numeric? c))
-              (begin (string-set! out i (if start? (char-upcase c) (char-downcase c))) (loop (+ i 1) #f))
-              (loop (+ i 1) #t)))))
+          (unless after-word? (string-set! out i (char-upcase c)))
+          (loop (+ i 1) (%word-char? c)))))
     out))
 
-;; As Emacs's replace-match, a match in capitals needs a word of more than
-;; one letter to give a replacement in capitals; F alone is capitalized.
+;; As Emacs's replace-match, a word that starts with a digit counts as one
+;; that starts in lower case, so Foo 12 keeps the replacement as written.
 (define (match-case replacement matched)
   (unless (string? replacement) (assertion-violation 'replace:match-case "not a string" replacement))
   (unless (string? matched) (assertion-violation 'replace:match-case "not a string" matched))
-  (let* ([letters (filter char-alphabetic? (string->list matched))]
-         [words (filter (lambda (w) (exists char-alphabetic? (string->list w))) (%words matched))])
-    (cond
-      [(null? letters) replacement]
-      [(and (for-all char-upper-case? letters) (exists (lambda (w) (> (string-length w) 1)) words))
-       (string-upcase replacement)]
-      [(for-all %capitalized words) (%capitalize replacement)]
-      [else replacement])))
+  (let loop ([cs (string->list matched)] [after-word? #f] [lower? #f] [multiletter? #f] [lower-initial? #f] [upper? #f])
+    (if (null? cs)
+        (cond
+          [(and (not lower?) multiletter?) (string-upcase replacement)]
+          [(and (not lower-initial?) multiletter?) (%upcase-initials replacement)]
+          [(and (not lower-initial?) upper?) (string-upcase replacement)]
+          [else replacement])
+        (let ([c (car cs)])
+          (cond
+            [(char-lower-case? c)
+             (loop (cdr cs) (%word-char? c) #t (or multiletter? after-word?) (or lower-initial? (not after-word?)) upper?)]
+            [(char-upper-case? c)
+             (loop (cdr cs) (%word-char? c) lower? (or multiletter? after-word?) lower-initial? #t)]
+            [else
+             (loop (cdr cs) (%word-char? c) lower? multiletter? (or lower-initial? (not after-word?)) upper?)])))))
 
+;; As Emacs's perform-replace, a session converts case when its query
+;; folds case, whatever the replacement's own case.
 (define (%converts-case? s)
-  (let ([q (%session-query s)] [r (%session-replacement s)])
-    (and (preserve-case) (not (%session-exact-case? s))
-         (not (eq? (search:query-case q) 'exact))
-         (not (%capital? (search:query-text q)))
-         (or (procedure? r) (not (%capital? r))))))
+  (and (preserve-case) (not (%session-exact-case? s))
+       (search:query-caseless? (%session-query s) (%buffer s))))
 
+;; As Emacs's perform-replace, only a regexp session reads its replacement
+;; as a template; M-% inserts it as typed, backslashes included.
 (define (%replacement-text s m)
   (let* ([b (%buffer s)] [r (%session-replacement s)]
-         [text (if (procedure? r)
-                   (let ([t (r m (%session-count s))])
-                     (unless (string? t) (assertion-violation 'replace:query-replace! "a replacement procedure returned what is not a string" t))
-                     t)
-                   (search:expand b m r (%session-count s)))])
+         [text (cond
+                 [(procedure? r)
+                  (let ([t (r m (%session-count s))])
+                    (unless (string? t) (assertion-violation 'replace:query-replace! "a replacement procedure returned what is not a string" t))
+                    t)]
+                 [(%session-regexp? s) (search:expand b m r (%session-count s))]
+                 [else r])])
     (if (%converts-case? s)
         (match-case text (%text b (search:match-start m) (search:match-end m)))
         text)))
@@ -143,25 +142,40 @@
               (put-char out c)))
         text))))
 
+(define %other-answers
+  "C-r edit, C-w delete and edit, q or RET exit, C-g quit, C-l recentre, C-v or <next> and M-v or <prior> scroll, C-M-v or M-<next> and C-M-V or M-<prior> scroll the other view, ?, C-h or <f1> help")
+
 (define %help
-  "y, Y or SPC replace, n, N, DEL or <delete> skip, ! all, . replace and exit, , replace and show, ^ back, u undo, U undo all, e edit replacement, E edit exactly, C-r edit, C-w delete and edit, q or RET exit")
+  (string-append "y, Y or SPC replace, n, N, DEL or <delete> skip, ! all, . replace and exit, , replace and show, ^ back, u undo, U undo all, e edit replacement, E edit exactly, "
+                 %other-answers))
 
 (define %files-help
-  "y or SPC replace, n, DEL or <delete> skip, ! all in this file, . replace and exit, , replace and show, ^ back, u undo, U undo all, e edit replacement, E edit exactly, C-r edit, C-w delete and edit, q or RET exit, Y all remaining files, N next file")
+  (string-append "y or SPC replace, n, DEL or <delete> skip, ! all in this file, . replace and exit, , replace and show, ^ back, u undo, U undo all, e edit replacement, E edit exactly, "
+                 %other-answers ", Y all remaining files, N next file"))
+
+;; A regexp kept to whole words is matched as a pattern around it, so the
+;; session keeps the text as typed to show, as Emacs's perform-replace shows
+;; its from-string.
+(define (%style-words query word-regexp?)
+  (let ([described (string-downcase (search:style-description (search:query-style query)))])
+    (string-append (if word-regexp? "word " "") (if (string=? described "") "" (string-append described " ")))))
 
 (define (prompt s)
   (%check 'replace:prompt s)
-  (if (%session-help? s)
-      (list (if (%session-run s) %files-help %help))
-      (let ([r (%session-replacement s)] [m (%session-match s)])
-        (list (string-append "Query replacing " (if (%session-regexp? s) "regexp " "")
-                             (%shown (search:query-text (%session-query s)))
-                             " with "
-                             (cond
-                               [(procedure? r) "a procedure"]
-                               [(and m (not (%session-shown s))) (%shown (%replacement-text s m))]
-                               [else (%shown r)])
-                             ": (? for help) ")))))
+  (cond
+    [(%session-help? s) (list (if (%session-run s) %files-help %help))]
+    [(%session-note s) => list]
+    [else
+     (let ([r (%session-replacement s)] [m (%session-match s)])
+       (list (string-append "Query replacing " (if (eq? (%session-direction s) 'backward) "backward " "")
+                            (%style-words (%session-query s) (%session-word-regexp? s))
+                            (%shown (%session-text s))
+                            " with "
+                            (cond
+                              [(procedure? r) "a procedure"]
+                              [(and m (not (%session-shown s))) (%shown (%replacement-text s m))]
+                              [else (%shown r)])
+                            ": (? for help) ")))]))
 
 (define (%range s)
   (values (%position (%session-range-start s)) (%position (%session-range-end s))))
@@ -171,25 +185,52 @@
     (let loop ([p start])
       (and (< p end) (or (not (char? (document:token doc p))) (loop (+ p 1)))))))
 
-(define (%find s position)
+(define (%find-in-range s position direction)
   (let*-values ([(start end) (%range s)]
                 [(seen seen-end) (let ([view (%session-view s)]) (if view (views:bounds view) (values start end)))])
+    (search:find (%buffer s) (%session-query s) position direction start end seen seen-end)))
+
+;; As Emacs's perform-replace, nothing is searched from the range's end
+;; itself, where an empty match would be found again after each
+;; replacement.
+(define (%find s position)
+  (let-values ([(start end) (%range s)])
     (let ([b (%buffer s)] [direction (%session-direction s)])
       (let loop ([position position])
-        (and (<= start position end)
-             (let ([m (search:find b (%session-query s) position direction start end seen seen-end)])
+        (and (if (eq? direction 'forward) (<= start position (- end 1)) (<= (+ start 1) position end))
+             (let ([m (%find-in-range s position direction)])
                (cond
                  [(not m) #f]
                  [(%atom-in? b (search:match-start m) (search:match-end m))
-                  (%session-skipped-set! s (+ (%session-skipped s) 1))
+                  (%session-atoms-skipped-set! s (+ (%session-atoms-skipped s) 1))
+                  (loop (%past s m))]
+                 [(and (%session-skips-folds? s) (isearch:match-hidden? (%session-view s) (search:match-start m) (search:match-end m)))
+                  (%session-folds-skipped-set! s (+ (%session-folds-skipped s) 1))
                   (loop (%past s m))]
                  [else m])))))))
 
-(define (%past s m)
+;; As Emacs's perform-replace, whether the next match may start where this
+;; one ends is read from the text before it is replaced: an empty match
+;; never allows it, and a regexp only when it matches there again, so a
+;; line start the replacement makes is not a match.
+(define (%adjacent-allowed? s m)
   (let ([a (search:match-start m)] [z (search:match-end m)])
-    (if (eq? (%session-direction s) 'forward)
-        (if (= a z) (+ z 1) z)
-        (if (= a z) (- a 1) a))))
+    (and (< a z)
+         (or (not (%session-regexp? s))
+             (let-values ([(start end) (%range s)])
+               (if (eq? (%session-direction s) 'forward)
+                   (let ([next (and (< z end) (%find-in-range s z (search:direction forward)))])
+                     (and next (= (search:match-start next) z) (< z (search:match-end next))))
+                   (let ([next (and (> a start) (%find-in-range s a (search:direction backward)))])
+                     (and next (= (search:match-end next) a) (< (search:match-start next) a)))))))))
+
+(define (%step s from to adjacent?)
+  (if (eq? (%session-direction s) 'forward)
+      (if adjacent? to (+ to 1))
+      (if adjacent? from (- from 1))))
+
+(define (%past s m)
+  (%step s (search:match-start m) (search:match-end m) (%adjacent-allowed? s m)))
 
 (define (%ask! s m)
   (%session-match-set! s m)
@@ -201,7 +242,8 @@
      (%finish! s)]))
 
 (define (%point-to! s)
-  (let ([m (%session-match s)])
+  (let ([m (%session-match s)] [folds (%session-folds s)])
+    (when folds (isearch:fold-opener-show! folds m))
     (views:set-point! (%session-view s) (if (eq? (%session-direction s) 'forward) (search:match-end m) (search:match-start m)))
     (let ([h (%session-highlight s)]) (when h (search:set-current! h m match)))
     (let ([run (%session-run s)]) (when run (%wake! run)))
@@ -218,7 +260,7 @@
          [old (%text b a z)] [new (%replacement-text s m)])
     (guard (c [(buffers:refused? c)
                (if (skip-read-only)
-                   (begin (%session-skipped-set! s (+ (%session-skipped s) 1)) 'skipped)
+                   (begin (%session-read-only-skipped-set! s (+ (%session-read-only-skipped s) 1)) 'skipped)
                    (%refusal c))])
       (buffers:replace! b a z new)
       (let ([r (make-%replaced (buffers:anchor b a) (buffers:anchor-after b (+ a (string-length new))) old)])
@@ -246,19 +288,14 @@
 (define (%act! s then)
   (if (%session-shown s)
       (%go-on! s)
-      (let ([r (%replace-current! s)])
+      (let* ([adjacent? (%adjacent-allowed? s (%session-match s))] [r (%replace-current! s)])
         (cond
           [(string? r) (%finish! s r)]
           [(eq? r 'skipped) (%go-on! s)]
-          [else (then r)]))))
+          [else (then r (%after-replaced s r adjacent?))]))))
 
-;; One further after an empty match, which would otherwise be found
-;; again.
-(define (%after-replaced s r m)
-  (let ([empty? (= (search:match-start m) (search:match-end m))])
-    (if (eq? (%session-direction s) 'forward)
-        (let ([end (%position (%replaced-end r))]) (if empty? (+ end 1) end))
-        (let ([start (%position (%replaced-start r))]) (if empty? (- start 1) start)))))
+(define (%after-replaced s r adjacent?)
+  (%step s (%position (%replaced-start r)) (%position (%replaced-end r)) adjacent?))
 
 (define (%push-keymap! s)
   (let ([run (%session-run s)])
@@ -266,9 +303,18 @@
         (%push-run-keymaps! run)
         (%session-end-keymap-set! s
           (keys:push-keymap! (%session-client s) keymap
-                             (lambda (found command) (%session-help?-set! s #f) (eq? found keymap))
+                             (lambda (found command) (%key-read! s) (eq? found keymap))
                              (lambda () (%keymap-ended s))
                              (lambda () (prompt s)))))))
+
+;; As Emacs's sit-for, a note shows until its time is up or a key comes.
+(define (%key-read! s)
+  (%session-help?-set! s #f)
+  (%session-note-set! s #f))
+
+(define (%note! s text)
+  (%session-note-set! s text)
+  (call-as-owner %self (lambda () (timers:run-after 1 (lambda () (%session-note-set! s #f))))))
 
 (define (%keymap-ended s)
   (unless (or (%session-waiting? s) (%session-ended? s))
@@ -293,7 +339,7 @@
 (define (%push-run-keymaps! run)
   (let* ([client (%run-client run)]
          [keep (lambda (found command)
-                 (let ([s (%run-session run)]) (when s (%session-help?-set! s #f)))
+                 (let ([s (%run-session run)]) (when s (%key-read! s)))
                  (or (eq? found keymap) (eq? found files-keymap)))]
          [on-exit (lambda () (%run-keymap-ended run))]
          [end (keys:push-keymap! client keymap keep on-exit (lambda () (%run-prompt run)))]
@@ -369,6 +415,7 @@
          (if run (%end-own-keymap! s) (%end-keymap! s))
          (let ([h (%session-highlight s)]) (when h (search:end-highlight! h)))
          (let ([scan (%session-scan s)]) (when scan (search:stop-scan! scan)))
+         (let ([folds (%session-folds s)]) (when folds (isearch:fold-opener-finish! folds (%session-match s))))
          (let ([origin (%position (%session-origin s))])
            (unless (= (views:point view) origin)
              (jump-history:push! (%buffer s) origin)))
@@ -384,21 +431,38 @@
              (resume (lambda () s))))))]))
 
 (define (%summary s)
-  (let ([n (%session-count s)] [skipped (%session-skipped s)])
+  (let ([n (%session-count s)]
+        [kinds (filter values (map (lambda (count kind) (and (> count 0) (format "~a ~a" count kind)))
+                                   (list (%session-read-only-skipped s) (%session-atoms-skipped s) (%session-folds-skipped s))
+                                   '("read-only" "in atoms" "in folds")))])
     (string-append (format "Replaced ~a occurrence~a" n (if (= n 1) "" "s"))
-                   (if (> skipped 0) (format " (skipped ~a)" skipped) ""))))
+                   (if (null? kinds) "" (format " (skipped ~{~a~^, ~})" kinds)))))
 
 (define (%running? client run)
   (or (current client) (let ([r (eq-hashtable-ref %runs client #f)]) (and r (not (eq? r run))))))
 
-(define (%start! who view client query replacement start end direction run)
+;; search:expand reads a template at each match, too late to refuse it
+;; before anything is asked or changed; every match of a pattern has the
+;; same groups, so expanding it at the first match refuses it at once.
+(define (%check-template b query replacement start end direction)
+  (when (and (string? replacement) (eq? (search:query-style query) search:regexp))
+    (let ([m (search:find b query (if (eq? direction 'forward) start end) direction start end)])
+      (when m (search:expand b m replacement 0)))))
+
+;; The range's end stays before text inserted at it, as Emacs's limit
+;; marker does, so a replacement there falls outside the range.
+(define (%new-range-session view b client query text word-regexp? skips-folds? replacement start end direction run folds)
+  (%new-session view b client query text word-regexp? direction (buffers:anchor b (if view (views:point view) start))
+                (buffers:anchor b start) (buffers:anchor b end) (eq? (search:query-style query) search:regexp) run skips-folds?
+                replacement #f 0 #f #f #f #f #f '() '() 0 0 0 #f #f #f #f #f #f folds))
+
+(define (%start! who view client query text word-regexp? skips-folds? replacement start end direction run)
   (when (%running? client run)
     (assertion-violation who "a replace session is already running for this client"))
+  (%check-template (views:buffer view) query replacement start end direction)
   (let* ([b (views:buffer view)]
-         [s (%new-session view b client query direction (buffers:anchor b (views:point view))
-                          (buffers:anchor b start) (buffers:anchor-after b end)
-                          (eq? (search:query-style query) search:regexp) run
-                          replacement #f 0 #f #f #f #f #f '() '() 0 #f #f #f #f #f)])
+         [s (%new-range-session view b client query text word-regexp? skips-folds? replacement start end direction run
+                                (isearch:make-fold-opener view))])
     (eq-hashtable-set! %sessions client s)
     (when run (%run-session-set! run s))
     (let-values ([(seen seen-end) (views:bounds view)])
@@ -417,14 +481,14 @@
 
 ;; A stop passes every handler, so a winder ends the session; it also
 ;; runs at each pause of the task, which ends nothing.
-(define (%query! who view client query replacement start end direction run)
+(define (%query! who view client query text word-regexp? skips-folds? replacement start end direction run)
   (let ([s #f] [task (current-task)])
     (dynamic-wind
       void
       (lambda ()
         (suspend
           (lambda (resume)
-            (set! s (%start! who view client query replacement start end direction run))
+            (set! s (%start! who view client query text word-regexp? skips-folds? replacement start end direction run))
             (if (%session-ended? s)
                 (resume (lambda () s))
                 (%session-resume-set! s resume)))))
@@ -440,13 +504,13 @@
   (%check-replacement who replacement)
   (unless (memq direction '(forward backward)) (assertion-violation who "not a direction" direction))
   (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end)) (assertion-violation who "not a range" start end))
-  (%session-count (%query! who view client query replacement start end direction #f)))
+  (%session-count (%query! who view client query (search:query-text query) #f (not (isearch:search-folds)) replacement start end direction #f)))
 
 (define (%range-of view direction)
   (let* ([b (views:buffer view)]
          [regions (apply append (map (lambda (c) (views:region-ranges view c)) (views:cursors view)))]
          [regions (list-sort (lambda (x y) (< (car x) (car y))) regions)])
-    (let-values ([(lo hi) (views:bounds view)])
+    (let-values ([(lo hi) (%text-bounds view)])
       (cond
         [(null? regions)
          (if (eq? direction 'forward)
@@ -460,56 +524,76 @@
                    (lambda (buffer start end)
                      (exists (lambda (r) (<= (%position (car r)) start end (%position (cdr r)))) anchors))))]))))
 
-(define (%descr pair) (string-append (%shown (car pair)) " → " (%shown (cdr pair))))
+;; A view's bounds hold its document's root, so the text is one in from
+;; each; a range reaching past the text's end would be searched from
+;; there, where an empty match at the end is found again after each
+;; replacement.
+(define (%text-bounds view)
+  (let-values ([(lo hi) (views:bounds view)])
+    (values (max lo 1) (min hi (- (document:length (buffers:document (views:buffer view))) 1)))))
+
+(define %separator " → ")
+
+(define (%descr pair) (string-append (%shown (car pair)) %separator (%shown (cdr pair))))
+
+;; Emacs marks a pair's separator with a text property that survives an
+;; edit; the entry the input was recalled from stands in for it, so only
+;; such an input is split, at its first separator.
+(define (%split-recalled text)
+  (let ([n (string-length text)] [k (string-length %separator)])
+    (let loop ([i 0])
+      (cond
+        [(> (+ i k) n) #f]
+        [(string=? %separator (substring text i (+ i k))) (cons (substring text 0 i) (substring text (+ i k) n))]
+        [else (loop (+ i 1))]))))
 
 (define (%add-history! from to)
   (let ([pairs (cons (cons from to) (remove (cons from to) (history)))] [n (minibuffer:history-length)])
     (saved:set! history (if (> (length pairs) n) (list-head pairs n) pairs))))
 
-(define (%rescan-preview! view client state text style)
-  (let ([old (car state)])
-    (when old (search:end-highlight! (cdr old)) (search:stop-scan! (car old))))
-  (set-car! state #f)
-  (unless (string=? text "")
-    (let-values ([(lo hi) (views:bounds view)])
-      (guard (c [(search:pattern-error? c) (void)])
-        (let ([scan (search:scan (views:buffer view) (search:make-query text style) lo hi (views:point view) (lambda (scan) (void)))])
-          (set-car! state (cons scan (search:highlight! view client scan))))))))
-
-;; A stop passes every handler, so a winder takes the preview away; it
-;; also runs at each pause of the task, which takes nothing away.
-(define (%read-from question style entries)
-  (let* ([view (views:current)] [client (web:current-client)] [state (list #f)] [prompt #f] [task (current-task)]
-         [follow (lambda (p) (when (eq? p prompt) (%rescan-preview! view client state (minibuffer:input p) style)))])
-    (hooks:add! minibuffer:input-changed follow)
-    (dynamic-wind
-      void
-      (lambda ()
-        (minibuffer:call-with-setup
-          (lambda (p) (set! prompt p))
-          (lambda () (minibuffer:read-entry question prompt-history entries))))
-      (lambda ()
-        (unless (memq (task-state task) '(paused woken))
-          (hooks:remove! minibuffer:input-changed follow)
-          (%rescan-preview! view client state "" style))))))
-
 ;; M-p shows each past pair written from → to before what was typed, as
 ;; Emacs builds them from query-replace-defaults as it reads; only a pair
 ;; chosen from them is split, so typed text is replaced as it is.
-(define (read-pair question style)
-  (unless (string? question) (assertion-violation 'replace:read-pair "not a string" question))
-  (unless (search:style? style) (assertion-violation 'replace:read-pair "not a style" style))
+(define (%read-pair question query-of view start end)
   (let* ([pairs (history)] [default (and (pair? pairs) (car pairs))])
-    (let-values ([(from chosen) (%read-from (string-append question (if default (string-append " (default " (%descr default) ")") "") ": ")
-                                            style (map %descr pairs))])
+    (let-values ([(from chosen recalled)
+                  (isearch:call-with-input-highlight view (web:current-client) start end query-of
+                    (lambda ()
+                      (minibuffer:read-entry (string-append question (if default (string-append " (default " (%descr default) ")") "") ": ")
+                                             prompt-history (map %descr pairs))))])
       (let-values ([(from to)
                     (cond
                       [chosen (let ([pair (list-ref pairs chosen)]) (values (car pair) (cdr pair)))]
+                      [(and recalled (%split-recalled from)) => (lambda (pair) (values (car pair) (cdr pair)))]
                       [(and (string=? from "") default) (values (car default) (cdr default))]
                       [(string=? from "") (error 'replace:read-pair "Nothing to replace")]
                       [else (values from (minibuffer:read (string-append question " " (%shown from) " with: ") prompt-history))])])
         (%add-history! from to)
         (values from to)))))
+
+(define (read-pair question style)
+  (unless (string? question) (assertion-violation 'replace:read-pair "not a string" question))
+  (unless (search:style? style) (assertion-violation 'replace:read-pair "not a style" style))
+  (let ([view (views:current)])
+    (let-values ([(lo hi) (views:bounds view)])
+      (%read-pair question (lambda (text) (%query-for text style #f)) view lo hi))))
+
+(define (%region? view)
+  (exists (lambda (c) (pair? (views:region-ranges view c))) (views:cursors view)))
+
+;; Without a region the matches before point are highlighted too, though
+;; the session asks only about those after it, as Emacs's lazy highlight
+;; covers the whole window.
+(define (%read-args who head tail style)
+  (let ([view (views:current)] [words? (%words-arg)] [direction (%direction)])
+    (buffers:check-takes-text who (views:buffer view) (views:point view) (views:point view))
+    (let-values ([(start end filter) (if (%region? view)
+                                         (%range-of view direction)
+                                         (let-values ([(lo hi) (views:bounds view)]) (values lo hi #f)))])
+      (%read-pair (string-append head (cond [words? " word"] [(eq? direction 'backward) " backward"] [else ""]) tail
+                                 (if (%region? view) " in region" ""))
+                  (lambda (text) (let ([q (%query-for text style words?)]) (if filter (search:query-with-filter q filter) q)))
+                  view start end))))
 
 (define (%check-pair who from to)
   (unless (string? from) (assertion-violation who "not a string" from))
@@ -531,46 +615,49 @@
      (unless (search:style? style) (assertion-violation 'replace:make-query "not a style" style))
      (%query-for text style words?)]))
 
-(define (%ask-in-view view query replacement direction)
+(define (%ask-in-view view query text word-regexp? skips-folds? replacement direction)
   (let-values ([(start end filter) (%range-of view direction)])
     (when (views:mark view) (views:set-mark! view #f))
-    (query-replace! view (web:current-client) (if filter (search:query-with-filter query filter) query)
-                    replacement start end direction)))
+    (%query! 'replace:query-replace view (web:current-client) (if filter (search:query-with-filter query filter) query)
+             text word-regexp? skips-folds? replacement start end direction #f)))
 
 (define (%direction) (if (eq? (commands:prefix-argument) '-) (search:direction backward) (search:direction forward)))
 
 (define (%words-arg) (and (commands:prefix-argument) (not (eq? (commands:prefix-argument) '-))))
 
-(commands:define-command (query-replace [(from to) (read-pair "Query replace" search:literal)] [words? (%words-arg)])
+(commands:define-command (query-replace [(from to) (%read-args 'replace:query-replace "Query replace" "" search:literal)] [words? (%words-arg)])
   "Reads the text to replace and its replacement, then asks about each match; with C-u, whole words only, with -, backward."
   (%check-pair 'replace:query-replace from to)
-  (%ask-in-view (views:current) (%query-for from search:literal words?) to (%direction)))
+  (%ask-in-view (views:current) (%query-for from search:literal words?) from #f (not (isearch:search-folds)) to (%direction)))
 
-(commands:define-command (query-replace-regexp [(from to) (read-pair "Query replace regexp" search:regexp)] [words? (%words-arg)])
+(commands:define-command (query-replace-regexp [(from to) (%read-args 'replace:query-replace-regexp "Query replace" " regexp" search:regexp)]
+                                               [words? (%words-arg)])
   "As replace:query-replace, with a regexp."
   (%check-pair 'replace:query-replace-regexp from to)
-  (%ask-in-view (views:current) (%query-for from search:regexp words?) to (%direction)))
+  (%ask-in-view (views:current) (%query-for from search:regexp words?) from words? (not (isearch:search-folds)) to (%direction)))
 
-(define (%unasked-session view b query replacement start end)
-  (%new-session view b #f query (search:direction forward) (buffers:anchor b (if view (views:point view) start))
-                (buffers:anchor b start) (buffers:anchor-after b end) (eq? (search:query-style query) search:regexp) #f
-                replacement #f 0 #f #f #f #f #f '() '() 0 #f #f #f #f #f))
+;; As Emacs's perform-replace, replacing without asking opens no fold, and
+;; isearch:search-folds decides whether matches in folds are replaced.
+(define (%unasked-session view b query replacement start end direction)
+  (%new-range-session view b #f query (search:query-text query) #f (and view (not (isearch:search-folds))) replacement start end direction #f #f))
 
-(define (%replace-every! s start)
-  (let loop ([m (%find s start)])
+(define (%replace-every! s position)
+  (let loop ([m (%find s position)])
     (and m
          (begin
            (%session-match-set! s m)
-           (let ([r (%replace-current! s)])
+           (let* ([adjacent? (%adjacent-allowed? s m)] [r (%replace-current! s)])
              (cond
                [(string? r) r]
-               [(eq? r 'skipped) (loop (%find s (%past s m)))]
-               [else (loop (%find s (%after-replaced s r m)))]))))))
+               [(eq? r 'skipped) (loop (%find s (%step s (search:match-start m) (search:match-end m) adjacent?)))]
+               [else (loop (%find s (%after-replaced s r adjacent?)))]))))))
 
-(define (%replace-all! view query to)
-  (let-values ([(start end filter) (%range-of view (search:direction forward))])
-    (let ([s (%unasked-session view (views:buffer view) (if filter (search:query-with-filter query filter) query) to start end)])
-      (ask:message (or (%replace-every! s start) (%summary s))))))
+(define (%replace-all! view query to direction)
+  (let-values ([(start end filter) (%range-of view direction)])
+    (let* ([b (views:buffer view)] [query (if filter (search:query-with-filter query filter) query)]
+           [s (%unasked-session view b query to start end direction)])
+      (%check-template b query to start end direction)
+      (ask:message (or (%replace-every! s (if (eq? direction 'forward) start end)) (%summary s))))))
 
 ;; A temporary visit runs no files:after-visit entry, so a file with no
 ;; match starts no language server, as fileloop reads each file into
@@ -628,48 +715,58 @@
            [ask?
             (layout:switch-to-buffer b)
             (let ([view (layout:selected-view)])
-              (let-values ([(start end) (views:bounds view)])
-                (let ([s (%query! who view (%run-client run) query replacement start end (search:direction forward) run)])
+              (let-values ([(start end) (%text-bounds view)])
+                (let ([s (%query! who view (%run-client run) query (search:query-text query) #f (not (isearch:search-folds))
+                                  replacement start end (search:direction forward) run)])
                   (case (and (not (%run-ended? run)) (%session-outcome s))
                     [(done next-file) (next (%session-count s) #t)]
                     [(all-files) (next (%session-count s) #f)]
                     [else (+ count (%session-count s))]))))]
            [else
-            (let* ([s (%unasked-session #f b query replacement 0 (document:length (buffers:document b)))]
-                   [refusal (%replace-every! s 0)])
+            (let* ([s (%unasked-session #f b query replacement 1 (- (document:length (buffers:document b)) 1) (search:direction forward))]
+                   [refusal (%replace-every! s 1)])
               (cond
                 [refusal
                  (ask:message refusal)
                  (+ count (%session-count s))]
                 [else (next (%session-count s) #f)]))]))])))
 
-(commands:define-command (replace-string [(from to) (read-pair "Replace string" search:literal)])
-  "Replaces every match of the text with its replacement, without asking."
+(commands:define-command (replace-string [(from to) (%read-args 'replace:replace-string "Replace" " string" search:literal)]
+                                         [words? (%words-arg)])
+  "Replaces every match of the text with its replacement, without asking; with C-u, whole words only, with -, backward."
   (%check-pair 'replace:replace-string from to)
-  (%replace-all! (views:current) (%query-for from search:literal #f) to))
+  (%replace-all! (views:current) (%query-for from search:literal words?) to (%direction)))
 
-(commands:define-command (replace-regexp [(from to) (read-pair "Replace regexp" search:regexp)])
+(commands:define-command (replace-regexp [(from to) (%read-args 'replace:replace-regexp "Replace" " regexp" search:regexp)]
+                                         [words? (%words-arg)])
   "As replace:replace-string, with a regexp."
   (%check-pair 'replace:replace-regexp from to)
-  (%replace-all! (views:current) (%query-for from search:regexp #f) to))
+  (%replace-all! (views:current) (%query-for from search:regexp words?) to (%direction)))
 
+;; As Emacs's isearch-query-replace, the session goes forward from the
+;; current match's start whatever the search's direction, and backward
+;; only after -, from its end.
 (define (%from-search who regexp? words?)
   (let* ([client (web:current-client)] [search (or (isearch:current client) (assertion-violation who "no search runs for this client"))]
-         [view (isearch:search-view search)] [query (isearch:search-query search)] [m (isearch:search-match search)]
-         [query (cond
-                  [(and regexp? words?) (search:make-query (string-append "\\b(?:" (search:query-text query) ")\\b") search:regexp
-                                                           (search:query-case query) (search:query-spaces query) (search:query-filter query))]
-                  [regexp? (search:make-query (search:query-text query) search:regexp (search:query-case query)
-                                              (search:query-spaces query) (search:query-filter query))]
-                  [words? (search:make-query (search:query-text query) search:word (search:query-case query)
-                                             (search:query-spaces query) (search:query-filter query))]
-                  [else query])]
-         [from (search:query-text query)])
-    (when m (views:set-point! view (search:match-start m)))
-    (isearch:end! search)
-    (let ([to (minibuffer:read (string-append "Query replace " (if regexp? "regexp " "") (%shown from) " with: ") prompt-history)])
-      (%add-history! from to)
-      (%ask-in-view view query to (if (eq? (isearch:search-direction search) 'backward) (search:direction backward) (search:direction forward))))))
+         [view (isearch:search-view search)])
+    (buffers:check-takes-text who (views:buffer view) (views:point view) (views:point view))
+    (let* ([query (isearch:search-query search)] [m (isearch:search-match search)] [from (search:query-text query)]
+           [direction (%direction)] [skips-folds? (not (isearch:search-folds? search))]
+           [query (cond
+                    [(and regexp? words?) (search:make-query (string-append "\\b(?:" from ")\\b") search:regexp
+                                                             (search:query-case query) (search:query-spaces query) (search:query-filter query))]
+                    [regexp? (search:make-query from search:regexp (search:query-case query) (search:query-spaces query) (search:query-filter query))]
+                    [words? (search:make-query from search:word (search:query-case query) (search:query-spaces query) (search:query-filter query))]
+                    [else query])]
+           [described (if words? "word" (string-downcase (search:style-description (search:query-style query))))]
+           [question (string-append "Query replace" (if (string=? described "") "" (string-append " " described))
+                                    (if (eq? direction 'backward) " backward" "") (if (%region? view) " in region" "")
+                                    " " (%shown from) " with: ")])
+      (when m (views:set-point! view (if (eq? direction 'forward) (search:match-start m) (search:match-end m))))
+      (isearch:end! search)
+      (let ([to (minibuffer:read question prompt-history)])
+        (%add-history! from to)
+        (%ask-in-view view query from (and regexp? words?) skips-folds? to direction)))))
 
 (commands:define-command (isearch-query-replace [words? (%words-arg)])
   "Ends the search and asks about each match of its query from the start of its current match, reading only the replacement."
@@ -691,7 +788,7 @@
       (when s (answer s)))))
 
 (define (%act-and-go! s)
-  (%act! s (lambda (r) (%visit! s r) (%next! s (%after-replaced s r (%session-match s))))))
+  (%act! s (lambda (r next) (%visit! s r) (%next! s next))))
 
 (commands:define-command (act)
   "Replaces the current match and goes to the next."
@@ -723,10 +820,15 @@
   (let ([a (%position (%replaced-start r))] [z (%position (%replaced-end r))])
     (search:find (%buffer s) (search:make-query (%text (%buffer s) a z) search:literal (search:case exact) (search:spaces literal)) a (search:direction forward) a z)))
 
+;; As Emacs's perform-replace, replacing without asking opens no fold.
 (define (%act-on-all! s)
+  (let ([folds (%session-folds s)])
+    (when folds
+      (isearch:fold-opener-show! folds #f)
+      (%session-folds-set! s #f)))
   (let loop ()
     (unless (%session-ended? s)
-      (%act! s (lambda (r) (%next! s (%after-replaced s r (%session-match s)))))
+      (%act! s (lambda (r next) (%next! s next)))
       (unless (%session-ended? s) (loop)))))
 
 (commands:define-command (act-on-all)
@@ -794,10 +896,12 @@
     (lambda (s)
       (if (null? (%session-replacements s))
           (ask:message "Nothing to undo")
-          (let loop ([rs (%session-replacements s)] [first #f])
-            (if (null? rs)
-                (begin (%session-visited-set! s '()) (%ask-at! s first))
-                (loop (cdr rs) (%take-back! s (car rs)))))))))
+          (let ([n (length (%session-replacements s))])
+            (let loop ([rs (%session-replacements s)] [first #f])
+              (if (null? rs)
+                  (begin (%session-visited-set! s '()) (%ask-at! s first))
+                  (loop (cdr rs) (%take-back! s (car rs)))))
+            (%note! s (format "Undid ~a replacement~a" n (if (= n 1) "" "s"))))))))
 
 ;; The session's keymap is off while the minibuffer reads, since it binds
 ;; y, n, SPC and the others, which the new replacement may hold.
@@ -808,7 +912,7 @@
     (let ([new (guard (c [(cancelled? c) (%session-waiting?-set! s #f) (%finish! s) (raise c)])
                  (minibuffer:call-with-setup
                    (lambda (p) (when (string? r) (minibuffer:set-input! p r)))
-                   (lambda () (minibuffer:read "Edit replacement string: " #f))))])
+                   (lambda () (minibuffer:read (if exact? "Edit replacement string (exact case): " "Edit replacement string: ") #f))))])
       (%session-waiting?-set! s #f)
       (%push-keymap! s)
       (%session-replacement-set! s new)
@@ -826,6 +930,7 @@
   (%answer 'replace:edit-replacement-exact-case (lambda (s) (%edit-replacement! s #t))))
 
 (define (%pause! s)
+  (let ([m (%session-match s)]) (when m (views:set-point! (%session-view s) (search:match-start m))))
   (%session-waiting?-set! s #t)
   (%end-keymap! s)
   (%session-end-keymap-set! s
@@ -893,9 +998,16 @@
 (keys:bind! keymap "RET" exit)
 (keys:bind! keymap "?" help)
 (keys:bind! keymap "C-h" help)
+(keys:bind! keymap "<f1>" help)
 (keys:bind! keymap "C-l" views:recenter-top-bottom)
 (keys:bind! keymap "C-v" views:scroll-up)
+(keys:bind! keymap "<next>" views:scroll-up)
 (keys:bind! keymap "M-v" views:scroll-down)
+(keys:bind! keymap "<prior>" views:scroll-down)
+(keys:bind! keymap "C-M-v" layout:scroll-other-view)
+(keys:bind! keymap "M-<next>" layout:scroll-other-view)
+(keys:bind! keymap "C-M-V" layout:scroll-other-view-down)
+(keys:bind! keymap "M-<prior>" layout:scroll-other-view-down)
 (keys:bind! files-keymap "Y" act-on-all-files)
 (keys:bind! files-keymap "N" skip-file)
 (keys:bind! %paused-keymap "C-M-c" resume)

@@ -20,7 +20,7 @@
    check-edit check-spans check-version check-kind check-layer-change check-layer-read
    make-buffer! find-buffer live-buffers buffer-live? rename-buffer! forget-buffer! with-current move-buffer!
    current-buffer frozen-document internal? with-silent without-read-only refuse-read-only-buffer! check-piece
-   replace-content! fitted-deletion refuses-typing-probe? splice-content! reconcile-node! edits-after map-position-through
+   replace-content! fitted-deletion refuse-typing-probe! refuses-typing-probe? splice-content! reconcile-node! edits-after map-position-through
    map-position-by map-after-through
    define-kind! note-constructor! find-kind find-constructor-kind stop-at next-stop-after previous-stop-before range-text range-atom-texts
    define-layer-type! layer-of layers-for layer-type-keymap-of layer-priority-of
@@ -1234,9 +1234,13 @@
 
   ;; A refusal is raised from inside the fitting, which it also steers,
   ;; so the question runs the edit's whole path and stops before commit!.
+  (define (refuse-typing-probe! who b start end)
+    (edit-content! who b start end typing-probe #f #f)
+    (void))
+
   (define (refuses-typing-probe? who b start end)
     (guard (r [(refused-condition? r) #t])
-      (edit-content! who b start end typing-probe #f #f)
+      (refuse-typing-probe! who b start end)
       #f))
 
   (define (edit-content! who b start end content carried commit?)
@@ -1962,6 +1966,11 @@
 
 (define (refuses-text? buffer start end)
   (refuses-typing-probe? 'buffers:refuses-text? buffer start end))
+
+(define (check-takes-text who buffer start end)
+  (check-buffer 'buffers:check-takes-text buffer)
+  (unless (symbol? who) (assertion-violation 'buffers:check-takes-text "not a name" who))
+  (refuse-typing-probe! who buffer start end))
 
 (define (edits-since buffer version)
   (check-buffer 'buffers:edits-since buffer)

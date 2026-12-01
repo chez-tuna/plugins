@@ -100,7 +100,7 @@
    prompt-recalled prompt-recalled-set! prompt-typed prompt-typed-set! prompt-ended? prompt-node prompt-parts
    input-range input-text prompt-holding prompt-at start-prompt! end-prompt! answer! prompt-of
    setups prompt-keymaps-at quit-condition without-cancels bar-view narrow-views! at-bottom bottom-prompt
-   write-content! prompt-answer prompt-resume-set! clear-messages! prompt-before-id live-view)
+   write-content! write-question! prompt-answer prompt-resume-set! clear-messages! prompt-before-id live-view)
 
   (define main-thread (get-thread-id))
 
@@ -182,6 +182,11 @@
         (prompt-final p)
         (let-values ([(s e) (input-range p)])
           (document:text (buffers:document buffer) s e))))
+
+  (define (write-question! p text)
+    (let ([q (car (prompt-parts (prompt-node p)))])
+      (without-cancels
+        (lambda () (write! (document:node-start q) (document:node-end q) (question '() text))))))
 
   (define (write-content! p datums)
     (let ([c (caddr (prompt-parts (prompt-node p)))])
@@ -356,6 +361,17 @@
       (assertion-violation 'minibuffer:recall! "not an index of the prompt's entries and history" k)))
   (%recall! p (- k (prompt-recalled p)) 'minibuffer:recall!))
 
+(define (prompt-question p)
+  (check-live 'minibuffer:prompt-question p)
+  (let ([q (car (prompt-parts (prompt-node p)))])
+    (document:text (buffers:document buffer) (fx+ (document:node-start q) 1) (fx- (document:node-end q) 1))))
+
+(define (set-question! p text)
+  (check-live 'minibuffer:set-question! p)
+  (unless (string? text)
+    (assertion-violation 'minibuffer:set-question! "not a string" text))
+  (write-question! p text))
+
 (define (prompt-default p)
   (check-prompt 'minibuffer:prompt-default p)
   (default-of p))
@@ -401,6 +417,13 @@
     (assertion-violation 'minibuffer:message! "not a string" text))
   (when (echo-area:current-message) (echo-area:message! ""))
   (prompt-message-set! p text))
+
+;; The read's own entry the input was last recalled from, edited or not,
+;; so a caller can read an edited entry as Emacs reads a pair whose
+;; separator survives the edit.
+(define (%recalled-entry p)
+  (let ([k (prompt-recalled p)])
+    (and (fx<= 1 k (length (entries-of p))) (fx- k 1))))
 
 ;; An entry of the read's own, recalled and left as it was, is the one
 ;; chosen; it is not saved, as it was never typed.
@@ -457,7 +480,7 @@
 
 (define %read
   (case-lambda
-    [(question h default) (%read question h default '() (lambda (answer chosen) answer))]
+    [(question h default) (%read question h default '() (lambda (answer chosen recalled) answer))]
     [(question h default entries give)
      (check-main-thread 'minibuffer:read)
      (unless (current-task)
@@ -478,7 +501,7 @@
                         (let ([answer (prompt-answer p)])
                           (if answer (resume answer) (prompt-resume-set! p resume)))))])
              (end-prompt! p)
-             (give v (prompt-chosen p))))
+             (give v (prompt-chosen p) (%recalled-entry p))))
          (lambda ()
            (unless (memq (task-state t) '(paused woken))
              (end-prompt! p)))))]))

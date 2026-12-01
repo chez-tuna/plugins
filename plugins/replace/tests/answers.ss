@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (views) (editing) (echo-area) (replace) (isearch-test) (replace-test))
+(import (tuna) (test) (test-runner) (test-user) (layout-split) (views) (editing) (echo-area) (minibuffer) (replace) (isearch-test) (replace-test) (minibuffer-test screen))
 
 (define asked replace-test:asked)
 
@@ -7,6 +7,12 @@
 (define (at! p) (views:set-point! (isearch-test:view) p))
 
 (define (prompt-for from to) (string-append "Query replacing " from " with " to ": (? for help) "))
+
+(define (contains? text part)
+  (let ([n (string-length part)])
+    (let loop ([i 0])
+      (and (<= (+ i n) (string-length text))
+           (or (string=? part (substring text i (+ i n))) (loop (+ i 1)))))))
 
 (test "M-% reads the text and its replacement, then asks about each match: y and SPC replace, n and DEL skip, ! replaces the rest"
   (isearch-test:show! "r" "foo bar foo Foo FOO foo\n")
@@ -81,19 +87,26 @@
   (check-equal? '("y1 y2 y3\n" #f) (list (text) (replace-test:session)))
   (isearch-test:show! "r5" "x1 x2 x3\n")
   (replace-test:replace! "M-%" "x" "y")
-  (test-user:press! "y n U")
+  (test-user:press! "y n U C-l")
   (check-equal? (list "x1 x2 x3\n" (list 2 (prompt-for "x" "y") "x") 0)
                 (list (text) (asked) (replace:session-count (replace-test:session))))
   (test-user:press! "q")
   (isearch-test:take-said!))
 
-(test "? shows the answers in the prompt until the next key"
+(test "?, C-h and <f1> show every answer in the prompt until the next key"
   (isearch-test:show! "r6" "x1 x2\n")
   (replace-test:replace! "M-%" "x" "y")
-  (test-user:press! "?")
-  (check-equal? "y, Y or SPC replace" (substring (isearch-test:prompt) 0 19))
-  (test-user:press! "n")
-  (check-equal? (prompt-for "x" "y") (isearch-test:prompt))
+  (for-each
+    (lambda (key)
+      (test-user:press! key)
+      (let ([help (isearch-test:prompt)])
+        (check-equal? '() (filter (lambda (answer) (not (contains? help answer)))
+                                  '("y" "Y" "SPC" "n" "N" "DEL" "<delete>" "!" "." "," "^" "u" "U" "e" "E" "C-r" "C-w" "q" "RET"
+                                    "?" "C-h" "<f1>" "C-l" "C-v" "<next>" "M-v" "<prior>" "C-M-v" "M-<next>" "C-M-V" "M-<prior>"
+                                    "C-g"))))
+      (test-user:press! "C-l")
+      (check-equal? (prompt-for "x" "y") (isearch-test:prompt)))
+    '("?" "C-h" "<f1>"))
   (test-user:press! "q")
   (isearch-test:take-said!))
 
@@ -130,4 +143,32 @@
   (test-user:press! "<delete>")
   (check-equal? (list "y1 x2 x3 x4\n" (list 11 (prompt-for "x" "y") "x")) (list (text) (asked)))
   (test-user:press! "q")
+  (isearch-test:take-said!))
+
+(test "U says how many replacements it took back"
+  (isearch-test:show! "u" "x1 x2 x3\n")
+  (replace-test:replace! "M-%" "x" "y")
+  (test-user:press! "y y U")
+  (check-equal? '("x1 x2 x3\n" "Undid 2 replacements") (list (text) (isearch-test:prompt)))
+  (test-user:press! "q")
+  (isearch-test:take-said!))
+
+(test "E asks for the replacement with exact case"
+  (isearch-test:show! "ee" "x1\n")
+  (replace-test:replace! "M-%" "x" "y")
+  (test-user:press! "E")
+  (check-equal? '("Edit replacement string (exact case): " "y") (list (minibuffer-test/screen:question) (minibuffer:input (minibuffer:current-prompt))))
+  (check (isearch-test:cancelling! "C-g"))
+  (isearch-test:take-said!))
+
+(test "<next>, <prior>, C-M-v, M-<next>, C-M-V and M-<prior> scroll and the session stays"
+  (isearch-test:show! "sc" "x1 x2\n")
+  (layout-split:split-below #f)
+  (replace-test:replace! "M-%" "x" "y")
+  (for-each
+    (lambda (key)
+      (test-user:press! key)
+      (check-equal? (list 2 (prompt-for "x" "y") "x") (asked)))
+    '("<next>" "<prior>" "C-M-v" "M-<next>" "C-M-V" "M-<prior>"))
+  (test-user:press! "q C-x 1")
   (isearch-test:take-said!))

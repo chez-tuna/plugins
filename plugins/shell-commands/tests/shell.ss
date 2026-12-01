@@ -63,7 +63,7 @@
   (let ([ended-run (runs:start-for-user "*ended*" "true")])
     (shell-commands-test:ended ended-run)
     (layout:switch-to-buffer ended-run)
-    (check-equal? '((buffers:check-writable "*ended* is read-only"))
+    (check-equal? '((shell-commands:shell-command "*ended* is read-only"))
                   (test-runner:shown-reports-during (lambda () (run shell-commands:shell-command "touch $HOME/ran; echo out" '(4)))))
     (check-equal? #f (file-exists? (shell-commands-test:home-path "ran")))))
 

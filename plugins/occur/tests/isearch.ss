@@ -37,3 +37,10 @@
   (occur-test:listing! (lambda () (test-user:type! "x\\1") (test-user:press! "RET")))
   (check-equal? '((10 "Regexp I-search: (f)oo" "foo") "2 matches for \"(f)oo\" in buffer: src\nxf\nxf\n") (list (here) (occur-test:listed)))
   (test-user:press! "RET"))
+
+(test "M-s o from a search with M-s i off lists the lines in folds too, as occur does"
+  (occur-test:src! "x foo\ny foo\nz foo\n")
+  (views:fold! (occur-test:view) 7 12)
+  (occur-test:listing! (lambda () (test-user:press! "C-s f o o M-s i M-s o")))
+  (check-equal? "3 matches for \"foo\" in buffer: src\nx foo\ny foo\nz foo\n" (occur-test:listed))
+  (test-user:press! "RET"))
