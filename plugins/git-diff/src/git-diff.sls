@@ -223,7 +223,7 @@
 
 (define (%show-selected! repository spec arguments)
   (let ([b (show repository spec arguments)])
-    (layout:select! (or (layout:reuse-view b) (layout:display-buffer b)))))
+    (layout:select! (layout:display-buffer b))))
 
 (define (%files-of arguments)
   (let ([files (find (lambda (a) (and (fx>= (string-length a) 3) (string=? (substring a 0 3) "-- "))) arguments)])
@@ -334,7 +334,7 @@
   (%check-arguments 'git-diff:show-commit arguments)
   (let-values ([(files arguments) (%files-of arguments)])
     (let ([b (show-revision (git-mode:current-repository) revision arguments files)])
-      (layout:select! (or (layout:reuse-view b) (layout:display-buffer b))))))
+      (layout:select! (layout:display-buffer b)))))
 
 (commands:define-command (visit-commit)
   "Shows the commit at point in the commit buffer, in another view, and selects it."
@@ -342,7 +342,7 @@
     (unless revision
       (error 'git-diff:visit-commit "There is no thing at point that could be visited"))
     (let ([b (show-revision (git-mode:current-repository) revision (git:diff-arguments))])
-      (layout:select! (or (layout:reuse-view b) (layout:display-buffer b))))))
+      (layout:select! (layout:display-buffer b)))))
 
 (define (%show-or-scroll! who scroll)
   (let* ([v (views:current)] [repository (git-mode:current-repository)]
@@ -383,7 +383,7 @@
   (let* ([revision (ui:section-value section)] [repository (git-mode:current-repository)]
          [parents (git:details-parents (git:commit-details repository revision))])
     (if (null? parents)
-        (layout:select! (let ([b (show-revision repository revision (git:diff-arguments))]) (or (layout:reuse-view b) (layout:display-buffer b))))
+        (layout:select! (let ([b (show-revision repository revision (git:diff-arguments))]) (layout:display-buffer b)))
         (%show-selected! repository (range-spec (string-append revision "^.." revision)) (git:diff-arguments)))
     #t))
 
@@ -401,7 +401,7 @@
   (let ([b (views:buffer view)])
     (cond
       [(eq? (modes:major-mode b) revision-mode)
-       (layout:select! (or (layout:reuse-view b) (layout:display-buffer b)))
+       (layout:select! (layout:display-buffer b))
        #t]
       [(eq? (modes:major-mode b) mode)
        (%show-selected! (git-mode:current-repository) (buffers:with-buffer b (%spec-of)) (git:diff-arguments))

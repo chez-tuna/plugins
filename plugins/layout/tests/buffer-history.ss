@@ -115,6 +115,54 @@
       (check-equal? (list v) (layout:views))
       (check (eq? v (layout:selected-view))))))
 
+(test "q on another buffer of a view a display made leaves the display's record, so q on the buffer displayed deletes the part"
+  (let-values ([(notes v) (start-notes!)])
+    (let* ([pager (named "*Pager*")] [below (layout:display-buffer pager layout-split:display-below)])
+      (layout:select! below)
+      (layout:switch-to-buffer (named "mail"))
+      (commands:run layout:quit-view)
+      (check (eq? pager (views:buffer below)))
+      (commands:run layout:quit-view)
+      (check-equal? (list v) (layout:views))
+      (check (eq? v (layout:selected-view))))))
+
+(test "q keeps a view a display made when the view has another buffer in its history, and shows it there, as quit-restore-window does"
+  (let-values ([(notes v) (start-notes!)])
+    (let* ([pager (named "*Pager*")] [mail (named "mail")] [below (layout:display-buffer pager layout-split:display-below)])
+      (layout:select! below)
+      (layout:switch-to-buffer mail)
+      (layout:switch-to-buffer pager)
+      (commands:run layout:quit-view)
+      (check-equal? (list v below) (layout:views))
+      (check (eq? mail (views:buffer below))))))
+
+(test "after q on another buffer, q on the buffer displayed keeps the view while it has another buffer in its history"
+  (let-values ([(notes v) (start-notes!)])
+    (let* ([pager (named "*Pager*")] [file (named "file")] [msgs (named "msgs")]
+           [below (layout:display-buffer pager layout-split:display-below)])
+      (layout:select! below)
+      (layout:switch-to-buffer file)
+      (layout:switch-to-buffer msgs)
+      (commands:run layout:quit-view)
+      (check (eq? file (views:buffer below)))
+      (layout:switch-to-buffer pager)
+      (commands:run layout:quit-view)
+      (check-equal? (list v below) (layout:views))
+      (check (eq? file (views:buffer below))))))
+
+(test "q undoes a display's change of the zoom: after C-x 1, a display that splits the zoomed view ends the zoom, and q there brings it back"
+  (let-values ([(notes v) (start-notes!)])
+    (layout:display-buffer (named "other") layout-split:display-right)
+    (layout:select! v)
+    (layout:zoom #f)
+    (let ([below (layout:display-buffer (named "*Pager*") layout-split:display-below)])
+      (check-equal? #f (layout:zoomed-view))
+      (layout:select! below)
+      (commands:run layout:quit-view)
+      (check (eq? v (layout:zoomed-view)))
+      (check-equal? (list v) (layout:views))
+      (layout:zoom #f))))
+
 (test "q undoes a display that placed a region that refuses splits at a side, which goes with its last view, as C-x 0 could delete it"
   (let-values ([(notes v) (start-notes!)])
     (let ([explorer (layout:display-buffer (named "*explorer*")

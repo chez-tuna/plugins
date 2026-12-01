@@ -154,6 +154,12 @@
 
 (define (take-calls!) (let ([c (reverse calls)]) (set! calls '()) c))
 
+(test "display-in-selected-view declines while inhibit-same-view? holds, as Emacs's display-buffer-same-window declines under inhibit-same-window"
+  (let ([first (car (start! "scratch"))] [notes (fresh-name "notes")])
+    (check-equal? #f (parameterize ([layout:inhibit-same-view? #t]) (layout:display-in-selected-view notes)))
+    (check (not (eq? notes (views:buffer first))))
+    (check (eq? first (layout:display-in-selected-view notes)))))
+
 (test "after-switch-to-buffer is called once for each switch to another buffer, with the view, the buffer it left and its point there"
   (let* ([v (car (start! "first"))] [first (views:buffer v)] [notes (fresh-name "notes")] [mail (fresh-name "mail")])
     (buffers:replace! notes 1 1 "one\ntwo\n")

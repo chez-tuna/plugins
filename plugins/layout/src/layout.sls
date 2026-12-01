@@ -20,7 +20,7 @@
 (module %internals
   (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-region
    open-layout! opened-popups current-index index-atom index-of-id atom-of part-of
-   view-of atom-id selected-id shown-views select-id! set-zoom! current-zoom current-order zoom-region children root-node
+   view-of atom-id selected-id shown-views select-id! set-zoom! current-zoom current-order zoom-region zoom-hides? zoom-shows? restore-zoom! children root-node
    locked-node? locked-in? title-of shown-buffer-name draw-layout draw-popups neighbour-of remove-part! check-removable removed-part removal-refusal node-datum
    note-batch save-now! selected-keymaps enclosing-keymaps most-recent-atom atoms-in order-views
    enclosing-region reference-atom other-view-in? deselect-id! same-node? same-region? visible-atoms index-atoms
@@ -513,12 +513,27 @@
   ;; records none.
   (define (select-id! id)
     (reveal! id)
-    (unless (or (index-atom (popups-index) id) (exists (lambda (a) (eqv? (atom-id a) id)) (shown-atoms)))
+    (unless (zoom-shows? id)
       (set-zoom! #f))
     (set-order! (cons id (remv id view-order)))
     (let* ([a (index-atom (current-index) id)] [b (and a (views:buffer (view-of a)))])
       (when (and b (not (buffers:internal-name? (buffers:name b))) (not (views:previewing? (view-of a))))
         (buffers:move-to-front! b))))
+
+  (define (zoom-shows? id)
+    (or (index-atom (popups-index) id) (exists (lambda (a) (eqv? (atom-id a) id)) (shown-atoms))))
+
+  (define (zoom-hides? ix a target)
+    (let ([r (zoom-region ix a target)])
+      (exists (lambda (b) (and (not (same-node? b a)) (holds-range? b (document:node-start r) (document:node-end r))))
+              (visible-atoms))))
+
+  ;; A zoom kept from earlier may name a view that has left since, or
+  ;; hide the view selected since.
+  (define (restore-zoom! z)
+    (set-zoom! (and z (index-atom (current-index) (car z)) z))
+    (unless (zoom-shows? (selected-id))
+      (set-zoom! #f)))
 
   ;; A reveal clause edits the layout, which replaces the parts on the
   ;; view's path, so each round finds them again; a clause that leaves its
@@ -2111,9 +2126,11 @@
 (options:define-option display-action use-other-view procedure?
   "The action layout:display-buffer tries after the rules and the caller's.")
 
+;; A zoom is a new pair each time one is set, so the zoom a display left
+;; is told by its identity from an equal one the user made since.
 (define-record-type %display
   (sealed #t)
-  (fields buffer made?))
+  (fields buffer made? zoom-before zoom-after))
 
 ;; Weak, so a dropped view takes its record with it.
 (define %displays (make-weak-eq-hashtable))
@@ -2123,14 +2140,19 @@
        (append (index-atoms) (index-atom-list (popups-index)))))
 
 ;; A view that already showed the buffer keeps its record, so a second
-;; display of it is undone as the first.
-(define (%note-display! v b before)
+;; display of it is undone as the first, unless the second changed the
+;; zoom, which q must undo too.
+(define (%note-display! v b before zoom-before)
   (note-displayed! v)
-  (let ([was (assq v before)])
+  (let ([was (assq v before)] [zoom-after (current-zoom)])
     (cond
-      [(not was) (eq-hashtable-set! %displays v (make-%display b #t))]
-      [(eq? (cdr was) b) (void)]
-      [else (eq-hashtable-set! %displays v (make-%display b #f))])
+      [(not was) (eq-hashtable-set! %displays v (make-%display b #t zoom-before zoom-after))]
+      [(not (eq? (cdr was) b)) (eq-hashtable-set! %displays v (make-%display b #f zoom-before zoom-after))]
+      [(eq? zoom-before zoom-after) (void)]
+      [else
+       (let ([d (eq-hashtable-ref %displays v #f)])
+         (eq-hashtable-set! %displays v
+           (make-%display b (and d (eq? (%display-buffer d) b) (%display-made? d)) zoom-before zoom-after)))])
     v))
 
 (define display-buffer
@@ -2142,7 +2164,7 @@
      (unless (or (not action) (procedure? action))
        (assertion-violation 'layout:display-buffer "not a procedure" action))
      (check-main-thread 'layout:display-buffer)
-     (let ([before (%views-and-buffers)] [overriding (%overriding)])
+     (let ([before (%views-and-buffers)] [zoom-before (current-zoom)] [overriding (%overriding)])
        (%note-display!
          (or (and overriding (unbox overriding) (not (buffers:internal-name? (buffers:name b)))
                   (let ([action (unbox overriding)])
@@ -2158,7 +2180,7 @@
                  (error 'layout:display-buffer "no view can show the buffer"))
                (unless (eq? (views:buffer v) b) (views:set-buffer! v b))
                v))
-         b before))]))
+         b before zoom-before))]))
 
 (define (%dedicated? v)
   (let ([a (view-node v)]) (and a (dedicated-in? (current-index) a))))
@@ -2270,12 +2292,35 @@
   (unless (buffers:buffer? b)
     (assertion-violation 'layout:display-in-selected-view "not a buffer" b))
   (let* ([v (selected-view)] [id (views:id v)] [ix (index-of-id id)])
-    (and (eq? ix (current-index))
+    (and (not (inhibit-same-view?))
+         (eq? ix (current-index))
          (not (locked-in? ix (index-atom ix id)))
          (not (%dedicated? v))
          (begin
            (unless (eq? (views:buffer v) b) (views:set-buffer! v b))
            v))))
+
+;; Emacs's delete-other-windows selects the window it keeps; here the
+;; view is selected only when the zoom hides the selected one, so a
+;; prompt or a sidebar outside the region stays selected.
+(define (display-zoomed b)
+  (unless (buffers:buffer? b)
+    (assertion-violation 'layout:display-zoomed "not a buffer" b))
+  (check-main-thread 'layout:display-zoomed)
+  (let* ([v (or (reuse-view b) (display-in-selected-view b) ((display-action) b))]
+         [ix (current-index)]
+         [a (and (views:view? v) (index-atom ix (views:id v)))])
+    (when (and a (zoom-hides? ix a 1))
+      ;; A cancel between the zoom and the selection would leave a zoom
+      ;; hiding the selected view; Tuna's dynamic-wind holds cancels off
+      ;; while its in runs.
+      (dynamic-wind
+        (lambda ()
+          (set-zoom! (cons (atom-id a) 1))
+          (unless (zoom-shows? (selected-id))
+            (select-id! (atom-id a))))
+        void void))
+    v))
 
 (define (%check-rules who rules)
   (unless (and (list? rules)
@@ -2411,15 +2456,24 @@
       (error who "no other buffer to show"))))
 
 (commands:define-command (quit-view)
-  "Moves the selected view's buffer to the back of buffers:all. Deletes the view's part if layout:display-buffer made it for the buffer the view shows, or the view's region is dedicated; otherwise shows the view's previous buffer where the view left it, or deletes the part when there is none."
+  "Moves the selected view's buffer to the back of buffers:all. Deletes the view's part if layout:display-buffer made it for the buffer the view shows and the view has no other buffer to show, or the view's region is dedicated; otherwise shows the view's previous buffer where the view left it, or deletes the part when there is none. When the display of that buffer changed the zoom and the zoom is still the one it left, brings back the zoom there was before."
   (let* ([v (selected-view)] [id (views:id v)] [ix (index-of-id id)] [a (index-atom ix id)]
          [d (eq-hashtable-ref %displays v #f)]
-         [d (and d (eq? (%display-buffer d) (views:buffer v)) d)])
+         [d (and d (eq? (%display-buffer d) (views:buffer v)) d)]
+         [unzoom? (and d (not (eq? (%display-zoom-before d) (%display-zoom-after d)))
+                       (eq? (current-zoom) (%display-zoom-after d)))])
     (check-unlocked 'layout:quit-view ix a)
-    (eq-hashtable-delete! %displays v)
+    ;; A quit of another buffer leaves the record, as Emacs's
+    ;; quit-restore-window leaves its quit-restore parameters, so a later
+    ;; quit of the buffer displayed still undoes the display.
+    (when d
+      (eq-hashtable-delete! %displays v))
     (let* ([refusal (removal-refusal ix (removed-part ix a))] [deletable? (not refusal)] [b (views:buffer v)])
       (cond
-        [(and d (%display-made? d) deletable?)
+        ;; As Emacs's quit-restore-window, a view the display made goes
+        ;; only when it has no other buffer to show, so a kept record never
+        ;; deletes a view the user worked in.
+        [(and d (%display-made? d) deletable? (not (exists (lambda (p) (not (eq? p b))) (views:previous-buffers v))))
          (remove-part! ix a)
          (when (and b (buffers:live? b)) (buffers:move-to-back! b))]
         [(%dedicated? v)
@@ -2432,6 +2486,8 @@
            (if deletable?
                (remove-part! ix a)
                (error 'layout:quit-view "no other buffer to show")))]))
+    (when unzoom?
+      (restore-zoom! (%display-zoom-before d)))
     (void)))
 
 (define (%check-switchable who v)
@@ -2477,9 +2533,7 @@
                           [(pair? prefix) 'root]
                           [(and (fixnum? prefix) (fx> prefix 1)) prefix]
                           [else 1])])
-            (unless (let ([r (zoom-region ix a target)])
-                      (exists (lambda (b) (and (not (same-node? b a)) (holds-range? b (document:node-start r) (document:node-end r))))
-                              (visible-atoms)))
+            (unless (zoom-hides? ix a target)
               (error 'layout:zoom "no other views in this region"))
             (set-zoom! (cons (atom-id a) target))))))
   (void))

@@ -295,11 +295,11 @@
   (let* ([existing (%existing-status-buffer repository)] [b (%status-buffer repository)])
     (if existing
         (begin
-          (layout:select! (or (layout:reuse-view b) (layout:display-buffer b)))
+          (layout:select! (layout:display-buffer b))
           (git-mode:refresh-repository repository))
         (begin
           (git-mode:refresh-repository repository)
-          (let ([v (or (layout:reuse-view b) (layout:display-buffer b))])
+          (let ([v (layout:display-buffer b)])
             (layout:select! v)
             (%place-initial! v b))))))
 
