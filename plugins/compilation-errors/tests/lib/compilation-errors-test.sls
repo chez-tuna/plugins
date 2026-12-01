@@ -12,7 +12,7 @@
     (with-output-to-file full (lambda () (display text)))))
 
 (define (build! name lines)
-  (let ([b (runs:start-for-user name (cons "printf" (cons "%s\\n" lines)) (processes:options [directory "~/proj"])
+  (let ([b (runs:start name (cons "printf" (cons "%s\\n" lines)) (processes:options [directory "~/proj"])
              compilation-errors:mode)])
     (test-runner:wait-until (lambda () (runs:status b)))
     b))

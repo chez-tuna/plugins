@@ -125,33 +125,6 @@
   (check-raises (ui-test:raised? 'ui:list-lines "not a buffer") (ui:list-lines 'b (mixed-list) 5))
   (check-raises (ui-test:raised? 'ui:list-lines "not a positive count") (ui:list-lines t (mixed-list) 0)))
 
-(test "reloading ui keeps the rows in the buffer, and a list met afresh writes its rows under a generation past theirs"
-  (let ([mixed-generations (lambda () (map (lambda (a) (cdr (assq 'generation (vector-ref a 1))))
-                                           (cddr (car (document:datums (document:slice (buffers:document t) 7 11))))))])
-    (check-equal? '(0 0) (mixed-generations))
-    (reload-modules! '((ui)))
-    (check-equal? '(0 0) (mixed-generations))
-    (ui:set-rows! t (mixed-list) 2 (lambda (i) (ui:label (vector-ref words i))) choose)
-    (check-equal? '(1 1) (mixed-generations))))
-
-(test "once the maker of a list unloads, its rows draw as nothing: the first draw reports, later draws and RET call nothing"
-  (load-module! '(ui-test maker))
-  (ui-test:show! (buffers:find "*made*"))
-  (check-equal? '("p!" "q!") (map car (rows-drawn (view))))
-  (check-equal? '("module (ui-test maker) is unloaded")
-    (ui-test:report-messages (lambda () (unload-owner! (module-owner '(ui-test maker))) (test-user:settle) (ui-test:drawn (view)))))
-  (check-equal? '() (rows-drawn (view)))
-  (check-equal? '() (ui-test:report-messages (lambda () (ui-test:drawn (view)) (test-user:press! "RET")))))
-
-(test "the same holds for rows a command of the maker set"
-  (load-module! '(ui-test maker-command))
-  (test-user:press! "C-c m")
-  (ui-test:show! (buffers:find "*made2*"))
-  (check-equal? '("p!" "q!") (map car (rows-drawn (view))))
-  (check-equal? '("module (ui-test maker-command) is unloaded")
-    (ui-test:report-messages (lambda () (unload-owner! (module-owner '(ui-test maker-command))) (test-user:settle) (ui-test:drawn (view)))))
-  (check-equal? '() (rows-drawn (view)))
-  (check-equal? '() (ui-test:report-messages (lambda () (ui-test:drawn (view)) (test-user:press! "RET")))))
 
 (define f (buffers:make "*failing*" (ui:list '())))
 (define (failing) (document:token (buffers:document f) 0))

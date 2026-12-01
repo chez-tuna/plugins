@@ -41,12 +41,12 @@
   (let ([lexer (syntax:lexer shell)])
     (check (procedure? lexer))
     (check (eq? lexer (syntax:lexer shell)))
-    (let ([configuration (make-owner '(configuration))])
+    (let ([configuration '(configuration)])
       (call-as-owner configuration (lambda () (tables:set! languages:symbol-characters "shellish" "_")))
       (check (not (eq? lexer (syntax:lexer shell))))
       (let ([changed (syntax:lexer shell)])
         (check (eq? changed (syntax:lexer shell)))
-        (unload-owner! configuration)
+        (call-as-owner configuration (lambda () (tables:set! languages:symbol-characters "shellish" "_-")))
         (check (not (eq? changed (syntax:lexer shell)))))))
   (check-equal? #f (syntax:lexer plain))
   (check-equal? #f (syntax:lexer modes:fundamental)))
@@ -133,7 +133,7 @@
 
 (test "the lexers made from a language have resumers, the plugin's own entries"
   (check (procedure? (tables:ref syntax:resumers (syntax:lexer pyish) #f)))
-  (check-equal? '(syntax) (owner-name (tables:owner syntax:resumers (syntax:lexer pyish)))))
+  (check-equal? '(syntax) (tables:owner syntax:resumers (syntax:lexer pyish))))
 
 (test "an edit inside a string that spans lines lexes again from its line, with the string's state, so the string is whole"
   (let* ([b (buffer-of pyish "a = 1\ns = \"\"\"one\ntwo\nthree\"\"\"\nb = (2)\n")] [doc (lambda () (buffers:document b))])
@@ -162,10 +162,10 @@
   (random-edits! css '("/*" "*/" "\"" "\n" "{" "}" "x" " " "\\")))
 
 (test "a language's entry of the wrong shape is reported when the lexer is made, by the reader of its table, naming the language"
-  (let ([configuration (make-owner '(configuration))])
+  (let ([configuration '(configuration)])
     (call-as-owner configuration (lambda () (tables:set! languages:strings "jsonish" '("\""))))
     (check-raises (buffers-test:raised-with? 'languages:strings-of "the entry is not a list of delimiters"
                     (list "jsonish" '("\"")))
                   (syntax:lexer json))
-    (unload-owner! configuration)
+    (call-as-owner configuration (lambda () (tables:remove! languages:strings "jsonish")))
     (check (procedure? (syntax:lexer json)))))

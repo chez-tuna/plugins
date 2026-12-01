@@ -65,7 +65,7 @@
     (T)))
 
 (test "while the build runs, past the last error says No more errors yet"
-  (let ([b (runs:start-for-user "*slow*" "printf 'a.c:1:1: error: x\\n'; sleep 30" (processes:options [directory "~/proj"])
+  (let ([b (runs:start "*slow*" "printf 'a.c:1:1: error: x\\n'; sleep 30" (processes:options [directory "~/proj"])
              compilation-errors:mode)])
     (test-runner:wait-until (lambda () (compilation-errors-test:find-text b "\na.c:1:1: error")))
     (layout:select! av)

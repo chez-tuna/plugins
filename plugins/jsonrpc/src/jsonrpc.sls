@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (jobs) (buffers) (document) (modes) (json-rpc framing) (json-rpc) (jsonrpc log-lines) (hooks) (options) (tables) (timers) (saved))
+(import (processes) (jobs) (buffers) (document) (modes) (json-rpc framing) (json-rpc) (jsonrpc log-lines) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))
 
@@ -44,134 +44,82 @@
 ;; as well as it can.
 (jobs:define-worker (%reader settings emit receive)
   (import (json-rpc framing) (json) (jsonrpc log-lines))
-  (define log? (vector-ref settings 1))
-  (define from (vector-ref settings 2))
+  (define log? (cdr settings))
   (define (message-of c)
     (cond
       [(not (message-condition? c)) "not JSON"]
       [(and (format-condition? c) (irritants-condition? c))
        (apply format (condition-message c) (condition-irritants c))]
       [else (condition-message c)]))
-  (define (emit-body! x end)
+  (define (emit-body! x)
     (emit
       (cond
-        [(frame-error? x) (vector 'frame-error end (condition-message x))]
+        [(frame-error? x) (vector 'frame-error (condition-message x))]
         [else
          (let ([line (and log? (log-line "<-- " (utf8->string x)))])
-           (guard (c [(json-error? c) (vector 'not-json end line (message-of c))])
-             (vector 'body end line (bytevector->json x))))])))
-  (define (stray-lines parts)
-    (vector 'stray #f (log-lines "stray: " (apply string-append (map utf8->string (reverse parts))))))
+           (guard (c [(json-error? c) (vector 'not-json line (message-of c))])
+             (vector 'body line (bytevector->json x))))])))
   (define (read-pieces! read-piece! at-end!)
     (let loop ()
       (let ([piece (receive)])
         (case piece
           [(end) (at-end!)]
           [(log-on log-off) (set! log? (eq? piece 'log-on)) (loop)]
-          [else (read-piece! (car piece) (cdr piece)) (loop)]))))
-  (case (vector-ref settings 0)
+          [else (read-piece! piece) (loop)]))))
+  (case (car settings)
     [(content-length)
      (let* ([stray '()]
             [reader (make-frame-reader (lambda (bytes) (when log? (set! stray (cons bytes stray)))))])
        (read-pieces!
-         (lambda (bytes end)
-           (for-each (lambda (x) (emit-body! x #f)) (frame-reader-read! reader bytes))
+         (lambda (piece)
+           (for-each emit-body! (frame-reader-read! reader piece))
            (unless (null? stray)
-             (emit (stray-lines stray))
+             (emit (vector 'stray (log-lines "stray: " (apply string-append (map utf8->string (reverse stray))))))
              (set! stray '())))
          void))]
-    ;; A first piece that starts past from is output the log no longer
-    ;; held, so it may begin inside a line.
     [(lines)
-     (let ([reader #f] [base 0] [stray '()])
+     (let ([reader (make-line-reader)])
        (read-pieces!
-         (lambda (bytes end)
-           (unless reader
-             (set! base (- end (bytevector-length bytes)))
-             (set! reader
-               (if (> base from)
-                   (make-mid-stream-line-reader (lambda (skipped) (when log? (set! stray (cons skipped stray)))))
-                   (make-line-reader))))
-           (let ([lines (line-reader-read! reader bytes)])
-             (unless (null? stray)
-               (emit (stray-lines stray))
-               (set! stray '()))
-             (for-each (lambda (line) (emit-body! (car line) (+ base (cdr line)))) lines)))
+         (lambda (piece) (for-each (lambda (line) (emit-body! (car line))) (line-reader-read! reader piece)))
          (lambda ()
-           (when reader
-             (let ([cut (line-reader-held reader)])
-               (when (and log? (fx> (bytevector-length cut) 0))
-                 (emit (vector 'cut #f (log-line "cut: " (utf8->string cut))))))))))]))
+           (let ([cut (line-reader-held reader)])
+             (when (and log? (fx> (bytevector-length cut) 0))
+               (emit (vector 'cut (log-line "cut: " (utf8->string cut)))))))))]))
 
 (module %internals
-  (make-handlers handlers? handlers-request handlers-notification handlers-cancel handlers-orphan handlers-exit
-   no-handlers make-already-answered
-   make-follow follow-owner follow-handlers follow-job follow-job-set! follow-end-sent? follow-end-sent?-set!
-   follow-job-ended? follow-job-ended?-set! follow-inbox follow-inbox-set! follow-held? follow-held?-set!
-   make-connection is-connection? %connection-name %connection-framing %connection-user?
-   %connection-process %connection-process-set! %connection-follow %connection-follow-set!
+  (make-handlers handlers? handlers-request handlers-notification handlers-cancel handlers-exit
+   make-connection is-connection? %connection-name %connection-framing %connection-process %connection-process-set!
+   %connection-job %connection-job-set! %connection-handlers %connection-owner
    %connection-running? %connection-running?-set! %connection-status %connection-status-set!
-   %connection-pending %connection-next-id next-id! %connection-finished? %connection-finished?-set!
+   %connection-pending next-id! %connection-end-sent? %connection-end-sent?-set!
+   %connection-job-ended? %connection-job-ended?-set! %connection-finished? %connection-finished?-set!
    %connection-events %connection-events-set!
    %connection-frame-error-reported? %connection-frame-error-reported?-set!
-   %connection-output-end %connection-output-end-set! %connection-logged-end %connection-logged-end-set!
-   %connection-handlers %connection-owner following?
+   %connection-inbox %connection-inbox-set! %connection-held? %connection-held?-set!
    make-pending is-pending? %pending-connection %pending-id %pending-method %pending-waiting?
    pending-done! %pending-resume %pending-resume-set! %pending-timer-set!
    %pending-on-result %pending-on-error %pending-owner
-   make-events-log adopt-events-log %events-log-buffer
-   connections remember-connection! forget-connection! append-to-log! watch-owner!)
+   make-events-log %events-log-buffer
+   connections remember-connection! forget-connection! append-to-log!)
 
   (define-record-type (%handlers make-handlers handlers?)
     (sealed #t)
     (fields (immutable request handlers-request) (immutable notification handlers-notification)
-            (immutable cancel handlers-cancel) (immutable orphan handlers-orphan) (immutable exit handlers-exit)))
-
-  (define no-handlers (make-handlers #f #f #f #f #f))
-
-  (define-record-type (%already-answered make-already-answered already-answered?)
-    (sealed #t))
+            (immutable cancel handlers-cancel) (immutable exit handlers-exit)))
 
   ;; Messages wait in the inbox, oldest first, while a task that handling
   ;; a message handed work to has yet to take its turn, so the task sees
   ;; that message's effect before any message the program wrote after it.
-  (define-record-type (%follow make-follow follow?)
-    (sealed #t)
-    (fields (immutable owner follow-owner) (immutable handlers follow-handlers)
-            (mutable job follow-job follow-job-set!)
-            (mutable end-sent? follow-end-sent? follow-end-sent?-set!)
-            (mutable job-ended? follow-job-ended? follow-job-ended?-set!)
-            (mutable inbox follow-inbox follow-inbox-set!)
-            (mutable held? follow-held? follow-held?-set!))
-    (protocol
-      (lambda (new)
-        (lambda (owner handlers)
-          (new owner handlers #f #f #f '() #f)))))
-
   (define-record-type (%connection make-connection is-connection?)
     (sealed #t)
-    (fields name framing user? pending
-            (mutable process) (mutable follow) (mutable running?) (mutable status)
-            (mutable next-id) (mutable finished?) (mutable events) (mutable frame-error-reported?)
-            (mutable output-end) (mutable logged-end))
+    (fields name framing handlers owner pending
+            (mutable process) (mutable job) (mutable running?) (mutable status)
+            (mutable next-id) (mutable end-sent?) (mutable job-ended?) (mutable finished?)
+            (mutable events) (mutable frame-error-reported?) (mutable inbox) (mutable held?))
     (protocol
       (lambda (new)
-        (lambda (name framing user? next-id output-end logged-end)
-          (new name framing user? (make-eqv-hashtable) #f #f #t #f next-id #f #f #f output-end logged-end)))))
-
-  (define (%connection-handlers c)
-    (let ([f (%connection-follow c)])
-      (if f (follow-handlers f) no-handlers)))
-
-  (define (%connection-owner c)
-    (let ([f (%connection-follow c)])
-      (and f (follow-owner f))))
-
-  ;; The procedures this plugin hands to processes and jobs call this
-  ;; first, since they may be called once this plugin has unloaded, when
-  ;; its other definitions raise.
-  (define (following? c f)
-    (and (eq? f (%connection-follow c)) (not (%connection-finished? c))))
+        (lambda (name framing handlers owner)
+          (new name framing handlers owner (make-eqv-hashtable) #f #f #t #f 0 #f #f #f #f #f '() #f)))))
 
   (define (next-id! c)
     (let ([id (fx+ (%connection-next-id c) 1)])
@@ -200,27 +148,6 @@
 
   (define (forget-connection! c) (set! connections (remq c connections)))
 
-  ;; The unload of the module that started a connection stops its process
-  ;; and job without calling their procedures, so the connection is dropped
-  ;; then, or it would read as running and requests other modules wait for
-  ;; would never end. One unload action per owner drops all its
-  ;; connections, so many connections make one change, not many.
-  (define watched-owners (make-eq-hashtable))
-
-  (define (watch-owner! owner)
-    (unless (hashtable-contains? watched-owners owner)
-      (hashtable-set! watched-owners owner #t)
-      (on-unload
-        (lambda ()
-          (hashtable-delete! watched-owners owner)
-          (for-each
-            (lambda (c)
-              (when (eq? (%connection-owner c) owner)
-                (if (%connection-user? c)
-                    (%unfollow! c (%ended-by "the following module unloaded"))
-                    (%drop! c))))
-            connections)))))
-
   ;; The log's lines are counted in a queue of their lengths, so trimming
   ;; never reads the buffer's text.
   (define-record-type (%events-log make-events-log events-log?)
@@ -228,30 +155,17 @@
     (fields buffer (mutable total) (mutable head) (mutable tail))
     (protocol (lambda (new) (lambda (buffer) (new buffer 0 '() '())))))
 
-  (define (add-line-length! log n)
-    (let ([cell (list n)])
+  (define (append-to-log! c line)
+    (let* ([buffer (events-buffer c)] [log (%connection-events c)]
+           [doc (buffers:document buffer)] [end (fx- (document:length doc) 1)]
+           [n (fx+ (string-length line) 1)] [cell (list n)])
+      (buffers:splice! buffer end end (document:from-datum (string-append line "\n")))
       (if (null? (%events-log-head log))
           (%events-log-head-set! log cell)
           (set-cdr! (%events-log-tail log) cell))
       (%events-log-tail-set! log cell)
-      (%events-log-total-set! log (+ (%events-log-total log) n))))
-
-  (define (append-to-log! c line)
-    (let* ([buffer (events-buffer c)] [log (%connection-events c)]
-           [doc (buffers:document buffer)] [end (fx- (document:length doc) 1)])
-      (buffers:splice! buffer end end (document:from-datum (string-append line "\n")))
-      (add-line-length! log (fx+ (string-length line) 1))
+      (%events-log-total-set! log (+ (%events-log-total log) n))
       (trim-log! log)))
-
-  (define (adopt-events-log buffer)
-    (let ([log (make-events-log buffer)] [text (document:text (buffers:document buffer))])
-      (let loop ([start 0] [i 0])
-        (cond
-          [(fx= i (string-length text)) log]
-          [(char=? (string-ref text i) #\newline)
-           (add-line-length! log (fx+ (fx- i start) 1))
-           (loop (fx+ i 1) (fx+ i 1))]
-          [else (loop start (fx+ i 1))]))))
 
   (define (trim-log! log)
     (let ([size (events-log-size)])
@@ -263,9 +177,6 @@
               (loop (+ drop n)))
             (when (> drop 0)
               (buffers:splice! (%events-log-buffer log) 1 (+ 1 drop) (document:from-datum "")))))))
-
-  (record-writer (record-type-descriptor %already-answered)
-    (lambda (v port write) (display "#<jsonrpc:already-answered>" port)))
 
   (record-writer (record-type-descriptor %connection)
     (lambda (c port write) (fprintf port "#<jsonrpc-connection ~a>" (%connection-name c))))
@@ -284,7 +195,7 @@
 
 (define-syntax handlers
   (lambda (x)
-    (define names '(request notification cancel orphan exit))
+    (define names '(request notification cancel exit))
     (define (check-names given)
       (let loop ([given given] [seen '()])
         (unless (null? given)
@@ -306,15 +217,13 @@
              #'(let* ([temporary value] ...) (%make-checked-handlers argument ...)))))]
       [_ (syntax-violation 'jsonrpc:handlers "expected (jsonrpc:handlers [name procedure] ...)" x)])))
 
-(define (%make-checked-handlers on-request on-notification on-cancel on-orphan on-exit)
+(define (%make-checked-handlers on-request on-notification on-cancel on-exit)
   (for-each
     (lambda (p)
       (unless (or (not p) (procedure? p))
         (assertion-violation 'jsonrpc:handlers "not a procedure" p)))
-    (list on-request on-notification on-cancel on-orphan on-exit))
-  (make-handlers on-request on-notification on-cancel on-orphan on-exit))
-
-(define already-answered (make-already-answered))
+    (list on-request on-notification on-cancel on-exit))
+  (make-handlers on-request on-notification on-cancel on-exit))
 
 (define (%check-connection who c)
   (unless (is-connection? c)
@@ -335,9 +244,6 @@
   (condition (%make-ended (%connection-status c)) (make-who-condition 'jsonrpc)
     (make-message-condition (format "~a ended" (%connection-name c)))))
 
-(define (%ended-by message)
-  (condition (%make-ended #f) (make-who-condition 'jsonrpc) (make-message-condition message)))
-
 (define (%reporting thunk)
   (guard (e [(not (cancelled? e)) (report e)])
     (thunk)))
@@ -353,206 +259,110 @@
     (when cancel
       (%reporting (lambda () (call-as-owner (%connection-owner c) (lambda () (cancel c id))))))))
 
-(define (%check-start who name command handlers options)
-  (unless (string? name)
-    (assertion-violation who "not a string" name))
-  (unless (and (list? command) (pair? command) (for-all string? command))
-    (assertion-violation who "not a list of a program and its arguments" command))
-  (unless (handlers? handlers)
-    (assertion-violation who "not jsonrpc:handlers" handlers))
-  (unless (processes:options? options)
-    (assertion-violation who "not processes:options" options))
-  (when (processes:options-terminal options)
-    (assertion-violation who "a connection has no terminal" options))
-  (when (processes:options-separate-stderr options)
-    (assertion-violation who "a connection keeps standard error apart itself" options)))
-
-(define (%offset? v) (and (integer? v) (exact? v) (>= v 0)))
-
-(define (%saved-connection? v)
-  (and (vector? v) (fx= (vector-length v) 6)
-       (string? (vector-ref v 0)) (string? (vector-ref v 1))
-       (%offset? (vector-ref v 2)) (%offset? (vector-ref v 3)) (%offset? (vector-ref v 4))
-       (or (not (vector-ref v 5)) (string? (vector-ref v 5)))))
-
-(saved:define-saved %user-connections '() (lambda (v) (and (list? v) (for-all %saved-connection? v))))
-
-(define (%save-user-connections!)
-  (saved:set! %user-connections
-    (map (lambda (c)
-           (let* ([log (%connection-events c)] [buffer (and log (%events-log-buffer log))])
-             (vector (%connection-name c) (processes:id (%connection-process c)) (%connection-next-id c)
-                     (%connection-output-end c) (%connection-logged-end c)
-                     (and buffer (buffers:live? buffer) (buffers:name buffer)))))
-         (filter %connection-user? connections))))
-
-;; A user process ends with Tuna, so after a restart no entry's process is
-;; found.
-(define (%revive! entry)
-  (let ([process (processes:find (vector-ref entry 1))])
-    (when process
-      (let ([c (make-connection (vector-ref entry 0) (framing lines) #t (vector-ref entry 2) (vector-ref entry 3)
-                 (vector-ref entry 4))]
-            [buffer (and (vector-ref entry 5) (buffers:find (vector-ref entry 5)))])
-        (%connection-process-set! c process)
-        (when buffer (%connection-events-set! c (adopt-events-log buffer)))
-        (remember-connection! c)))))
-
-(define (%start-reading! c f from)
-  (follow-job-set! f
-    (jobs:start %reader (vector (%connection-framing c) (> (events-log-size) 0) from)
-      (lambda (value) (when (following? c f) (%take! c f value)))
-      (lambda (ended) (when (following? c f) (%job-ended! c f))))))
-
-(define (%output-receiver c f)
-  (lambda (bytes end)
-    (when (following? c f)
-      (if (eof-object? bytes)
-          (%end-reading! f)
-          (jobs:send! (follow-job f) (cons bytes end))))))
-
-(define (%exit-receiver c f)
-  (lambda (status) (when (following? c f) (%exited! c f status))))
-
 (define start
   (case-lambda
     [(name command handlers) (start name command handlers (processes:options) (framing content-length))]
     [(name command handlers options) (start name command handlers options (framing content-length))]
-    [(name command handlers options message-framing)
-     (%check-start 'jsonrpc:start name command handlers options)
-     (unless (and (symbol? message-framing) (enum-set-member? message-framing (enum-set-universe (%framings))))
-       (assertion-violation 'jsonrpc:start "not a jsonrpc:framing" message-framing))
-     (let* ([c (make-connection name message-framing #f 0 0 0)]
-            [f (make-follow (current-owner) handlers)]
+    [(name command handlers options framing)
+     (unless (string? name)
+       (assertion-violation 'jsonrpc:start "not a string" name))
+     (unless (and (list? command) (pair? command) (for-all string? command))
+       (assertion-violation 'jsonrpc:start "not a list of a program and its arguments" command))
+     (unless (handlers? handlers)
+       (assertion-violation 'jsonrpc:start "not jsonrpc:handlers" handlers))
+     (unless (processes:options? options)
+       (assertion-violation 'jsonrpc:start "not processes:options" options))
+     (when (processes:options-terminal options)
+       (assertion-violation 'jsonrpc:start "a connection has no terminal" options))
+     (when (processes:options-separate-stderr options)
+       (assertion-violation 'jsonrpc:start "a connection keeps standard error apart itself" options))
+     (unless (and (symbol? framing) (enum-set-member? framing (enum-set-universe (%framings))))
+       (assertion-violation 'jsonrpc:start "not a jsonrpc:framing" framing))
+     (let* ([c (make-connection name framing handlers (current-owner))]
             [stderr (processes:line-receiver 0
                       (lambda (line end)
                         (unless (or (eof-object? line) (%connection-finished? c)) (%log! c (log-line "stderr: " line)))))])
-       (%connection-follow-set! c f)
-       (%start-reading! c f 0)
+       (%connection-job-set! c
+         (jobs:start %reader (cons framing (> (events-log-size) 0))
+           (lambda (value) (unless (%connection-finished? c) (%take! c value)))
+           (lambda (ended) (unless (%connection-finished? c) (%job-ended! c)))))
        (remember-connection! c)
        (%connection-process-set! c
-         (guard (e [#t (jobs:stop! (follow-job f)) (forget-connection! c) (raise e)])
-           (processes:start (car command) (cdr command) (%output-receiver c f) (%exit-receiver c f)
+         (guard (e [#t (jobs:stop! (%connection-job c)) (forget-connection! c) (raise e)])
+           (processes:start (car command) (cdr command)
+             (lambda (bytes end)
+               (unless (%connection-finished? c)
+                 (if (eof-object? bytes)
+                     (%end-reading! c)
+                     (jobs:send! (%connection-job c) bytes))))
+             (lambda (status) (unless (%connection-finished? c) (%exited! c status)))
              (processes:options
                [directory (processes:options-directory options)]
                [environment (processes:options-environment options)])
              stderr)))
-       (watch-owner! (current-owner))
        c)]))
-
-(define start-for-user
-  (case-lambda
-    [(name command handlers) (start-for-user name command handlers (processes:options))]
-    [(name command handlers options)
-     (%check-start 'jsonrpc:start-for-user name command handlers options)
-     (let ([c (make-connection name (framing lines) #t 0 0 0)])
-       (%connection-process-set! c
-         (processes:start-for-user (car command) (cdr command)
-           (processes:options
-             [directory (processes:options-directory options)]
-             [environment (processes:options-environment options)]
-             [separate-stderr #t]
-             [full-log (processes:full-log pause)])))
-       (remember-connection! c)
-       (%follow! c 0 handlers)
-       (%save-user-connections!)
-       c)]))
-
-(define (%follow! c from handlers)
-  (let ([old (%connection-follow c)] [f (make-follow (current-owner) handlers)])
-    (%connection-follow-set! c f)
-    (when old (jobs:stop! (follow-job old)))
-    (%start-reading! c f from)
-    (let ([start (processes:attach! (%connection-process c) from (%output-receiver c f) (%exit-receiver c f))])
-      (%connection-output-end-set! c start)
-      (watch-owner! (current-owner))
-      start)))
-
-;; A task still waiting raises instead of waiting for an answer that now
-;; goes to the next follower.
-(define (%unfollow! c ended)
-  (let ([f (%connection-follow c)])
-    (when f
-      (%connection-follow-set! c #f)
-      (jobs:stop! (follow-job f))))
-  (let-values ([(ids waiting) (hashtable-entries (%connection-pending c))])
-    (vector-for-each
-      (lambda (p)
-        (pending-done! p)
-        (when (%pending-resume p)
-          ((%pending-resume p) (lambda () (raise ended)))))
-      waiting)))
 
 (define (%events-log-size-changed size)
   (for-each
     (lambda (c)
-      (let ([f (%connection-follow c)])
-        (unless (or (not f) (follow-end-sent? f) (follow-job-ended? f) (%connection-finished? c))
-          (jobs:send! (follow-job f) (if (> size 0) 'log-on 'log-off)))))
+      (unless (or (%connection-end-sent? c) (%connection-job-ended? c) (%connection-finished? c))
+        (jobs:send! (%connection-job c) (if (> size 0) 'log-on 'log-off))))
     connections))
 
-(define (%take! c f value)
-  (follow-inbox-set! f (append (follow-inbox f) (list value)))
-  (%drain! c f))
+(define (%end-reading! c)
+  (unless (%connection-end-sent? c)
+    (%connection-end-sent?-set! c #t)
+    (jobs:send! (%connection-job c) 'end)))
 
-(define (%drain! c f)
+(define (%exited! c status)
+  (%connection-running?-set! c #f)
+  (%connection-status-set! c status)
+  (%end-reading! c)
+  (%finish-if-done! c))
+
+(define (%job-ended! c)
+  (%connection-job-ended?-set! c #t)
+  (%finish-if-done! c))
+
+(define (%take! c value)
+  (%connection-inbox-set! c (append (%connection-inbox c) (list value)))
+  (%drain! c))
+
+(define (%drain! c)
   (let loop ()
-    (when (and (pair? (follow-inbox f)) (not (follow-held? f)) (following? c f))
-      (let ([value (car (follow-inbox f))])
-        (follow-inbox-set! f (cdr (follow-inbox f)))
+    (when (and (pair? (%connection-inbox c)) (not (%connection-held? c)) (not (%connection-finished? c)))
+      (let ([value (car (%connection-inbox c))])
+        (%connection-inbox-set! c (cdr (%connection-inbox c)))
         (%parsed! c value)
         (loop))))
-  (when (following? c f) (%finish-if-done! c f)))
+  (%finish-if-done! c))
 
 ;; The main loop runs tasks first in, first out, so the task spawned here
 ;; runs after the task just woken or spawned.
 (define (%hold-for-task! c)
-  (let ([f (%connection-follow c)])
-    (when (and f (following? c f) (not (follow-held? f)))
-      (follow-held?-set! f #t)
-      (call-as-owner %self
-        (lambda ()
-          (spawn-task
-            (lambda (restore)
-              (call-with-cancellation-masked
-                (lambda (restore)
-                  (follow-held?-set! f #f)
-                  (%drain! c f))))))))))
-
-(define (%end-reading! f)
-  (unless (follow-end-sent? f)
-    (follow-end-sent?-set! f #t)
-    (jobs:send! (follow-job f) 'end)))
-
-(define (%exited! c f status)
-  (%connection-running?-set! c #f)
-  (%connection-status-set! c status)
-  (%end-reading! f)
-  (%finish-if-done! c f))
-
-(define (%job-ended! c f)
-  (follow-job-ended?-set! f #t)
-  (%finish-if-done! c f))
+  (unless (or (%connection-held? c) (%connection-finished? c))
+    (%connection-held?-set! c #t)
+    (call-as-owner %self
+      (lambda ()
+        (spawn-task
+          (lambda (restore)
+            (call-with-cancellation-masked
+              (lambda (restore)
+                (%connection-held?-set! c #f)
+                (%drain! c)))))))))
 
 ;; Answers still in the job when the program exits are delivered before
 ;; the waiting requests fail, so an exit after its last answer loses none.
-;; A user process's standard error is kept, not followed, so it is logged
-;; once the program has ended.
-(define (%finish-if-done! c f)
-  (when (and (not (%connection-running? c)) (follow-job-ended? f) (null? (follow-inbox f)) (not (follow-held? f))
-             (not (%connection-finished? c)))
+(define (%finish-if-done! c)
+  (when (and (not (%connection-running? c)) (%connection-job-ended? c) (null? (%connection-inbox c))
+             (not (%connection-held? c)) (not (%connection-finished? c)))
     (%connection-finished?-set! c #t)
     (forget-connection! c)
-    (when (%connection-user? c)
-      (let ([errors (processes:error-output (%connection-process c))])
-        (when errors
-          (for-each (lambda (line) (%log! c line)) (log-lines "stderr: " (utf8->string errors))))))
     (let-values ([(ids waiting) (hashtable-entries (%connection-pending c))])
       (vector-for-each (lambda (p) (%fail! p (%ended c))) waiting))
-    (when (%connection-user? c) (%save-user-connections!))
-    (let ([on-exit (handlers-exit (follow-handlers f))])
+    (let ([on-exit (handlers-exit (%connection-handlers c))])
       (when on-exit
-        (%reporting (lambda () (call-as-owner (follow-owner f) (lambda () (on-exit c (%connection-status c))))))))))
+        (%reporting (lambda () (call-as-owner (%connection-owner c) (lambda () (on-exit c (%connection-status c))))))))))
 
 (define (%answer! p value)
   (pending-done! p)
@@ -568,34 +378,24 @@
       (%run-for p (%pending-on-error p) condition))
   (%hold-for-task! (%pending-connection p)))
 
-;; The procedures of an async request run for the owner that sent it; one
-;; that has been unloaded since gets nothing.
 (define (%run-for p procedure value)
-  (let ([owner (%pending-owner p)])
-    (when (owner-live? owner)
-      (call-as-owner owner (lambda () (spawn-task (lambda (restore) (procedure value))))))))
+  (call-as-owner (%pending-owner p) (lambda () (spawn-task (lambda (restore) (procedure value))))))
 
 (define (%parsed! c value)
-  (let* ([end (vector-ref value 1)]
-         [again? (and end (<= end (%connection-logged-end c)))])
-    (when end
-      (%connection-output-end-set! c end)
-      (unless again? (%connection-logged-end-set! c end)))
-    (case (vector-ref value 0)
-      [(body)
-       (unless again? (%log! c (vector-ref value 2)))
-       (let ([message (guard (e [(json-rpc-error? e)
-                                 (unless again? (%log! c (log-line "not a JSON-RPC message: " (condition-message e))))
-                                 #f])
-                        (json->json-rpc-message (vector-ref value 3)))])
-         (when message (%received! c message again?)))]
-      [(not-json)
-       (unless again?
-         (%log! c (vector-ref value 2))
-         (%log! c (log-line "not JSON: " (vector-ref value 3))))]
-      [(stray) (for-each (lambda (line) (%log! c line)) (vector-ref value 2))]
-      [(cut) (%log! c (vector-ref value 2))]
-      [(frame-error) (unless again? (%frame-error! c (vector-ref value 2)))])))
+  (case (vector-ref value 0)
+    [(body)
+     (%log! c (vector-ref value 1))
+     (let ([message (guard (e [(json-rpc-error? e)
+                               (%log! c (log-line "not a JSON-RPC message: " (condition-message e)))
+                               #f])
+                      (json->json-rpc-message (vector-ref value 2)))])
+       (when message (%received! c message)))]
+    [(not-json)
+     (%log! c (vector-ref value 1))
+     (%log! c (log-line "not JSON: " (vector-ref value 2)))]
+    [(stray) (for-each (lambda (line) (%log! c line)) (vector-ref value 1))]
+    [(cut) (%log! c (vector-ref value 1))]
+    [(frame-error) (%frame-error! c (vector-ref value 1))]))
 
 ;; Only the first is reported, so a program that keeps writing stray
 ;; headers does not fill the echo area.
@@ -607,16 +407,12 @@
               (make-message-condition (format "~a broke the framing: ~a; its events log has the rest"
                                         (%connection-name c) message))))))
 
-(define (%received! c message again?)
+(define (%received! c message)
   (cond
     [(json-rpc-response? message)
      (let ([p (hashtable-ref (%connection-pending c) (json-rpc-response-id message) #f)])
        (cond
-         [(not p)
-          (unless again? (%log! c (format "no request waits for: ~s" (json-rpc-response-id message))))
-          (let ([orphan (handlers-orphan (%connection-handlers c))])
-            (when orphan
-              (%reporting (lambda () (call-as-owner (%connection-owner c) (lambda () (orphan c message)))))))]
+         [(not p) (%log! c (format "no request waits for: ~s" (json-rpc-response-id message)))]
          [(json-rpc-response-error message) => (lambda (e) (%fail! p e))]
          [else (%answer! p (json-rpc-response-result message))]))]
     [(json-rpc-notification? message)
@@ -628,13 +424,12 @@
                (lambda ()
                  (notification c (json-rpc-notification-method message) (json-rpc-notification-params message))))))))]
     [(json-rpc-request? message)
-     (let ([handlers (%connection-handlers c)])
-       (call-as-owner (%connection-owner c) (lambda () (spawn-task (lambda (restore) (%answer-request! c handlers message)))))
-       (%hold-for-task! c))]))
+     (call-as-owner (%connection-owner c) (lambda () (spawn-task (lambda (restore) (%answer-request! c message)))))
+     (%hold-for-task! c)]))
 
-(define (%answer-request! c handlers message)
+(define (%answer-request! c message)
   (let ([id (json-rpc-request-id message)] [method (json-rpc-request-method message)]
-        [answer (handlers-request handlers)])
+        [answer (handlers-request (%connection-handlers c))])
     (define (send-error! e) (when (%connection-running? c) (%send! c (make-json-rpc-error-response id e))))
     (cond
       [(not answer)
@@ -647,7 +442,7 @@
                                 (send-error! (make-json-rpc-error json-rpc-internal-error-code (%message-of e)))
                                 #f])
                        (list (answer c method (json-rpc-request-params message))))])
-         (when (and result (not (eq? (car result) already-answered)) (%connection-running? c))
+         (when (and result (%connection-running? c))
            (%send! c (make-json-rpc-response id (car result)))))])))
 
 (define (%message-of e)
@@ -738,40 +533,6 @@
 
 (define (connection? v) (is-connection? v))
 
-(define (user-connection? v) (and (is-connection? v) (%connection-user? v)))
-
-(define (connection-id c)
-  (unless (user-connection? c)
-    (assertion-violation 'jsonrpc:connection-id "not a user connection" c))
-  (processes:id (%connection-process c)))
-
-(define (output-end c)
-  (unless (user-connection? c)
-    (assertion-violation 'jsonrpc:output-end "not a user connection" c))
-  (%connection-output-end c))
-
-(define (follow! c from handlers)
-  (unless (user-connection? c)
-    (assertion-violation 'jsonrpc:follow! "not a user connection" c))
-  (unless (%offset? from)
-    (assertion-violation 'jsonrpc:follow! "not an output offset" from))
-  (unless (handlers? handlers)
-    (assertion-violation 'jsonrpc:follow! "not jsonrpc:handlers" handlers))
-  (when (%connection-finished? c)
-    (assertion-violation 'jsonrpc:follow! "followed to its end" c))
-  (let ([follower (%connection-owner c)])
-    (when (and follower (not (eq? follower (current-owner))))
-      (assertion-violation 'jsonrpc:follow! "already followed by" (owner-name follower))))
-  (when (> from (processes:output-end (%connection-process c)))
-    (assertion-violation 'jsonrpc:follow! "past the output's end" from))
-  (%follow! c from handlers))
-
-(define (find id)
-  (unless (string? id)
-    (assertion-violation 'jsonrpc:find "not a string" id))
-  (exists (lambda (c) (and (%connection-user? c) (string=? id (processes:id (%connection-process c))) c))
-          connections))
-
 (define (pending? v) (is-pending? v))
 
 (define (events-buffer c)
@@ -785,34 +546,5 @@
           (%connection-events-set! c (make-events-log b))
           b))))
 
-(define (%drop! c)
-  (unless (%connection-finished? c)
-    (%connection-finished?-set! c #t)
-    (%connection-running?-set! c #f)
-    (forget-connection! c)
-    (let-values ([(ids waiting) (hashtable-entries (%connection-pending c))])
-      (vector-for-each (lambda (p) (%fail! p (%ended c))) waiting))))
-
-;; A connection's process, job and waiting tasks may belong to a module
-;; that stays loaded, so the requests fail now and the process's and job's
-;; procedures, which call this plugin's, are told it is gone before they
-;; are stopped.
-(on-unload
-  (lambda ()
-    (%save-user-connections!)
-    (for-each
-      (lambda (c)
-        (cond
-          [(%connection-user? c) (%unfollow! c (%ended-by "jsonrpc unloaded"))]
-          [else
-           (let ([f (%connection-follow c)])
-             (%drop! c)
-             (processes:stop! (%connection-process c))
-             (jobs:stop! (follow-job f)))]))
-      connections)))
 
 (hooks:add! events-mode-hook %no-revert)
-
-(for-each %revive! (%user-connections))
-
-(%save-user-connections!)

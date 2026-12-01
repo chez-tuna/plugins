@@ -48,14 +48,3 @@
   (check-equal? '((screen 0) (spans 1) (screen 1)) (logged (lambda () (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #t)))))
   (check-equal? '((spans 0) (screen 0)) (logged (lambda () (modes:set-major-mode modes:fundamental b)))))
 
-(test "the same when syntax-highlighting, loaded again after layout, wraps layout's end of batch"
-  (unload-owner! (module-owner '(syntax-highlighting)))
-  (load-module! '(syntax-highlighting-test marks))
-  (modes:set-major-mode syntax-highlighting-test/marks:mode b)
-  (faces-become b '(("#a" comment)))
-  (test-user:settle)
-  (check-equal? '((spans 0) (screen 0)) (logged (lambda () (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #f)))))
-  (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #t))
-  (faces-become b '(("#a" comment)))
-  (test-user:settle)
-  (check-equal? '((spans 0) (screen 0)) (logged (lambda () (modes:set-major-mode modes:fundamental b)))))

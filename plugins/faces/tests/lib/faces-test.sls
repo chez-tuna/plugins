@@ -112,12 +112,13 @@
 (define (set-case! page theme? css)
   (unless (string? css) (assertion-violation 'faces-test:set-case! "not a string" css))
   (set! %cases (+ %cases 1))
-  (let ([file (format "~a/case-~a.css" (getenv "HOME") %cases)] [theme (module-owner '(modus))])
+  (let ([file (format "~a/case-~a.css" (getenv "HOME") %cases)] [theme (member '(modus) (loaded-modules))])
     (call-with-output-file file
       (lambda (p) (fprintf p "~a\n:root { --faces-test-case: ~a; }\n" css %cases)))
     (cond
       [(and theme? (not theme)) (load-module! '(modus))]
-      [(and (not theme?) theme) (unload-owner! theme)])
+      [(and (not theme?) theme)
+       (assertion-violation 'faces-test:set-case! "the theme stays until Tuna restarts, so a case without it comes first")])
     (tables:set! web:stylesheets 'user file)
     (let ([want (list (number->string %cases) theme?)])
       (test-runner:wait-until

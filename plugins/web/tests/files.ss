@@ -25,7 +25,6 @@
   (let ([r (web-test/http:get path)])
     (list (web-test/http:status r) (web-test/http:header r "content-type") (web-test/http:body r))))
 
-
 (define (head-patch event)
   (and (eq? 'patch (car event))
        (list (cadr event) (caddr event)
@@ -58,15 +57,6 @@
   (check-equal? '(404 404 404 404 404)
     (map (lambda (path) (web-test/http:status (web-test/http:get path)))
          (list (at "%2e%2e/init.ss") (at "../../init.ss") (at "") (format "/files/~a/styler.css" (+ slot 1)) "/files/x/styler.css"))))
-
-(test "a theme replaces a plugin's stylesheet by setting the same name, and connected pages get it without reloading"
-  (load-module! '(dark))
-  (check-equal? (list #f #f (list (list (link-id) (string-append (at "dark.css") "?v=1")))) (head-patch (next)))
-  (check-equal? '(200 "text/css; charset=utf-8" "main { color: white; }\n") (file (at "dark.css"))))
-
-(test "taking the theme's change back brings the plugin's file back"
-  (unload-owner! (module-owner '(dark)))
-  (check-equal? (list #f #f (list (list (link-id) (string-append (at "styler.css") "?v=1")))) (head-patch (next))))
 
 (test "a test file's entries are relative to the configuration folder, and a name set later comes later on the page"
   (tables:set! web:stylesheets 'extra "extra.css")
@@ -113,6 +103,11 @@
 (define (head-sources)
   (map (lambda (script) (web-test/http:element-attribute script "src"))
        (web-test/http:elements-named (car (web-test/http:elements-named (web-test/http:page-markup (web-test/http:page)) 'head)) 'script)))
+
+(test "a theme replaces a plugin's stylesheet by setting the same name, and connected pages get it without reloading"
+  (load-module! '(dark))
+  (check-equal? (list #f #f (list (list (link-id) (string-append (at "dark.css") "?v=1")))) (head-patch (next)))
+  (check-equal? '(200 "text/css; charset=utf-8" "main { color: white; }\n") (file (at "dark.css"))))
 
 (test "a script's entry makes connected pages reload, since a browser cannot unload a module it has run, and pages load it after Datastar and tuna"
   (tables:set! web:scripts 'clipboard "clipboard.js")

@@ -992,10 +992,6 @@
   "Removes the highlights that ended searches left in VIEW."
   (%clear-lingering! view))
 
-(define (%end-all!)
-  (vector-for-each (lambda (s) (%finish! s #t)) (hashtable-values %searches))
-  (vector-for-each search:end-highlight! (hashtable-values %lingering)))
-
 (keys:bind! keys:global "C-s" forward)
 (keys:bind! keys:global "C-r" backward)
 (keys:bind! keys:global "C-M-s" forward-regexp)
@@ -1045,4 +1041,3 @@
 (keys:bind! edit-keymap "C-s" edit-forward)
 (keys:bind! edit-keymap "C-r" edit-backward)
 (tables:set! web:stylesheets 'isearch "isearch/isearch.css")
-(on-unload %end-all!)

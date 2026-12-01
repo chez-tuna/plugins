@@ -1,6 +1,6 @@
 (import (tuna) (options) (ask) (test-runner) (exit-errors) (exit-errors-test log))
 
-(on-unload (lambda () (exit-errors-test/log:note! "configuration unloading")))
+(on-exit (lambda () (exit-errors-test/log:note! "configuration exiting")))
 
 (options:set! ask:y-or-n-reader (lambda (question) (exit-errors-test/log:note! "asked") #f))
 

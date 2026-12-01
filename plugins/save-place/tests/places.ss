@@ -39,16 +39,6 @@
   (save-place-test/visits:write-file! "moved.txt" "short\n")
   (check-equal? 7 (save-place-test/visits:reopened-point "moved.txt")))
 
-(test "unloading turns save-place off and keeps its places; loading turns it on"
-  (save-place-test/visits:write-file! "kept.txt" "one\ntwo\n")
-  (save-place-test/visits:write-file! "off.txt" "one\ntwo\n")
-  (save-place-test/visits:leave! "kept.txt" 5)
-  (unload-owner! (module-owner '(save-place)))
-  (save-place-test/visits:leave! "off.txt" 5)
-  (load-module! '(save-place))
-  (check-equal? (cons (save-place-test/visits:home-file "kept.txt") 5) (place "kept.txt"))
-  (check-equal? #f (place "off.txt")))
-
 (test "a temporary visit, as a picker's preview makes, opens the file at its place, and killing it keeps the place"
   (save-place-test/visits:write-file! "preview.txt" "one\ntwo\nthree\n")
   (save-place-test/visits:leave! "preview.txt" 6)

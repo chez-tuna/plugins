@@ -1,5 +1,4 @@
-(import (tuna) (timers) (processes) (processes-test family) (processes-test quitting)
-        (only (processes running) watched-groups))
+(import (tuna) (timers) (processes) (processes-test family) (processes-test quitting))
 
 (define (file name) (string-append (getenv "HOME") "/" name))
 
@@ -7,7 +6,7 @@
 
 (let ([leader (car (processes-test/family:wait-for-pids (file "before")))])
   (let wait ([tries 3000])
-    (unless (or (memv leader (watched-groups)) (zero? tries))
+    (unless (or (memv leader (eval-in-module '(running:watched-groups) '(processes))) (zero? tries))
       (timers:sleep 0.01)
       (wait (- tries 1)))))
 

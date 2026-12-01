@@ -45,19 +45,6 @@
   (test-user:press! "a")
   (check-equal? '(again) log))
 
-(test "a module's entry replaces another's and adds a group; when it unloads, the entry it replaced comes back"
-  (load-module! '(transient-test extra))
-  (test-user:press! "C-c m")
-  (check-equal? '("Merge" ("Arguments" ("- f" "Fast-forward only" "--ff-only") ("- n" "No fast-forward" "--no-ff") ("- s" "Strategy" "--strategy="))
-                  ("Actions" ("m" "Squash instead")) ("More" ("s" "Squash")))
-                (transient-test:menu))
-  (test-user:press! "m")
-  (check-equal? '() (transient-test/magit:merges))
-  (unload-owner! (module-owner '(transient-test extra)))
-  (test-user:press! "C-c m")
-  (check-equal? '("Actions" ("m" "Merge")) (list-ref (transient-test:menu) 2))
-  (test-user:press! "C-g"))
-
 (test "remove! removes an entry and its key, whichever module added them"
   (test-user:press! "C-c t")
   (transient:remove! transient-test/magit:merge-menu "- s")
@@ -113,21 +100,6 @@
   (test-runner:reports-during (lambda () (test-user:press! "C-c t")))
   (check-equal? '("z is not in this menu") (report-messages (lambda () (test-user:press! "z"))))
   (check (transient-test:menu))
-  (test-user:press! "C-g"))
-
-(test "a second computed group with an equal heading replaces the first, which comes back when the replacer's module unloads"
-  (commands:run transient-test/computed:show-menu)
-  (test-user:settle)
-  (check-equal? '(("Computed" ("p" "Original"))) (transient-test:menu))
-  (load-module! '(transient-test recomputed))
-  (test-user:settle)
-  (check-equal? '(("Computed" ("q" "Replacement"))) (transient-test:menu))
-  (test-user:press! "q")
-  (check-equal? '(#f (replacement)) (list (transient-test:menu) (transient-test/computed:log)))
-  (commands:run transient-test/computed:show-menu)
-  (unload-owner! (module-owner '(transient-test recomputed)))
-  (test-user:settle)
-  (check-equal? '(("Computed" ("p" "Original"))) (transient-test:menu))
   (test-user:press! "C-g"))
 
 (transient:define-menu hm "Headings.")

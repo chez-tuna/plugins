@@ -135,17 +135,3 @@
   (check-equal? '(3 1) (list (length (chat:chats-for (chat:buffer e))) (length (chat:chats-for (chat:buffer e) 'chat-test/fake-agents:echo))))
   (options:unset! chat:default-source))
 
-(test "a chat's root is marked with its source and session, rewritten when the session changes, so a reload of chat finds every buffer, its prompt kept"
-  (let ([echo-buffer (chat:buffer e)])
-    (chat:show! e)
-    (test-user:type! "draft")
-    (chat-test/fake-talks:move! e "echo-moved")
-    (test-user:settle)
-    (let ([root (document:token (buffers:document echo-buffer) 0)])
-      (check-equal? '(chat-test/fake-agents:echo "echo-moved")
-        (list (document:node-attribute root 'source #f) (document:node-attribute root 'session #f))))
-    (reload-modules! '((chat)))
-    (test-user:settle)
-    (check (eq? echo-buffer (chat:buffer e)))
-    (check-equal? "Done now\ndraft\n" (chat-test:shown e))
-    (check (eq? e (chat:conversation-of echo-buffer)))))

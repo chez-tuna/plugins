@@ -94,13 +94,6 @@
     (check (views:call-with-view v (lambda () (eq? (views:current) v))))
     (check-raises (test-runner:raised-with 'views:call-with-view "not a procedure") (views:call-with-view v 5))))
 
-(test "the values a module sets for a view go when it unloads"
-  (let ([v (views:make (buffers:make (buffers:free-name "notes") "one\n"))])
-    (call-as-owner (module-owner '(views-test wide)) (lambda () (views-test/wide:widen-view! v)))
-    (check-equal? 3 (views:with-view v (views:drawn-screens)))
-    (unload-owner! (module-owner '(views-test wide)))
-    (check-equal? 2 (views:with-view v (views:drawn-screens)))))
-
 (test "a view keeps state per node, apart from other views, and it goes with its node"
   (let* ([m (buffers:make (buffers:free-name "m")
               (views-test/md:doc '() (views-test/md:para '() "a\n") (views-test/md:para '() "b\n")))]

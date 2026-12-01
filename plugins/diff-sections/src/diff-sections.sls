@@ -389,16 +389,10 @@
 
 (define %held (make-weak-eq-hashtable))
 
-;; A refiner whose plugin has unloaded cannot run, so a buffer that still
-;; names it, as a local value set by another plugin can, has no refiner.
-(define (%refiner-in-effect)
-  (let ([r (refiner)])
-    (and r (owner-live? (%refiner-owner r)) r)))
-
 (define (refiner-of buffer)
   (unless (buffers:buffer? buffer)
     (assertion-violation 'diff-sections:refiner-of "not a buffer" buffer))
-  (buffers:with-buffer buffer (%refiner-in-effect)))
+  (buffers:with-buffer buffer (refiner)))
 
 (define (%refinement-of refiner file)
   (let ([r (and refiner (hashtable-ref %refinements (%key-of refiner file) #f))])
@@ -406,7 +400,7 @@
 
 (define (%pairs-of file)
   (and (not (diff:file-combined? file))
-       (let ([r (%refinement-of (%refiner-in-effect) file)]) (and r (%refinement-pairs r)))))
+       (let ([r (%refinement-of (refiner) file)]) (and r (%refinement-pairs r)))))
 
 (define (file-section-of section buffer)
   (unless (and (document:node? section) (buffers:buffer? buffer))
@@ -436,14 +430,11 @@
     (eq-hashtable-set! %held b
       (if refiner (map (lambda (s) (%key-of refiner (document:node-attribute s 'file))) (%file-sections b)) '()))))
 
-;; A request whose refiner's plugin has unloaded will never be answered.
 (define (%drop-unheld!)
   (let ([held (make-hashtable equal-hash equal?)])
     (vector-for-each (lambda (keys) (for-each (lambda (k) (hashtable-set! held k #t)) keys)) (hashtable-values %held))
     (vector-for-each (lambda (k) (unless (hashtable-contains? held k) (hashtable-delete! %refinements k)))
-                     (hashtable-keys %refinements))
-    (vector-for-each (lambda (k) (unless (owner-live? (%refiner-owner (car k))) (hashtable-delete! %pending k)))
-                     (hashtable-keys %pending))))
+                     (hashtable-keys %refinements))))
 
 (define (%group-by-container b sections)
   (let loop ([sections sections] [groups '()])
@@ -460,7 +451,7 @@
   (unless (buffers:buffer? buffer)
     (assertion-violation 'diff-sections:refine! "not a buffer" buffer))
   (when (buffers:live? buffer)
-    (let-values ([(refiner source) (buffers:with-buffer buffer (values (%refiner-in-effect) (source)))])
+    (let-values ([(refiner source) (buffers:with-buffer buffer (values (refiner) (source)))])
       (when source
         (%hold! buffer)
         (%drop-unheld!))

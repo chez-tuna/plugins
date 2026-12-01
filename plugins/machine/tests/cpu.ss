@@ -9,7 +9,6 @@
 
 (define (pair-of a b) (machine-test:pair-of machine:cpu link a b))
 
-
 (test "on this machine CPU usage is a share, recorded from the second reading on"
   (sampler-test:wanting machine:cpu 1
     (lambda ()

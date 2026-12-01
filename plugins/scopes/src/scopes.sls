@@ -17,8 +17,8 @@
         (assertion-violation 'scopes:current "not a scope or #f" s))
       s)))
 
-;; Keyed by name, so the plugin that made a key finds the scopes' values
-;; again after it reloads.
+;; Keyed by name, so a key made again, as when its definition is evaluated
+;; again, finds the scopes' values.
 (define %keys (make-eq-hashtable))
 
 (define (make-key name)

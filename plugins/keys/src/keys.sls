@@ -31,7 +31,7 @@
    event-basic-type-of event-modifiers-of dropped-mouse-key? drag-as-click pending-typed pending-seq pending-posn make-pending
    current-press make-press current-keys current-shifted current-session current-event make-quit
    running-press session-wrappers session-wrappers-set! press-handed? press-handed?-set! press-wrapped? press-wrapped?-set! press-session
-   push-temporary! end-temporary! end-temporaries! end-owned! test-temporaries! quit-paused!
+   push-temporary! end-temporary! end-temporaries! test-temporaries! quit-paused!
    set-prefix! prefix-keys push-universal-arguments! give-page-settings! client-quit-keys
    call-ending-idleness printing?)
 
@@ -244,8 +244,6 @@
     (unless (valid-event? v)
       (assertion-violation who "not an event" v)))
 
-  ;; A command's name, kept from when it was bound, names it once its
-  ;; module has unloaded and the commands plugin has forgotten it.
   (define names (make-weak-eq-hashtable))
 
   (define (remember-name! v)
@@ -642,11 +640,7 @@
     (let ([s (temporary-session t)])
       (when (memq t (session-temporaries s))
         (session-temporaries-set! s (remq t (session-temporaries s)))
-        ;; on-exit is the pusher's code, run as the pusher: in the pusher's
-        ;; own unload actions, as they are; elsewhere, once the pusher's
-        ;; unload has begun there is nothing of it to run.
-        (guard (c [(and (unloaded? c) (eq? (unloaded-owner c) (temporary-owner t))) (void)]
-                  [(not (cancelled? c)) (report c)])
+        (guard (c [(not (cancelled? c)) (report c)])
           (if (eq? (current-owner) (temporary-owner t))
               ((temporary-on-exit t))
               (call-as-owner (temporary-owner t) (temporary-on-exit t)))))))
@@ -654,26 +648,7 @@
   (define (end-temporaries! s)
     (for-each end-temporary! (session-temporaries s)))
 
-  (define (end-owned! owner)
-    (vector-for-each
-      (lambda (s)
-        (for-each
-          (lambda (t) (when (or (not owner) (equal? (temporary-owner t) owner)) (end-temporary! t)))
-          (session-temporaries s)))
-      (hashtable-values sessions)))
-
-  ;; One unload action per owner, not one per push: the configuration and
-  ;; the REPL push from every command the user runs and unload only at the
-  ;; end.
-  (define watched
-    (let ([t (make-hashtable equal-hash equal?)])
-      (hashtable-set! t %self #t)
-      t))
-
   (define (push-temporary! s keymap keep on-exit owner prompt)
-    (unless (hashtable-contains? watched owner)
-      (on-unload (lambda () (hashtable-delete! watched owner) (end-owned! owner)))
-      (hashtable-set! watched owner #t))
     (let ([t (make-temporary s keymap keep on-exit owner prompt)])
       (session-temporaries-set! s (cons t (session-temporaries s)))
       t))
@@ -880,8 +855,7 @@
     (assertion-violation 'keys:bind! "neither a command nor a keymap" binding))
   (remember-name! binding)
   ;; A leading part bound to a keymap is set to that keymap as this
-  ;; binder's change too, so the part stays a prefix when the keymap's
-  ;; binder unloads, and a mark does not hide the keymap's bindings.
+  ;; binder's change too, so a mark does not hide the keymap's bindings.
   (let loop ([i 0])
     (when (fx< i (string-length keys))
       (when (char=? (string-ref keys i) #\space)
@@ -1310,8 +1284,3 @@
     (give-page-settings!)))
 
 (hooks:add! web:client-removed quit-client-reads!)
-
-(on-unload
-  (lambda ()
-    (end-owned! #f)
-    (quit-reads! (lambda (r) #t))))

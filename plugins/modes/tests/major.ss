@@ -137,12 +137,6 @@
   (tables:set! modes:lighters modes-test/text:mode "Prose")
   (check-equal? "Prose" (modes:lighter modes-test/text:mode)))
 
-(test "a configuration's lighter wins over the defining module's, and stays when that module reloads"
-  (tables:set! modes:lighters modes-test/code:mode "Cd")
-  (reload-modules! '((modes-test code)))
-  (check-equal? "Cd" (modes:lighter modes-test/code:mode))
-  (tables:remove! modes:lighters modes-test/code:mode))
-
 (tables:define-table child-keymap)
 
 (hooks:define-hook child-hook)
@@ -172,18 +166,3 @@
     '(major-keymap major-lighter major-hook major-parent major-plugin-only)
     '("not a keymap" "not a string" "not a hook" "not a mode" "not a boolean")))
 
-(test "a major mode defined again without a clause drops what that clause gave; unloading the module takes its entries back"
-  (modes-test:write-module! "mine"
-    (string-append "#!tuna\n(import (modes) (prog) (hooks) (tables))\n(tables:define-table keymap)\n(hooks:define-hook hook)\n"
-                   "(modes:define-major-mode mode (hook hook) (keymap keymap) (parent prog:mode) (lighter \"Mine\"))\n"))
-  (load-module! '(mine))
-  (check-equal? '((mine:mode prog:mode) "Mine") (list (modes:ancestry 'mine:mode) (modes:lighter 'mine:mode)))
-  (modes-test:write-module! "mine"
-    "#!tuna\n(import (modes) (hooks) (tables))\n(tables:define-table keymap)\n(hooks:define-hook hook)\n(modes:define-major-mode mode (keymap keymap) (hook hook))\n")
-  (reload-modules! '((mine)))
-  (check-equal? '((mine:mode) "mine") (list (modes:ancestry 'mine:mode) (modes:lighter 'mine:mode)))
-  (let ([b (buffers:make "mine" "x")])
-    (modes:set-major-mode 'mine:mode b)
-    (unload-owner! (module-owner '(mine)))
-    (check-equal? '(#f #f #f) (map (lambda (t) (tables:ref t 'mine:mode #f)) (list modes:hooks modes:keymaps modes:lighters)))
-    (check-equal? 'mine:mode (modes:major-mode b))))

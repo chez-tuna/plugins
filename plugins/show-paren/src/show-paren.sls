@@ -133,4 +133,3 @@
 
 (hooks:add! commands:after-command %message-on-close)
 (tables:set! web:stylesheets 'show-paren "show-paren/show-paren.css")
-(on-unload (lambda () (for-each %clear! %drawn) (set! %drawn '())))

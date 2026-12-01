@@ -101,15 +101,103 @@
              (apply values results)
              (loop (cdr forms) (call-with-values (lambda () (evaluate (car forms))) list)))))]))
 
-(define (eval-file path)
-  (unless (string? path) (assertion-violation 'eval:eval-file "not a path" path))
+(define (%procedure-definition? form defined)
+  (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
+       (let ([head (cadr form)])
+         (or (pair? head)
+             (and (symbol? head) (pair? (cddr form)) (null? (cdddr form))
+                  (or (memq head defined)
+                      (let ([expr (caddr form)])
+                        (and (pair? expr) (memq (car expr) '(lambda case-lambda))))))))))
+
+(define (%module-forms path)
+  (let ([text (call-with-input-file path get-string-all)])
+    (%read-all (if (%starts-with? "#!tuna" text) (substring text 6 (string-length text)) text))))
+
+;; Chez's own definition forms define syntax, record types or values, which
+;; the module's compiled code used as it compiled.
+(define %chez-definers
+  '(define-syntax define-values define-record-type define-record define-enumeration define-condition-type
+    define-ftype define-structure))
+
+;; Only procedures change while Tuna runs: a form that defines one with
+;; define, or with a definer macro, which defines with define-public, is
+;; evaluated in the module. Every other form takes effect when Tuna
+;; restarts, a value, a macro, a record type or an import included.
+(define (%eval-module-file path module)
+  (define (procedure-names)
+    (map (lambda (d) (string->symbol (%unqualified (symbol->string (car d))))) (module-definitions module)))
+  (let ([before (procedure-names)])
+    (let loop ([forms (%module-forms path)] [evaluated '()] [skipped '()])
+      (if (null? forms)
+          (let ([added (filter (lambda (name) (not (memq name before))) (procedure-names))])
+            (values (length evaluated) (length (filter (lambda (name) (memq name added)) evaluated)) (reverse skipped)))
+          (let ([form (car forms)])
+            (cond
+              [(and (pair? form) (eq? (car form) 'begin) (list? form))
+               (loop (append (cdr form) (cdr forms)) evaluated skipped)]
+              ;; A module file always holds its imports, so counting them
+              ;; would name a restart after every evaluation.
+              [(and (pair? form) (eq? (car form) 'import))
+               (loop (cdr forms) evaluated skipped)]
+              [(or (%procedure-definition? form before)
+                   (and (pair? form) (symbol? (car form)) (not (eq? (car form) 'define))
+                        (not (memq (car form) %chez-definers)) (%definer? (car form))))
+               (eval-in-module form module)
+               (loop (cdr forms) (cons (%definition-name form) evaluated) skipped)]
+              [else (loop (cdr forms) evaluated (cons (%definition-name form) skipped))]))))))
+
+(define (%unqualified s)
+  (let loop ([i (fx- (string-length s) 1)])
+    (cond
+      [(fx< i 0) s]
+      [(char=? (string-ref s i) #\:) (substring s (fx+ i 1) (string-length s))]
+      [else (loop (fx- i 1))])))
+
+(define (%count n singular) (format "~a ~a~a" n singular (if (= n 1) "" "s")))
+
+(define (%module-file-message module evaluated added skipped)
+  (let* ([names (filter values skipped)]
+         [shown (if (> (length names) 3) (list-head names 3) names)]
+         [others (- (length skipped) (length shown))]
+         [parts (append (map symbol->string shown)
+                        (if (= others 0) '() (list (%count others (if (null? shown) "form" "other form")))))])
+    (string-append
+      (format "Evaluated ~a in ~s" (%count evaluated "definition") module)
+      (if (= added 0) "" (format ", ~a of them new" added))
+      (if (null? parts)
+          ""
+          (format "; not evaluated: ~a, which ~a when Tuna restarts"
+            (if (null? (cdr parts))
+                (car parts)
+                (format "~{~a~^, ~} and ~a" (reverse (cdr (reverse parts))) (car (reverse parts))))
+            (if (= (length skipped) 1) "applies" "apply"))))))
+
+(define (%eval-file path)
   (let* ([path (%normal-path path)] [module (%path-module 'eval:eval-file path)])
     (cond
-      [module (if (module-owner module) (reload-modules! (list module)) (load-module! module)) (void)]
-      [(string=? path (plugins:configuration-file)) (plugins:load-configuration!)]
+      [(and module (member module (loaded-modules)))
+       (let-values ([(evaluated added skipped) (%eval-module-file path module)])
+         (%module-file-message module evaluated added skipped))]
+      [module (load-module! module) #f]
+      ;; The configuration's forms run as at start: each one that raises is
+      ;; reported and the next runs.
+      [(string=? path (plugins:configuration-file))
+       (for-each
+         (lambda (form)
+           (call-as-owner (plugins:configuration-owner)
+             (lambda () (plugins:call-reporting form (lambda () (plugins:eval-form form)) void))))
+         (plugins:file-forms path))
+       #f]
       [else
        (for-each (lambda (form) (call-as-owner (plugins:repl-owner) (lambda () (plugins:eval-form form))))
-                 (%read-all (call-with-input-file path get-string-all)))])))
+                 (plugins:file-forms path))
+       #f])))
+
+(define (eval-file path)
+  (unless (string? path) (assertion-violation 'eval:eval-file "not a path" path))
+  (%eval-file path)
+  (void))
 
 (define (%write-values port vs)
   (unless (null? vs)
@@ -133,12 +221,7 @@
         (display (%written shown (print-length) (print-level)) port))))
 
 (define (%definer? head)
-  (let* ([s (symbol->string head)]
-         [name (let loop ([i (fx- (string-length s) 1)])
-                 (cond
-                   [(fx< i 0) s]
-                   [(char=? (string-ref s i) #\:) (substring s (fx+ i 1) (string-length s))]
-                   [else (loop (fx- i 1))]))])
+  (let ([name (%unqualified (symbol->string head))])
     (or (string=? name "define")
         (and (fx> (string-length name) 7) (string=? (substring name 0 7) "define-")))))
 
@@ -271,10 +354,8 @@
       (assertion-violation 'eval:region "not a range of the buffer" (list start end)))
     (%show-or-insert 'eval:region (document:text doc start end) (files:path buffer) #f)))
 
-;; A failure eval-file handles itself, such as a module's reload that
-;; raised, reaches the user only through report, made by the task that ran
-;; the operation; a warning counts too, since the confirmation would
-;; replace it on the echo area's one line.
+;; A warning counts as a failure, since the confirmation would replace it
+;; on the echo area's one line.
 (define %reports 0)
 
 (define (%note-report report c)
@@ -282,50 +363,23 @@
   (report c))
 
 (commands:define-command (buffer [buffer (buffers:current)])
-  "Evaluates BUFFER whole, as its file when it visits one, asking to save it first, then says so when nothing was reported meanwhile."
+  "Evaluates BUFFER whole, as its file when it visits one, asking to save it first, then says so when nothing was reported meanwhile. In a loaded module's file it redefines or adds each procedure the file defines and evaluates nothing else."
   (unless (buffers:buffer? buffer)
     (assertion-violation 'eval:buffer "not a buffer" buffer))
   (let* ([path (files:path buffer)] [file? (and path (file-exists? path))] [reports %reports])
     (when (and file? (buffers:modified? buffer) (ask:y-or-n? (format "Save ~a first? " (buffers:name buffer))))
       (files:save-buffer buffer))
-    (%evaluate
-      (lambda ()
-        (if file?
-            (eval-file path)
-            (eval-text (document:text (buffers:document buffer)) path))))
-    (when (= reports %reports)
-      (echo-area:message! "Evaluated the ~a buffer" (buffers:name buffer)))))
-
-(define (%listed texts)
-  (if (null? (cdr texts))
-      (car texts)
-      (format "~{~a~^, ~} and ~a" (list-head texts (fx- (length texts) 1)) (car (last-pair texts)))))
-
-(define (%reload-message modules configuration? libraries)
-  (let ([reloaded (append (map (lambda (name) (format "~s" name)) modules)
-                          (if configuration? (list (path-last (plugins:configuration-file))) '()))]
-        [restart (map (lambda (name) (format "~s" name)) libraries)])
-    (cond
-      [(and (null? reloaded) (null? restart)) "Nothing changed"]
-      [(null? restart) (format "Reloaded ~a" (%listed reloaded))]
-      [(null? reloaded) (format "Restart Tuna to load ~a" (%listed restart))]
-      [else (format "Reloaded ~a; restart Tuna to load ~a" (%listed reloaded) (%listed restart))])))
-
-(define (%reloaded-file? buffer)
-  (let ([path (files:path buffer)])
-    (and path
-         (let ([path (%normal-path path)])
-           (or (string=? path (plugins:configuration-file))
-               (let ([module (guard (c [(error? c) #f]) (%path-module 'eval:reload path))])
-                 (and module (module-owner module) #t)))))))
-
-(commands:define-command (reload)
-  "Offers to save each modified buffer of a loaded module's file or of the configuration, then reloads every loaded module whose file changed, with its importers, in one reload, and reads the configuration again if its file changed; then says what it reloaded and which plain libraries need a restart, when nothing was reported meanwhile."
-  (files:save-some-buffers %reloaded-file?)
-  (let ([reports %reports])
-    (let-values ([(port results) (%evaluate plugins:reload!)])
+    (let-values ([(port results)
+                  (%evaluate
+                    (lambda ()
+                      (if file?
+                          (%eval-file path)
+                          (begin (eval-text (document:text (buffers:document buffer)) path) #f))))])
       (when (= reports %reports)
-        (echo-area:message! "~a" (apply %reload-message results))))))
+        (let ([told (car results)])
+          (if told
+              (echo-area:message! "~a" told)
+              (echo-area:message! "Evaluated the ~a buffer" (buffers:name buffer))))))))
 
 (keys:bind! keys:global "M-:" expression)
 (keys:bind! chez-scheme:keymap "C-c C-r" region)

@@ -129,51 +129,14 @@
     (check-equal? "a\n" (document:text (buffers:document b)))
     (buffers:kill! b)))
 
-(test "unloading editorconfig takes back every local it set, and loading it sets them in files already open"
-  (write-file! "load/.editorconfig" "root = true\n[*]\nindent_size = 3\ntrim_trailing_whitespace = true\n")
-  (let ([b (visit "load/a.txt" "a\n")])
-    (check-equal? '(#f #t #f #f #t) (local-settings b))
-    (unload-owner! (module-owner '(editorconfig)))
-    (check-equal? '(#f #f #f #f #f) (local-settings b))
-    (load-module! '(editorconfig))
-    (test-runner:wait-until (lambda () (equal? '(#f #t #f #f #t) (local-settings b))))
-    (check-equal? '(#f 3 8 #f #t) (settings b))))
 
-(define (reload-and-reread! b)
-  (reload-modules! '((editorconfig)))
-  (test-runner:wait-until (lambda () (pair? (editorconfig:properties b)))))
-
-(test "a reload of unchanged editorconfig changes no value, with a mode's, the file's and the user's own values in one buffer"
-  (write-file! "unchanged/.editorconfig" "root = true\n[*]\nindent_style = space\nindent_size = 5\ntab_width = 4\ninsert_final_newline = false\n")
-  (let ([go (visit "unchanged/main.go" "package main\n")])
-    (buffers:with-buffer go (as-user (lambda () (options:set-local! views:tab-width 3))))
-    (let ([before (settings go)])
-      (check-equal? '(#f 5 3 #f #f) before)
-      (reload-and-reread! go)
-      (check-equal? before (settings go))
-      (reload-and-reread! go)
-      (check-equal? before (settings go)))
-    (buffers:with-buffer go (as-user (lambda () (options:unset-local! views:tab-width))))))
-
-(test "the user's own change beats the file's, before and after a reload, and unsetting it gives the file's back"
+(test "the user's own change beats the file's, and unsetting it gives the file's back"
   (write-file! "user/.editorconfig" "root = true\n[*]\nindent_size = 5\n")
   (let ([b (visit "user/a.txt" "a\n")])
     (buffers:with-buffer b (as-user (lambda () (options:set-local! indentation:step 9))))
     (check-equal? 9 (list-ref (settings b) 1))
-    (reload-and-reread! b)
-    (check-equal? 9 (list-ref (settings b) 1))
     (buffers:with-buffer b (as-user (lambda () (options:unset-local! indentation:step))))
     (check-equal? 5 (list-ref (settings b) 1))))
-
-(test "editorconfig:reapply run as a command sets the file's values as editorconfig's: an unload takes them back"
-  (write-file! "command/.editorconfig" "root = true\n[*]\nindent_style = tab\nindent_size = 3\ntab_width = 6\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n")
-  (let ([b (visit "command/a.txt" "a\n")])
-    (commands:run editorconfig:reapply b)
-    (check-equal? '(#t #t #t #t #t) (local-settings b))
-    (unload-owner! (module-owner '(editorconfig)))
-    (check-equal? '(#f #f #f #f #f) (local-settings b))
-    (load-module! '(editorconfig))
-    (test-runner:wait-until (lambda () (equal? '(#t #t #t #t #t) (local-settings b))))))
 
 (test "a key removed from .editorconfig, then editorconfig:reapply run as a command, takes its value back"
   (write-file! "removed/.editorconfig" "root = true\n[*]\nindent_size = 3\ntab_width = 6\n")
@@ -184,20 +147,3 @@
     (check-equal? '(#f #t #f #f #f) (local-settings b))
     (check-equal? '(#f 3 8 #f #f) (settings b))))
 
-(test "a temporary visit, as a picker's preview makes, gets no settings, even when editorconfig loads while it is open"
-  (write-file! "preview/.editorconfig" "root = true\n[*]\nindent_size = 6\n")
-  (write-file! "preview/a.txt" "a\n")
-  (write-file! "preview/b.txt" "b\n")
-  (let* ([other (visit "preview/b.txt" "b\n")] [b (files:visit-temporarily (home-file "preview/a.txt"))]
-         [third (visit "preview/c.txt" "c\n")])
-    (check-equal? '(#f #f #f #f #f) (local-settings b))
-    (reload-modules! '((editorconfig)))
-    (test-runner:wait-until
-      (lambda ()
-        (and (equal? '(#f #t #f #f #f) (local-settings other))
-             (equal? '(#f #t #f #f #f) (local-settings third)))))
-    ;; A read the load started for the preview would have ended by the
-    ;; time another read, begun after it, has.
-    (editorconfig:reapply other)
-    (check-equal? '(#t (#f #f #f #f #f)) (list (files:temporary? b) (local-settings b)))
-    (buffers:kill! b)))

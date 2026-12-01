@@ -77,11 +77,11 @@
 
 (test "the #! line wins over the file name, since its chooser comes first; without it the name decides"
   (tables:set! auto-mode:file-names "Makefile" make)
-  (let ([script (buffers:make "plain-script" "#!/usr/bin/env python\n")] [mover (make-owner '(mover))])
+  (let ([script (buffers:make "plain-script" "#!/usr/bin/env python\n")] [mover '(mover)])
     (check-equal? (list python:mode python:mode) (list (auto-mode:choose script "Makefile") (auto-mode:choose script)))
     (call-as-owner mover (lambda () (hooks:remove! auto-mode:choosers auto-mode:by-interpreter)))
     (check-equal? make (auto-mode:choose script "Makefile"))
-    (unload-owner! mover)
+    (call-as-owner mover (lambda () (hooks:add! auto-mode:choosers auto-mode:by-interpreter -10)))
     (check-equal? python:mode (auto-mode:choose script "Makefile")))
   (tables:remove! auto-mode:file-names "Makefile"))
 

@@ -36,8 +36,6 @@
       (%record! name)))
   (press client key))
 
-;; By name, since a command's procedure cannot be named once its module
-;; has unloaded.
 (define (%record-command command)
   (unless (keys:secret?)
     (%record! (commands:command-name command))))

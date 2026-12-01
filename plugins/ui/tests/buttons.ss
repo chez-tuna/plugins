@@ -61,18 +61,6 @@
   (ui-test:click-at! (view) 4)
   (check-equal? 3 (car pushed)))
 
-(test "a click on the label of a button whose module is gone finds no button"
-  (let ([c (buffers:make "*gone*" "\n")])
-    (load-module! '(ui-test gone))
-    (buffers:replace! c 1 1 (list 'ui-test/gone:bye '() "Bye"))
-    (ui-test:show! c)
-    (ui-test:click-at! (view) 3)
-    (check-equal? '(hi) (ui-test:said))
-    (unload-owner! (module-owner '(ui-test gone)))
-    (check-equal? #f (buffers:kind 'ui-test/gone:bye))
-    (views:set-point! (view) 3)
-    (check-raises (ui-test:raised? 'ui:pushed-button "no button is at the click or at point")
-      (views:with-view (view) (ui:pushed-button)))))
 
 (define d (buffers:make "*disabled*" (buffers:text '() "Off " (go '((n . 4) (disabled . #t)) "Go") " " (more '((n . 5) (disabled . yes)) "more") "\n")))
 

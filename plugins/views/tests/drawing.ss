@@ -70,16 +70,6 @@
       (check-equal? '("cursor-on primary" "cursor-on") (classes (test-user:elements e "cursor-on")))
       (check-equal? '("a" " ") (texts (test-user:elements e "cursor-on"))))))
 
-(test "a node whose kind is undefined draws as its content, as a block or inline where it sits"
-  (let* ([v (views:make (kinds-buffer))]
-         [u (views:make (make-buffer "u" (views-test/md:doc '() (views-test/md:para '() "x " (views-test/lists:item '() "y") "\n"))))])
-    (unload-owner! (module-owner '(views-test lists)))
-    (let ([undefined (test-user:elements (drawn v) "undefined-kind")])
-      (check-equal? '(div div div) (map car undefined))
-      (check-equal? '("onetwo" "one" "two") (texts undefined)))
-    (let ([undefined (test-user:elements (drawn u) "undefined-kind")])
-      (check-equal? '(span) (map car undefined))
-      (check-equal? '("y") (texts undefined)))))
 
 (test "a draw procedure that raises is reported, and the node draws as its content"
   (let* ([v (views:make (make-buffer "b" (views-test/md:doc '() (views-test/md:broken '() "oops\n"))))]

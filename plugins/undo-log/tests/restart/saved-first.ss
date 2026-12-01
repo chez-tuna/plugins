@@ -1,0 +1,11 @@
+(import (tuna) (test-user) (buffers) (files) (undo-log-test session) (undo-log-test logs))
+
+(define path (undo-log-test/session:home-path "c.txt"))
+(undo-log-test/logs:write-text! path "alpha\n")
+(define c (files:visit path))
+(buffers:replace! c 1 1 "1 ")
+(test-user:settle)
+(files:save-buffer c)
+(buffers:replace! c 1 1 "3 ")
+(test-user:settle)
+(exit)

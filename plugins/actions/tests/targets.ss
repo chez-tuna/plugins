@@ -320,7 +320,3 @@
     (actions-test/acting:wait-for-file)
     (check-equal? "listed\n" (actions-test/acting:text (views:buffer (actions-test/acting:view))))))
 
-(test "actions imports no plugin whose targets it offers: unloading dired leaves it on"
-  (let ([old (module-owner '(dired))] [actions (module-owner '(actions))])
-    (unload-owner! old)
-    (check-equal? '(#t #f) (list (owner-live? actions) (owner-live? old)))))

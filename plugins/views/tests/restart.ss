@@ -28,3 +28,7 @@
   (passes "restart/gone-later.ss" (home "gone"))
   (passes "restart/gone-later.ss" (home "gone"))
   (passes "restart/gone-made-again.ss" (home "gone")))
+
+(test "a saved view comes back to the buffer by the name it had last, clamped to a shorter buffer, with the plugin's own options set in it"
+  (passes "restart/renamed-first.ss" (home "renamed"))
+  (passes "restart/renamed-second.ss" (home "renamed")))

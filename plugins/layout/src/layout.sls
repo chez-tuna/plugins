@@ -44,10 +44,8 @@
     (unless (enum-set-member? d (enum-set-universe (directions)))
       (assertion-violation who "not a direction" d)))
 
-  ;; Entries made by the configuration outlive a reload of this module,
-  ;; so the record type stays the same.
   (define-record-type container
-    (nongenerative layout:container/draw/neighbour/child-attributes/collapse/shown/reveal/adopt/beside)
+    (nongenerative)
     (sealed #t)
     (fields draw neighbour child-attributes collapse? shown reveal adopt beside))
 
@@ -2875,5 +2873,4 @@
 (tables:set! web:stylesheets 'layout "layout/layout.css")
 (tables:set! web:scripts 'layout "layout/layout.js")
 (advice-add! batch-ended %end-batch)
-(on-unload save-now!)
-(on-unload (lambda () (views:drop! screen-view)))
+(on-exit save-now!)

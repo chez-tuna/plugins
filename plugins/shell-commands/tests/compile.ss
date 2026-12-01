@@ -43,18 +43,8 @@
     (check-equal? '(1) (map views:point (views:showing (compilation))))
     (hooks:remove! runs:started note)))
 
-(test "g in compile's buffer runs the build again through recompile, which saves buffers, also after a reload of runs"
-  (let ([build (compilation)])
-    (layout:switch-to-buffer build)
-    (test-user:press! "g")
-    (ended build)
-    (reload-modules! '((runs)))
-    (test-user:press! "g")
-    (ended build)
-    (check-equal? '(3 shell-commands:compilation-mode "foo") (list saved (modes:major-mode build) (output build)))))
-
 (test "C-u g edits the line first, a list command offered quoted"
-  (let ([listed (runs:start-for-user "*listed*" '("echo" "it's") (processes:options [directory "~/"]) shell-commands:compilation-mode)])
+  (let ([listed (runs:start "*listed*" '("echo" "it's") (processes:options [directory "~/"]) shell-commands:compilation-mode)])
     (ended listed)
     (layout:switch-to-buffer listed)
     (test-user:press! "C-u g")
@@ -113,7 +103,7 @@
 (modes:define-major-mode mine (parent shell-commands:compilation-mode) (keymap mine-keymap) (hook mine-hook))
 
 (test "in a mode derived from compile's, g reruns the buffer's run in that mode"
-  (let ([mine-buffer (runs:start-for-user "*mine*" "echo mine" (processes:options [directory "~/"]) mine)])
+  (let ([mine-buffer (runs:start "*mine*" "echo mine" (processes:options [directory "~/"]) mine)])
     (ended mine-buffer)
     (layout:switch-to-buffer mine-buffer)
     (test-user:press! "g")
@@ -121,7 +111,7 @@
     (check-equal? (list mine "mine") (list (modes:major-mode mine-buffer) (output mine-buffer)))))
 
 (test "compile in an ended run's buffer runs in that run's folder"
-  (let ([elsewhere (runs:start-for-user "*elsewhere*" "true" (processes:options [directory "~/other"]))])
+  (let ([elsewhere (runs:start "*elsewhere*" "true" (processes:options [directory "~/other"]))])
     (ended elsewhere)
     (layout:switch-to-buffer elsewhere)
     (run shell-commands:compile "pwd")
@@ -154,24 +144,6 @@
     (options:with ([files:directory-override (cons bar (shell-commands-test:home-path "proj"))])
       (run shell-commands:shell-command "pwd" #f))
     (check-equal? (shell-commands-test:home-path "proj") (shell-commands-test:message))))
-
-(test "a reload of buffers brings an ended build back in runs:mode; the first g starts it in compile's mode without saving, the next saves"
-  (options:set! shell-commands:compile-command "echo built")
-  (run shell-commands:compile "echo reloaded")
-  (ended (compilation))
-  ;; A local value a mode hook sets while a key's command runs is the
-  ;; key's owner's, not the hook entry's plugin's, so the reload finds it
-  ;; holding a command of an unloaded plugin and takes it back loudly.
-  (check (for-all warning? (test-runner:reports-during (lambda () (reload-modules! '((buffers)))))))
-  (let ([build (compilation)] [before saved])
-    (check-equal? 'runs:mode (modes:major-mode build))
-    (layout:switch-to-buffer build)
-    (test-user:press! "g")
-    (ended build)
-    (check-equal? '(shell-commands:compilation-mode 0) (list (modes:major-mode build) (- saved before)))
-    (test-user:press! "g")
-    (ended build)
-    (check-equal? 1 (- saved before))))
 
 (test "compile first asks to save each modified file buffer"
   (advice-remove! shell-commands:save-buffers count-save)

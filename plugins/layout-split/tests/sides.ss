@@ -104,7 +104,7 @@
         (check (not (eq? shown echo)))
         (check-equal? '("notes.org" "*echo*" "mail") (map layout-split-test/parts:name-of (layout:views)))))))
 
-(test "a plugin removes its part with delete-part!, of the view when its region is locked, as the page's on-unload example does, else of the region, and the layout is what it was before the part came"
+(test "a plugin removes its part with delete-part!, of the view when its region is locked, as the page's on-exit example does, else of the region, and the layout is what it was before the part came"
   (start!)
   (let ([before (layout-split-test/parts:tree)] [echo-buffer (named " *Echo Area*")])
     (layout:display-buffer echo-buffer (layout-split:display-at-side (layout:direction down) 90 'content '((locked . #t))))

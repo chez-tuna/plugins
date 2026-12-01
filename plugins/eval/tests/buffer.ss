@@ -57,37 +57,24 @@
 
 (define greet-path ".config/tuna/lib/greet.sls")
 
-(define (greet-reload! text)
+(define (greet-evaluated! text)
   (eval-test:write-file! greet-path text)
   (shown-after "C-c C-k"))
 
-(test "a loaded module's file reloads the module"
+(test "C-c C-k in a loaded module's file evaluates each procedure definition, adding new ones, evaluates nothing else, and names what it did not evaluate"
   (eval-test:show! (files:visit (eval-test:home-path greet-path)))
-  (check-equal? '("Evaluated the greet.sls buffer" ()) (greet-reload! "#!tuna\n(define (text n) (string-append \"Hi, \" n \"!\"))\n"))
-  (check-equal? "Hi, a!" (greet:text "a")))
+  (check-equal? '("Evaluated 2 definitions in (greet), 1 of them new; not evaluated: count and 1 other form, which apply when Tuna restarts" ())
+    (greet-evaluated! "#!tuna\n(define (text n) (string-append \"Hi, \" n \"!\"))\n(define (extra) 'new)\n(define count 5)\n(display \"never\")\n"))
+  (check-equal? '("Hi, a!" new) (list (greet:text "a") (eval-in-module '(extra) '(greet))))
+  (check (not (member "never" (eval-test:log-tail 3)))))
 
-(test "a reload whose body raises is reported, the previous version runs again, and no Evaluated line shows"
-  (check-equal? '("1 is not a pair" ((car "~s is not a pair"))) (greet-reload! "#!tuna\n(define (text n) n)\n(car 1)\n"))
-  (check-equal? "Hi, a!" (greet:text "a")))
+(test "a definition that fails to compile is reported, with no Evaluated line, and those before it are evaluated"
+  (check-equal? "invalid syntax" (car (greet-evaluated! "#!tuna\n(define (text n) n)\n(define (bad) (if))\n")))
+  (check-equal? "a" (greet:text "a")))
 
-(test "so is one that fails to compile"
-  (check-equal? "invalid syntax" (car (greet-reload! "#!tuna\n(define (text n) n)\n(define)\n")))
-  (check-equal? "Hi, a!" (greet:text "a")))
+(test "a file of imports and procedure definitions, none of them new, says only how many it evaluated, since an import is no change of its own"
+  (check-equal? '("Evaluated 1 definition in (greet)" ()) (greet-evaluated! "#!tuna\n(import (buffers))\n(define (text n) n)\n")))
 
-(test "a reload that only warns shows its warning, with no Evaluated line"
-  (check-equal? '("possible incorrect argument count in call (car)" ((compile "possible incorrect argument count in call ~a")))
-    (greet-reload! "#!tuna\n(define (text n) (string-append \"Hey, \" n))\n(define (w) (car))\n"))
-  (check-equal? '("Hey, a" warning) (list (greet:text "a") (echo-area:current-face))))
-
-(define (raise-after loaded instance)
-  (loaded instance)
-  (when (equal? (owner-name instance) '(greet)) (car 2)))
-
-(test "a good reload during which an advice of module-loaded raises is reported, with no Evaluated line"
-  (advice-add! module-loaded raise-after)
-  (check-equal? '("2 is not a pair" ((car "~s is not a pair"))) (greet-reload! "#!tuna\n(define (text n) (string-append \"Yo, \" n))\n"))
-  (advice-remove! module-loaded raise-after)
-  (check-equal? "Yo, a" (greet:text "a")))
 
 (test "a buffer with no file evaluates its text as the REPL"
   (eval-test:scheme-buffer! "code.ss" "(define from-text (+ 1 2))\n")

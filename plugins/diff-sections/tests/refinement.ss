@@ -145,19 +145,6 @@
          (string-append "diff --git a/" name " b/" name "\nindex 1234567.." blob " 100644\n--- a/" name "\n+++ b/" name
                         "\n@@ -1 +1 @@\n-k = 1\n+k = 2\n"))))
 
-(test "a refiner whose plugin has unloaded is no refiner: a buffer that still names it asks nothing and draws plain"
-  (let* ([file (fresh-file "p.py" "aaaa001")] [o (make-owner '(refiner gone))] [asked '()]
-         [gone (call-as-owner o (lambda () (diff-sections:make-refiner "gone" (lambda () #t) (lambda (request) (set! asked (cons request asked))))))])
-    (buffers:reconcile! b (document:token (buffers:document b) 0) (list (diff-sections:file-section file)))
-    (buffers:with-buffer b (options:set-local! diff-sections:refiner gone))
-    (unload-owner! o)
-    (diff-sections:refine! b)
-    (check-equal? '() asked)
-    (check (not (diff-sections:refiner-of b)))
-    (test-user:settle)
-    (check-equal? '() (faces))
-    (buffers:with-buffer b (options:set-local! diff-sections:refiner fake))))
-
 (test "an answer repaints every buffer that shows its file, not only the one that asked"
   (let* ([file (fresh-file "q.py" "aaaa002")]
          [other (diff-sections-test:show! (diff-sections:file-section file))])

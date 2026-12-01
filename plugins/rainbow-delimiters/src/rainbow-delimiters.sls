@@ -32,6 +32,3 @@
 (tables:set! views:span-properties 'bracket %bracket-attributes)
 (tables:set! web:stylesheets 'rainbow-delimiters "rainbow-delimiters/rainbow-delimiters.css")
 (syntax-highlighting:update!)
-;; The plugin's table entries are out of effect from the start of its
-;; unload, and nothing tells the highlighters that their inputs changed.
-(on-unload syntax-highlighting:update!)

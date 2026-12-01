@@ -165,15 +165,6 @@
 
 (import (file-watch-test watcher))
 
-(test "a watch ends when the module that made it unloads, and its handler is not called again"
-  (let ([w file-watch-test/watcher:watch])
-    (check (file-watch:active? w))
-    (unload-owner! (module-owner '(file-watch-test watcher)))
-    (check-equal? #f (file-watch:active? w))
-    (file-watch-test:write! "w/c.txt" "two\n")
-    (file-watch-test:mark!)
-    (check-equal? '() (file-watch-test:take-calls!))))
-
 (define (spin seconds)
   (let ([until (+ (real-time) (* seconds 1000))])
     (let loop () (when (< (real-time) until) (loop)))))
@@ -243,6 +234,15 @@
     (next job sent)
     (when (equal? sent message) (act))))
 
+(test "a module's watch ends when the module unwatches it, and its handler is not called again"
+  (let ([w file-watch-test/watcher:watch])
+    (check (file-watch:active? w))
+    (call-as-owner '(file-watch-test watcher) (lambda () (file-watch:unwatch! w)))
+    (check-equal? #f (file-watch:active? w))
+    (file-watch-test:write! "w/c.txt" "two\n")
+    (file-watch-test:mark!)
+    (check-equal? '() (file-watch-test:take-calls!))))
+
 (test "when the job ends by its stop message, the main thread writes nothing through the numbers it freed"
   (let* ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
          [held (file-watch-test/descriptors:watch-descriptors)]
@@ -253,22 +253,6 @@
     (advice-remove! jobs:send! take)
     (check-equal? '() (file-watch-test/descriptors:written taken))
     (check-equal? '() (file-watch-test/descriptors:watch-descriptors))))
-
-(test "when jobs stops the job as file-watch unloads, before file-watch's own unload action runs, the main thread writes nothing through the numbers the job freed"
-  (file-watch-test:folder! "kept")
-  (let* ([w (file-watch:watch! (home "kept") file-watch-test:recorder)]
-         [held (file-watch-test/descriptors:watch-descriptors)]
-         [taken '()]
-         [take (on-message 'stop
-                 (lambda ()
-                   (call-with-output-file (string-append (getenv "HOME") "/kept/event") (lambda (p) (put-string p "wakes the job, which jobs has told to stop")) 'replace)
-                   (set! taken (file-watch-test/descriptors:take-freed! held 2))))])
-    (advice-add! jobs:send! take)
-    (reload-modules! '((file-watch)))
-    (advice-remove! jobs:send! take)
-    (check-equal? '() (file-watch-test/descriptors:written taken))
-    (check-equal? '() (file-watch-test/descriptors:watch-descriptors))
-    (file-watch-test:take-calls!)))
 
 ;; A cancel lands within about a thousand calls, unless cancels are held
 ;; off, and then soon after they are allowed again.

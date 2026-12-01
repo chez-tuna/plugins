@@ -132,12 +132,8 @@
   (test-user:press! "<f5>")
   (let ([view (car (views:showing (help-buffer)))])
     (layout:select! view)
-    (for-each (lambda (table) (tables:remove! table help-test/harpo:horn-mode?)) (list modes:minor-modes modes:keymaps modes:lighters))
-    (unload-owner! (module-owner '(help-test harpo)))
     (test-user:press! "g")
-    (let ([lines (help-test:lines)])
-      (check (member "[<f5>]            help-test/harpo:honk" lines))
-      (check (member "[g]               <buffers:revert-buffer>" lines)))))
+    (check (member "[g]               <buffers:revert-buffer>" (help-test:lines)))))
 
 (test "C-h l puts point at the start of its title, as every description does, though the newest keys are at the end"
   (let ([view (help-test:help-view)])
@@ -145,13 +141,6 @@
     (test-user:press! "C-h l")
     (check-equal? '("Recent keys" 2) (list (help-test:title) (views:point view)))))
 
-(test "going back to a command or a name that is gone says so, and the history goes on past it"
-  (let loop ([seen '()] [n 0])
-    (if (< n 8)
-        (begin (report-messages (lambda () (test-user:press! "l"))) (loop (cons (help-test:title) seen) (+ n 1)))
-        (begin
-          (check (member "help-test/harpo:honk is not a loaded command" seen))
-          (check (member "help-test/harpo:mode is not an exported name" seen))))))
 
 (test "*Help* draws as a div.help with its title, its keys and its links, and its headings and bindings"
   (help:describe-key "C-x o" (car (views:showing (buffers:find "*test*"))))
@@ -205,14 +194,3 @@
   (check (eq? notes (views:buffer (layout:selected-view))))
   (tables:remove! layout:display-rules help:buffer?))
 
-(test "unloading help takes back its keys, advice and stylesheet and leaves *Help*; a new instance finds *Help* and starts with no history"
-  (let ([old (module-owner '(help))])
-    (unload-owner! old)
-    (check-equal? '(#f #f) (list (owner-live? old) (exists (lambda (c) (eq? (car c) old)) (definition-changes keys:undefined))))
-    (check-equal? #f (tables:ref web:stylesheets 'help #f))
-    (check (buffers:live? (help-buffer)))
-    (load-module! '(help))
-    (test-user:press! "C-x C-h")
-    (check-equal? "Key bindings starting with C-x" (help-test:title))
-    (layout:select! (help-test:help-view))
-    (check-equal? '("no earlier description") (report-messages (lambda () (test-user:press! "l"))))))

@@ -205,7 +205,7 @@
               (apply %text '()
                 (map (lambda (change)
                        (format "~a by ~s\n" (if (eq? (cadr change) 'override) "Override" "Advice")
-                         (owner-name (car change))))
+                         (car change)))
                      changes))))))
 
 (define (%entries n) (if (= n 1) "1 entry" (format "~a entries" n)))
@@ -292,13 +292,10 @@
                     [else (list (%text '() (format "Syntax in ~s, which keeps no documentation.\n" library)))])))
           (list (%title-datum (format "~a is not an exported name" name)))))))
 
-;; A module's % procedures are not exported; its owner's definitions name
-;; them.
+;; A module's % procedures are not exported; its definitions name them.
 (define (%helper library name)
-  (let ([owner (and (for-all symbol? library) (module-owner library))])
-    (and owner
-         (let ([change (find (lambda (c) (and (eq? (car c) 'define) (eq? (caddr c) name))) (owner-changes owner))])
-           (and change (cadr change))))))
+  (let ([d (and (for-all symbol? library) (assq name (module-definitions library)))])
+    (and d (cdr d))))
 
 (define (%last-key keys)
   (let loop ([i (fx- (string-length keys) 1)])
@@ -343,7 +340,7 @@
         [else
          (let ([owner (%binding-owner keys)])
            (cons (%title-datum (format "~a runs the command ~a~a" (%where keys) (%command-label found)
-                                 (if owner (format ", bound by ~s" (owner-name owner)) "")))
+                                 (if owner (format ", bound by ~s" owner) "")))
                  (if (commands:command? found) (%command-body found view) '())))]))))
 
 (define (%make-quit) (make-cancelled #f))

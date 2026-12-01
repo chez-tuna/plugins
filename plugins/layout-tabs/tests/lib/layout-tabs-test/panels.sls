@@ -37,7 +37,6 @@
 
 (define (%counter-content n) (list (add `((count . ,n)) "Add") (string-append " " (number->string n) "\n")))
 
-;; The count is the button's, so it is the buffer's and outlives a reload.
 (commands:define-command (add-one [button (ui:pushed-button)])
   "Adds one to the counter panel's count."
   (let ([n (+ 1 (document:node-attribute button 'count 0))] [end (document:length (buffers:document counter))])

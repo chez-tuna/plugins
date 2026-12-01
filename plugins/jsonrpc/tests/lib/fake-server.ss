@@ -47,8 +47,6 @@
 
 (define asked 0)
 
-(define waiting '())
-
 (define (act! m)
   (when (json-rpc-request? m)
     (let ([id (json-rpc-request-id m)] [params (json-rpc-request-params m)])
@@ -58,11 +56,7 @@
         [(fail)
          (send! (make-json-rpc-error-response id
                   (make-json-rpc-error (ref params "code") (ref params "message") (or (ref params "data") 'null))))]
-        [(wait) (set! waiting (cons id waiting))]
-        [(release)
-         (for-each (lambda (w) (send! (make-json-rpc-response w (list (cons "released" w))))) (reverse waiting))
-         (set! waiting '())
-         (answer! "released")]
+        [(wait) (void)]
         [(big)
          (answer! (make-string (ref params "size") #\x))
          (note! (format "sent ~a" (let ([t (current-time 'time-utc)])

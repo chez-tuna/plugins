@@ -33,7 +33,7 @@
 
 (test "a form runs as the REPL, and the next is read once it has ended, pauses included; a line may hold several"
   (let-values ([(status output errors home)
-                (console-run "order" "(begin (timers:sleep 0.1) 'first) 'second\n(owner-name (current-owner))\n")])
+                (console-run "order" "(begin (timers:sleep 0.1) 'first) 'second\n(current-owner)\n")])
     (check-equal? 0 status)
     (check-equal? "" errors)
     (check-equal? '(first second (repl)) (data-in output))))
@@ -85,31 +85,17 @@
     (check-equal? 0 status)
     (check-equal? '(5 #t #t) (data-in output))))
 
-(test "reloading the console keeps its place in standard input"
-  (let-values ([(status output errors home) (console-run "reload" "(reload-modules! '((console))) 'after-reload\n'next\n")])
-    (check-equal? 0 status)
-    (check-equal? "" errors)
-    (check-equal? '(after-reload next) (data-in output))))
-
-(test "unloading the console ends its instance's reading; the configuration, which imports it, loads a new one that reads on"
-  (let-values ([(status output errors home)
-                (console-run "unload"
-                  "(define old (module-owner '(console)))\n(unload-owner! old)\n(list (owner-live? old) (eq? old (module-owner '(console))))\n'next\n")])
-    (check-equal? 0 status)
-    (check-equal? "" errors)
-    (check-equal? '((#f #f) next) (data-in output))))
-
-(test "at the end of input the console exits: the configuration is unloaded, and Tuna exits with status 0, or the status exit gives"
+(test "at the end of input the console exits: the configuration's exit action runs, and Tuna exits with status 0, or the status exit gives"
   (let-values ([(status output errors home) (console-run "end" "'last\n")])
     (check-equal? 0 status)
     (check-equal? '(last) (data-in output))
-    (check-equal? '(configuration) (recorded home "unloaded")))
+    (check-equal? '(configuration) (recorded home "exited")))
   (let-values ([(status output errors home) (console-run "exit" "(exit 3)\n'never\n")])
     (check-equal? 3 status)
     (check-equal? "" output)
-    (check-equal? '(configuration) (recorded home "unloaded"))))
+    (check-equal? '(configuration) (recorded home "exited"))))
 
-(test "Ctrl-C, with no handler registered, exits Tuna, which unloads every plugin"
+(test "Ctrl-C, with no handler registered, exits Tuna, which runs every exit action"
   (let* ([home (home-of "interrupted")] [status #f] [output '()])
     (test-runner:make-home! home "console/init.ss")
     (let ([process (processes:start (car (command-line)) '()
@@ -121,4 +107,4 @@
       (processes:signal! process (processes:signal int))
       (test-runner:wait-until (lambda () status))
       (check-equal? 0 status)
-      (check-equal? '(configuration) (recorded home "unloaded")))))
+      (check-equal? '(configuration) (recorded home "exited")))))

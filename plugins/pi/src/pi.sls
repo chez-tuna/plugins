@@ -23,10 +23,11 @@
 
 (define-condition-type &refused &error %make-refused refused?)
 
-;; Questions, statuses, widgets and the queue are saved because Pi says
-;; each once, and the log that a reload replays keeps only the latest
-;; output.
-(saved:define-saved %chats '() (lambda (v) (and (list? v) (for-all vector? v))))
+(saved:define-saved %chats '()
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (e) (and (vector? e) (fx= (vector-length e) 2) (string? (vector-ref e 0)) (string? (vector-ref e 1))))
+                  v))))
 
 (define-record-type (%item %make-item %item?)
   (fields (immutable key item-key) (immutable entry-id item-entry-id)))
@@ -105,9 +106,6 @@
 
 ;; Pi's output is split into lines and parsed off the main thread, since
 ;; one answer holds a whole session, which reaches a hundred megabytes.
-;; Output is followed from offset 0, so a first piece that starts later is
-;; output whose start the log no longer held, and it may begin inside a
-;; line.
 (jobs:define-worker (%parser input emit receive)
   (import (json-rpc framing) (json))
   (let loop ([reader #f] [start 0])
@@ -116,7 +114,7 @@
           (emit 'end)
           (let* ([bytes (car chunk)]
                  [start (if reader start (- (cdr chunk) (bytevector-length bytes)))]
-                 [reader (or reader (if (> start 0) (make-mid-stream-line-reader) (make-line-reader)))])
+                 [reader (or reader (make-line-reader))])
             (for-each
               (lambda (line)
                 (emit (cons (+ start (cdr line))
@@ -187,10 +185,10 @@
    %chat-model %chat-model-set! %chat-thinking-level %chat-thinking-level-set! %chat-auto-compaction? %chat-auto-compaction?-set!
    %chat-usage %chat-usage-set! %chat-commands %chat-commands-set! %chat-dialogs %chat-dialogs-set! %chat-statuses %chat-statuses-set!
    %chat-widgets %chat-widgets-set! %chat-steering %chat-steering-set! %chat-follow-ups %chat-follow-ups-set!
-   %chat-answered %chat-answered-set! %chat-transcript-cache %chat-transcript-cache-set!
-   make-link link-process link-job link-job-set! link-pending link-replaying? link-replaying?-set!
+   %chat-transcript-cache %chat-transcript-cache-set!
+   make-link link-process link-job link-job-set! link-pending
    link-ended? link-ended?-set! link-status link-status-set! link-parsed-end? link-parsed-end?-set!
-   link-seen link-seen-set! link-end-sent? link-end-sent?-set! link-held link-held-set!
+   link-end-sent? link-end-sent?-set! link-held link-held-set!
    %chat-entries %chat-entries-set! %chat-leaf %chat-leaf-set! %chat-cursor %chat-cursor-set! %chat-items %chat-items-set!
    %chat-results %chat-results-set! %chat-live %chat-live-set! %chat-tools %chat-notices %chat-notices-set!
    %chat-running? %chat-running?-set!
@@ -220,7 +218,6 @@
             (mutable widgets %chat-widgets %chat-widgets-set!)
             (mutable steering %chat-steering %chat-steering-set!)
             (mutable follow-ups %chat-follow-ups %chat-follow-ups-set!)
-            (mutable answered %chat-answered %chat-answered-set!)
             (mutable transcript-cache %chat-transcript-cache %chat-transcript-cache-set!)
             (mutable entries %chat-entries %chat-entries-set!)
             (mutable leaf %chat-leaf %chat-leaf-set!)
@@ -236,7 +233,7 @@
     (protocol
       (lambda (new)
         (lambda (directory session-id)
-          (new directory #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() '() #f
+          (new directory #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() #f
                (make-hashtable string-hash string=?) #f #f '#() (make-hashtable string-hash string=?) '()
                (make-hashtable string-hash string=?) '() #f '() '())))))
 
@@ -247,17 +244,15 @@
     (fields (immutable process link-process)
             (mutable job link-job link-job-set!)
             (immutable pending link-pending)
-            (mutable replaying? link-replaying? link-replaying?-set!)
             (mutable ended? link-ended? link-ended?-set!)
             (mutable status link-status link-status-set!)
             (mutable parsed-end? link-parsed-end? link-parsed-end?-set!)
-            (mutable seen link-seen link-seen-set!)
             (mutable end-sent? link-end-sent? link-end-sent?-set!)
             (mutable held link-held link-held-set!))
     (protocol
       (lambda (new)
-        (lambda (process replaying?)
-          (new process #f (make-hashtable string-hash string=?) replaying? #f #f #f '() #f '())))))
+        (lambda (process)
+          (new process #f (make-hashtable string-hash string=?) #f #f #f #f '())))))
 
   ;; Pi announces no entry id, so a message is live until the entries
   ;; read after it hold it.
@@ -320,23 +315,17 @@
           (let ([s (string-downcase (number->string (bytevector-u8-ref bytes i) 16))])
             (loop (fx+ i 1) (cons (if (fx= (string-length s) 1) (string-append "0" s) s) acc))))))
 
-  (define (random-hex n) (hex (random-bytes n) 0 n))
-
   (define (make-session-id)
     (let ([b (random-bytes 16)])
       (bytevector-u8-set! b 6 (fxior #x40 (fxand (bytevector-u8-ref b 6) #x0f)))
       (bytevector-u8-set! b 8 (fxior #x80 (fxand (bytevector-u8-ref b 8) #x3f)))
       (string-append (hex b 0 4) "-" (hex b 4 6) "-" (hex b 6 8) "-" (hex b 8 10) "-" (hex b 10 16))))
 
-  ;; Unique to this load, so a response replayed from the log, written
-  ;; for a request of an earlier load, never matches a new request.
-  (define request-prefix (random-hex 6))
-
   (define request-count 0)
 
   (define (next-request-id)
     (set! request-count (+ request-count 1))
-    (string-append request-prefix "-" (number->string request-count))))
+    (number->string request-count)))
 
 (import %internals)
 
@@ -402,25 +391,8 @@
   (let loop ([n (string-length s)])
     (if (and (fx> n 0) (char-whitespace? (string-ref s (fx- n 1)))) (loop (fx- n 1)) (substring s 0 n))))
 
-(define (%dialog->saved d)
-  (vector (dialog-id d) (dialog-method d) (dialog-title d) (dialog-message d) (dialog-options d) (dialog-text d)
-          (%dialog-arrived d) (%dialog-timeout d)))
-
-(define (%saved->dialog v)
-  (%make-dialog (vector-ref v 0) (vector-ref v 1) (vector-ref v 2) (vector-ref v 3) (vector-ref v 4)
-                (vector-ref v 5) (vector-ref v 6) (vector-ref v 7)))
-
 (define (%chat->saved chat)
-  (let ([link (%chat-link chat)])
-    (vector (and link (processes:id (link-process link)))
-            (%chat-session-id chat)
-            (%chat-directory chat)
-            (map %dialog->saved (%chat-dialogs chat))
-            (%chat-statuses chat)
-            (map (lambda (w) (vector (widget-key w) (widget-placement w) (widget-lines w))) (%chat-widgets chat))
-            (%chat-steering chat)
-            (%chat-follow-ups chat)
-            (%chat-answered chat))))
+  (vector (%chat-session-id chat) (%chat-directory chat)))
 
 (define (%save!)
   (saved:set! %chats (map %chat->saved %live-chats)))
@@ -725,12 +697,6 @@
             [(null? ls) (reverse acc)]
             [(live-ended? (car ls)) (loop (cdr ls) k acc)]
             [else (live-key-set! (car ls) k) (loop (cdr ls) (fx+ k 1) (cons (car ls) acc))]))))
-    (let ([link (%chat-link chat)])
-      (when (and link (link-replaying? link))
-        (link-replaying?-set! link #f)
-        (%chat-answered-set! chat (filter (lambda (id) (member id (link-seen link))) (%chat-answered chat)))
-        (link-seen-set! link '())
-        (%save!)))
     (%changed! chat)))
 
 (define (%item-count chat)
@@ -833,7 +799,6 @@
   (unless (exists (lambda (o) (equal? (dialog-id o) (dialog-id d))) (%chat-dialogs chat))
     (%chat-dialogs-set! chat (append (%chat-dialogs chat) (list d)))
     (%watch-deadline! chat d)
-    (%save!)
     (%changed! chat)))
 
 (define (%watch-deadline! chat d)
@@ -848,8 +813,6 @@
 (define (%drop-dialog! chat d)
   (when (memq d (%chat-dialogs chat))
     (%chat-dialogs-set! chat (remq d (%chat-dialogs chat)))
-    (%chat-answered-set! chat (cons (dialog-id d) (%chat-answered chat)))
-    (%save!)
     (%changed! chat)))
 
 ;; Pi's protocol carries a widget only as lines of text, so an extension
@@ -871,25 +834,21 @@
                     [else #f])))))))
 
 (define (%ui-request! chat link request)
-  (let ([kind (ref request "method")] [replaying? (link-replaying? link)])
+  (let ([kind (ref request "method")])
     (cond
       [(member kind '("select" "confirm" "input" "editor"))
-       (let ([id (ref request "id")])
-         (when replaying? (link-seen-set! link (cons id (link-seen link))))
-         (unless (or (member id (%chat-answered chat)) (not (string? id)))
-           (%add-dialog! chat (%dialog-of request))))]
+       (when (string? (ref request "id"))
+         (%add-dialog! chat (%dialog-of request)))]
       [(equal? kind "notify")
-       (unless replaying?
-         (%notice! chat (let ([t (ref request "notifyType")])
-                          (cond [(equal? t "warning") 'warning] [(equal? t "error") 'error] [else 'info]))
-                   (or (ref request "message") "")))]
+       (%notice! chat (let ([t (ref request "notifyType")])
+                        (cond [(equal? t "warning") 'warning] [(equal? t "error") 'error] [else 'info]))
+                 (or (ref request "message") ""))]
       [(equal? kind "setStatus")
        (let ([key (ref request "statusKey")] [text (ref request "statusText")])
          (when (string? key)
            (%chat-statuses-set! chat
              (let ([others (remp (lambda (s) (equal? (car s) key)) (%chat-statuses chat))])
                (if (string? text) (append others (list (cons key text))) others)))
-           (%save!)
            (%changed! chat)))]
       [(equal? kind "setWidget")
        (let* ([key (ref request "widgetKey")]
@@ -904,11 +863,9 @@
                              (if (equal? (ref request "widgetPlacement") "belowEditor") 'below 'above)
                              drawn)))
                    others)))
-           (%save!)
            (%changed! chat)))]
       [(equal? kind "set_editor_text")
-       (unless replaying?
-         (editor-text-requested chat (or (ref request "text") "")))]
+       (editor-text-requested chat (or (ref request "text") ""))]
       [else (void)])))
 
 (define (%after-run! chat)
@@ -976,8 +933,7 @@
          (when (eq? (%chat-activity chat) (activity running)) (%set-activity! chat (%busy-activity chat))))]
       [(equal? type "queue_update")
        (%chat-steering-set! chat (let ([v (ref record "steering")]) (if (vector? v) (filter string? (vector->list v)) '())))
-       (%chat-follow-ups-set! chat (let ([v (ref record "followUp")]) (if (vector? v) (filter string? (vector->list v)) '())))
-       (%save!)]
+       (%chat-follow-ups-set! chat (let ([v (ref record "followUp")]) (if (vector? v) (filter string? (vector->list v)) '())))]
       [(equal? type "compaction_start")
        (%set-activity! chat (activity compacting))]
       [(equal? type "compaction_end")
@@ -1038,7 +994,6 @@
       (%chat-follow-ups-set! chat '())
       (%chat-live-set! chat (filter live-ended? (%chat-live chat)))
       (%set-activity! chat (activity exited))
-      (%save!)
       (%changed! chat))))
 
 (define (%last-lines text n)
@@ -1049,16 +1004,14 @@
        (if (fx= (fx+ count 1) n) (substring text i (string-length text)) (loop (fx- i 1) (fx+ count 1)))]
       [else (loop (fx- i 1) count)])))
 
-;; The attachment and the job are pi's own, not the calling module's, so
-;; that module's reload leaves the chat followed.
-(define (%follow! chat process replaying?)
-  (let ([link (make-link process replaying?)])
-    (unless replaying? (processes:set-query-on-exit! process #f))
+(define (%follow! chat process)
+  (let ([link (make-link process)])
+    (processes:set-query-on-exit! process #f)
     (call-as-owner %self
       (lambda ()
         (link-job-set! link
           (jobs:start %parser #f (lambda (value) (%parsed! chat link value))))
-        (processes:attach! process 0
+        (processes:attach! process
           (lambda (bytes end)
             (unless (link-ended? link)
               (if (eof-object? bytes)
@@ -1084,40 +1037,22 @@
                          [full-log (processes:full-log pause)]))))
 
 (define (%start-process! chat)
-  (let ([link (%follow! chat (%launch chat (%chat-session-id chat)) #f)])
+  (let ([link (%follow! chat (%launch chat (%chat-session-id chat)))])
     (%chat-link-set! chat link)
     (%set-activity! chat (activity starting))
     (%save!)
     (%refresh-all! chat)))
 
-(define (%revive! saved)
-  (let* ([process (and (vector-ref saved 0) (processes:find (vector-ref saved 0)))]
-         [chat (make-chat (vector-ref saved 2) (vector-ref saved 1))])
+;; The configuration's setting of pi:command arrives after this body
+;; runs, and so before the task starts.
+(define (%reopen! saved)
+  (let ([chat (make-chat (vector-ref saved 1) (vector-ref saved 0))])
     (set! %live-chats (append %live-chats (list chat)))
-    (cond
-      [process
-       (let-values ([(open expired)
-                     (let ([now (now-ms)])
-                       (partition (lambda (d) (or (not (%dialog-timeout d)) (< now (+ (%dialog-arrived d) (%dialog-timeout d)))))
-                                  (map %saved->dialog (vector-ref saved 3))))])
-         (%chat-dialogs-set! chat open)
-         (%chat-answered-set! chat (append (map dialog-id expired) (vector-ref saved 8))))
-       (for-each (lambda (d) (%watch-deadline! chat d)) (%chat-dialogs chat))
-       (%chat-statuses-set! chat (vector-ref saved 4))
-       (%chat-widgets-set! chat
-         (map (lambda (w) (%make-widget (vector-ref w 0) (vector-ref w 1) (vector-ref w 2))) (vector-ref saved 5)))
-       (%chat-steering-set! chat (vector-ref saved 6))
-       (%chat-follow-ups-set! chat (vector-ref saved 7))
-       (%chat-link-set! chat (%follow! chat process #t))
-       (%refresh-all! chat)]
-      ;; The configuration's setting of pi:command arrives after this body
-      ;; runs, and so before the task starts.
-      [else
-       (spawn-task
-         (lambda (restore)
-           (when (and (memq chat %live-chats) (not (%chat-link chat)))
-             (%start-process! chat)
-             (%changed! chat))))])))
+    (spawn-task
+      (lambda (restore)
+        (when (and (memq chat %live-chats) (not (%chat-link chat)))
+          (%start-process! chat)
+          (%changed! chat))))))
 
 (define start
   (case-lambda
@@ -1157,7 +1092,7 @@
   (when (chat-working? chat)
     (%refuse 'pi:restart! "Pi is working; two Pis on one session would each write their own tree"))
   (let ([old (%chat-link chat)])
-    (let ([new (%follow! chat (%launch chat (%chat-session-id chat)) #f)])
+    (let ([new (%follow! chat (%launch chat (%chat-session-id chat)))])
       (suspend
         (lambda (resume)
           (call-as-owner %self
@@ -1270,11 +1205,9 @@
   (%check-dialog who d)
   (when (memq d (%chat-dialogs chat))
     (%chat-dialogs-set! chat (remq d (%chat-dialogs chat)))
-    (%chat-answered-set! chat (cons (dialog-id d) (%chat-answered chat)))
     (let ([link (%chat-link chat)])
       (when (and link (not (link-ended? link)))
         (%send-json! link (append (list '("type" . "extension_ui_response") (cons "id" (dialog-id d))) obj))))
-    (%save!)
     (%changed! chat)))
 
 (define (answer! chat d value)
@@ -1471,21 +1404,8 @@
   (when (eq? option command)
     (spawn-task (lambda (restore) (%check-version!)))))
 
-;; A task waiting for Pi's answer would wait for ever once nothing follows
-;; Pi for this instance of pi.
-(on-unload
-  (lambda ()
-    (for-each
-      (lambda (chat)
-        (let ([link (%chat-link chat)])
-          (when link
-            (let-values ([(ids handlers) (hashtable-entries (link-pending link))])
-              (hashtable-clear! (link-pending link))
-              (vector-for-each (lambda (h) ((cdr h) "pi was unloaded")) handlers)))))
-      %live-chats)))
-
 (hooks:add! options:changed %command-changed)
 
 (spawn-task (lambda (restore) (%check-version!)))
 
-(for-each %revive! (%chats))
+(for-each %reopen! (%chats))

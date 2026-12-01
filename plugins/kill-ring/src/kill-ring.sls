@@ -24,11 +24,10 @@
     (unless (fx= (get-thread-id) main-thread)
       (assertion-violation who "not on the main thread")))
 
-  ;; Fixed uids, so a kill made before this module reloads is still a
-  ;; kill after. Joining two kills keeps both pieces as parts, since
+  ;; Joining two kills keeps both pieces as parts, since
   ;; document:replace cannot join slices whose open edges differ.
   (define-record-type (kill-record make-kill-record kill-record?)
-    (nongenerative kill-ring:kill/parts/yank)
+    (nongenerative)
     (sealed #t)
     (fields parts yank))
 
@@ -315,7 +314,7 @@
       (save!)
       (ended)))
 
-  (on-unload save!)
+  (on-exit save!)
 
   (record-writer (record-type-descriptor kill-record)
     (lambda (k port wr) (display "#<kill>" port))))

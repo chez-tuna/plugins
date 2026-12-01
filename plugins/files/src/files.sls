@@ -11,10 +11,10 @@
   "When true, saving a file buffer deletes the spaces and tabs ending each line and the empty lines ending the text, as edits, before files:require-final-newline adds a line break.")
 
 (options:define-option confirm-exit? #f boolean?
-  "When true, files:save-buffers-kill-tuna asks before it exits, unless it has asked about modified buffers or running processes.")
+  "When true, files:save-buffers-kill-tuna and files:restart-tuna ask before they end Tuna, unless they have asked about modified buffers or running processes.")
 
 (options:define-option confirm-kill-processes? #t boolean?
-  "When true, files:save-buffers-kill-tuna asks before it exits while a process whose processes:query-on-exit? is true runs.")
+  "When true, files:save-buffers-kill-tuna and files:restart-tuna ask before they end Tuna while a process whose processes:query-on-exit? is true runs.")
 
 (hooks:define-hook after-visit
   "Called with a buffer after it has visited a file, before files:visit returns.")
@@ -159,14 +159,7 @@
   "The name of a file's buffer when another file's buffer would share it: a procedure of the file's name and the names of the folders that tell it apart, outermost first and \"\" first when they reach the root, that returns a string."
   (lambda (style) (rename-groups!)))
 
-(define (%visit? v)
-  (define (count? n) (and (fixnum? n) (fx>= n 0)))
-  (and (vector? v) (fx= (vector-length v) 7)
-       (string? (vector-ref v 0)) (string? (vector-ref v 1)) (string? (vector-ref v 2))
-       (count? (vector-ref v 3)) (count? (vector-ref v 4))
-       (boolean? (vector-ref v 5)) (boolean? (vector-ref v 6))))
-
-(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all %visit? v))))
+(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all string? v))))
 
 (define-condition-type &canceled &error %make-canceled %canceled?)
 
@@ -232,7 +225,7 @@
    entry-left-alone entry-left-alone-set!
    entry-live? visited-buffers buffer-at open-buffer! remember-read! take-read!
    move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
-   take-back! open-pending! save-visits! stop-waiting! mark-temporary! end-temporary! temporary-buffer?)
+   open-pending! save-visits! mark-temporary! end-temporary! temporary-buffer?)
 
   (define main-thread (get-thread-id))
 
@@ -262,7 +255,7 @@
   (define by-buffer (make-eq-hashtable))
   (define by-path (make-hashtable string-hash string=?))
   (define visited '())
-  (define pending '())
+  (define pending (%visits))
   ;; Keyed by the reading task, so concurrent visits of one file keep
   ;; their reads apart; weak, so a read no visit takes is dropped with its
   ;; task.
@@ -282,17 +275,6 @@
     (let ([e (hashtable-ref by-path path #f)])
       (and e (entry-buffer e))))
 
-  (define (entry->visit e)
-    (vector (entry-path e) (buffers:name (entry-buffer e)) (entry-given-name e) (entry-length e)
-            (entry-hash e) (entry-bom e) (entry-crlf e)))
-
-  (define (visit->entry b v)
-    (make-entry b (vector-ref v 0) (vector-ref v 2) (vector-ref v 3) (vector-ref v 4)
-                (vector-ref v 5) (vector-ref v 6) #f #f '() #f))
-
-  (define (visit-path v) (vector-ref v 0))
-  (define (visit-name v) (vector-ref v 1))
-
   ;; A temporary visit is no visit a restart should open again.
   (define temporary (make-weak-eq-hashtable))
 
@@ -310,7 +292,7 @@
   (define (temporary-buffer? b) (eq-hashtable-ref temporary b #f))
 
   (define (save-visits!)
-    (saved:set! %visits (append (map entry->visit (reverse (remp (lambda (e) (temporary-buffer? (entry-buffer e))) visited)))
+    (saved:set! %visits (append (map entry-path (reverse (remp (lambda (e) (temporary-buffer? (entry-buffer e))) visited)))
                                 pending)))
 
   (define (add-entry! e)
@@ -460,7 +442,7 @@
           (when (and read (contents-write-protected? read))
             (buffers:set-read-only! b #t))
           (add-entry! e)
-          (set! pending (filter (lambda (v) (not (string=? (visit-path v) path))) pending))
+          (set! pending (filter (lambda (p) (not (string=? p path))) pending))
           (save-visits!)
           b))))
 
@@ -561,8 +543,6 @@
       (when (and (fx> n 2) (not (buffers:read-only? b)) (not (eqv? (document:token doc (fx- n 2)) #\newline)))
         (buffers:replace! b (fx- n 1) (fx- n 1) "\n"))))
 
-  ;; Unloading this module stops its jobs without ending them, and the
-  ;; core stops only this module's own tasks, so it resumes these itself.
   ;; Whoever takes a waiter out of this list resumes it, so none is
   ;; resumed twice.
   (define waiting '())
@@ -621,16 +601,6 @@
                   (entry-holder-set! e #f)
                   (wake-waiters! e))))))))
 
-  (define (stop-waiting!)
-    (let ([stopped waiting])
-      (set! waiting '())
-      (for-each (lambda (w)
-                  ((cdr w)
-                   (lambda ()
-                     (raise (condition (make-error) (make-who-condition (car w))
-                                       (make-message-condition "the files plugin was unloaded"))))))
-                stopped)))
-
   (define (failed result who)
     (and (failure? result)
          (let ([irritants (map (lambda (x) (if (string? x) (abbreviated-path x) x)) (failure-irritants result))]
@@ -641,8 +611,7 @@
                                (if format? (apply format (failure-message result) irritants) (failure-message result)))
                              (make-irritants-condition (if format? '() irritants)))))))
 
-  ;; The job is this module's, so it outlives a reload of the caller's
-  ;; module. Its result is recorded as it arrives, so a save is known even
+  ;; Its result is recorded as it arrives, so a save is known even
   ;; when the waiting task has been signalled; and the entry stays busy
   ;; until the job ends, so another save cannot read the file mid-write.
   ;; The job, its waiter and the mark start with cancels held off, so none
@@ -740,21 +709,11 @@
     (let ([e (entry-of buffer)])
       (when e (forget-entry! e))))
 
-  (define (take-back!)
-    (for-each
-      (lambda (v)
-        (let ([b (buffers:find (visit-name v))])
-          (if (and b (not (entry-of b)) (not (hashtable-ref by-path (visit-path v) #f)))
-              (add-entry! (visit->entry b v))
-              (set! pending (cons v pending)))))
-      (%visits))
-    (set! pending (reverse pending)))
-
   (define (open-pending! visit)
-    (for-each (lambda (v)
+    (for-each (lambda (path)
                 (guard (c [(not (cancelled? c)) (report c)])
-                  (visit (visit-path v)))
-                (set! pending (remq v pending)))
+                  (visit path))
+                (set! pending (remq path pending)))
               pending)))
 
 (import %internals)
@@ -1107,16 +1066,25 @@
   (and (confirm-kill-processes?)
        (exists (lambda (p) (and (processes:query-on-exit? p) (not (processes:status p)))) (processes:all))))
 
+(define (%may-end? verb)
+  (let ([modified? (not (for-all (lambda (b) (or (not (buffers:modified? b)) (%unsaved-kept? b)))
+                                 (visited-buffers)))])
+    (and (or (not modified?) (ask:yes-or-no? (format "Modified buffers exist; ~a anyway? " verb)))
+         (let ([active? (%active-processes?)])
+           (and (or (not active?) (ask:yes-or-no? (format "Active processes exist; kill them and ~a anyway? " verb)))
+                (or modified? active? (not (confirm-exit?)) (ask:y-or-n? (format "Really ~a Tuna? " verb))))))))
+
 (commands:define-command (save-buffers-kill-tuna)
   "Exits Tuna, asking first when a modified file buffer's edits would be lost or a process would be ended, else when files:confirm-exit? is true."
   (check-main-thread 'files:save-buffers-kill-tuna)
-  (let ([modified? (not (for-all (lambda (b) (or (not (buffers:modified? b)) (%unsaved-kept? b)))
-                                 (visited-buffers)))])
-    (when (and (or (not modified?) (ask:yes-or-no? "Modified buffers exist; exit anyway? "))
-               (let ([active? (%active-processes?)])
-                 (and (or (not active?) (ask:yes-or-no? "Active processes exist; kill them and exit anyway? "))
-                      (or modified? active? (not (confirm-exit?)) (ask:y-or-n? "Really exit Tuna? ")))))
-      (exit))))
+  (when (%may-end? "exit")
+    (exit)))
+
+(commands:define-command (restart-tuna)
+  "Ends Tuna and starts it again with the same arguments, asking first as files:save-buffers-kill-tuna does."
+  (check-main-thread 'files:restart-tuna)
+  (when (%may-end? "restart")
+    (restart)))
 
 (define (fingerprint buffer)
   (let ([e (file-entry 'files:fingerprint buffer)])
@@ -1244,8 +1212,6 @@
 (keys:bind! keys:global "M-~" not-modified)
 (keys:bind! keys:global "C-x C-c" save-buffers-kill-tuna)
 (keys:bind! keys:global "C-x x g" buffers:revert-buffer)
-(on-unload save-visits!)
-(on-unload stop-waiting!)
-(take-back!)
+(on-exit save-visits!)
 (spawn-task (lambda (restore) (open-pending! visit)))
 (spawn-task (lambda (restore) (%forget-unreadable! (recent-files))))

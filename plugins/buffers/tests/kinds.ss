@@ -39,13 +39,13 @@
     (list (buffers-test/md:image '((src . "x.png"))) (buffers-test/md:para '() "a" (buffers-test/md:link '() "b")))))
 
 (test "a constructor names its kind, and a kind its name and the owner of the module that defined it"
-  (check-equal? (list 'buffers-test/md:para (module-owner '(buffers-test md)))
+  (check-equal? (list 'buffers-test/md:para '(buffers-test md))
     (let ([k (buffers:constructor-kind buffers-test/md:para)]) (list (buffers:kind-name k) (buffers:kind-owner k))))
   (check-equal? #f (buffers:constructor-kind buffers-test:fresh))
   (let ([k (buffers:constructor-kind own)])
     (check (eq? k (buffers:kind (buffers:kind-name k))))
     (check (eq? (current-owner) (buffers:kind-owner k))))
-  (check (eq? (module-owner '(buffers)) (buffers:kind-owner (buffers:kind 'document:raw-byte))))
+  (check (equal? '(buffers) (buffers:kind-owner (buffers:kind 'document:raw-byte))))
   (check-raises (buffers-test:raised-with? 'buffers:constructor-kind "not a procedure" '(buffers-test/md:para)) (buffers:constructor-kind 'buffers-test/md:para))
   (check-raises (buffers-test:raised-with? 'buffers:kind-name "not a kind" '(buffers-test/md:para)) (buffers:kind-name 'buffers-test/md:para)))
 

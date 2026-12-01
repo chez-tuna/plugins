@@ -187,9 +187,7 @@
     (if h (apply append (vector->list (hashtable-values h))) '())))
 
 (define (make-source)
-  (let ([s (%make-source (current-owner))])
-    (on-unload (lambda () (clear! s)))
-    s))
+  (%make-source (current-owner)))
 
 (modes:define-minor-mode mode
   "Whether a buffer's diagnostics are drawn and its checkers run."

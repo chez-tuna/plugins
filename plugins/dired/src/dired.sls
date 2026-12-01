@@ -81,8 +81,6 @@
   (majors mode)
   (on-change (lambda (on?) (%follow-omit!))))
 
-;; Kinds are compared by name, which a document keeps after the module
-;; that defined them unloads.
 (define %listing-kind 'dired:%listing)
 (define %folder-kind 'dired:%folder)
 (define %entry-kind 'dired:%entry)
@@ -133,10 +131,8 @@
   (emit (non-empty-folders paths)))
 
 (module %internals
-  (job-result stop-waiting!)
+  (job-result)
 
-  ;; Unloading this module stops its jobs without ending them, so it
-  ;; resumes the tasks waiting for them itself.
   (define waiting '())
 
   (define (take-waiter! w)
@@ -169,17 +165,7 @@
                                 [ended (assertion-violation who "the job was stopped")]
                                 [(failure? result) (raise (failure-condition who result))])
                               result))))))))
-              (set! waiting (cons w waiting))))))))
-
-  (define (stop-waiting!)
-    (let ([stopped waiting])
-      (set! waiting '())
-      (for-each (lambda (w)
-                  ((cdr w)
-                   (lambda ()
-                     (raise (condition (make-error) (make-who-condition (car w))
-                                       (make-message-condition "the dired plugin was unloaded"))))))
-                stopped))))
+              (set! waiting (cons w waiting)))))))))
 
 (import %internals)
 
@@ -1290,7 +1276,6 @@
 (hooks:add! buffers:killed %forget-killed)
 (hooks:add! omitted default-omitted?)
 (tables:set! web:stylesheets 'dired "dired/dired.css")
-(on-unload stop-waiting!)
 (keys:bind! keys:global "C-x d" open)
 (keys:bind! keys:global "C-x C-j" jump)
 (keys:bind! keymap "RET" find-file)

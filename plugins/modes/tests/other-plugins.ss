@@ -35,7 +35,3 @@
                       (tables:ref modes:minor-modes lsp:managed? #f) (eq? lsp:keymap (tables:ref modes:keymaps lsp:managed? #f))))
   (check-equal? (list dired:mode) (tables:ref modes:minor-mode-majors dired:hide-details? #f)))
 
-(test "the names and marks are the defining modules' entries, so they stay through a reload of modes"
-  (reload-modules! '((modes)))
-  (check-equal? (list 'lsp:managed? #t (list dired:mode))
-                (list (modes:name lsp:managed?) (tables:ref modes:plugin-only help:mode #f) (tables:ref modes:minor-mode-majors dired:hide-details? #f))))

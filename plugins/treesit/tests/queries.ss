@@ -37,10 +37,9 @@
 (modes:define-major-mode mine (keymap mine-keymap) (hook mine-hook))
 
 (test "a configuration that gives Python a mode of its own, derived from none, keeps the python plugin's query file"
-  (let ([configuration (make-owner '(configuration))])
+  (let ([configuration '(configuration)])
     (call-as-owner configuration (lambda () (languages:define-language "python" (mode mine)) (void)))
-    (treesit-test:runs-become (treesit-test:buffer "m.py" text mine) all-three)
-    (unload-owner! configuration)))
+    (treesit-test:runs-become (treesit-test:buffer "m.py" text mine) all-three)))
 
 (tables:define-table here-keymap "Keys.")
 (hooks:define-hook here-hook "Setup.")
@@ -51,19 +50,6 @@
   (treesit-test:runs-become (treesit-test:buffer "e" text here) all-three))
 
 (define f #f)
-
-(test "with pyish off its file is no longer read; turning it on again gives its file to the open buffers of the language"
-  (set! f (treesit-test:buffer "f" text pyish:mode))
-  (treesit-test:runs-become f all-three)
-  (unload-owner! (module-owner '(pyish)))
-  (treesit-test:runs-become f '())
-  (load-module! '(pyish))
-  (treesit-test:runs-become f all-three))
-
-(test "reloading a plugin after its query file changed gives its open buffers the new file"
-  (treesit-test:write-file! pyish-queries "; extends\n((identifier) @keyword (#eq? @keyword \"y\"))\n")
-  (reload-modules! '((pyish)))
-  (treesit-test:runs-become f '(("x" variable.definition) ("len" function.builtin) ("y" keyword))))
 
 (test "a buffer whose mode has lost its language tells no query problem of its job, and is drawn plain"
   (treesit-test:write-file! (treesit-test:home-file ".config/tuna/queries/python/highlights.scm") "; extends\n(no_such_node) @error\n")

@@ -183,9 +183,3 @@
   (check-equal? #f (diagnostics:at-point (layout:selected-view)))
   (diagnostics-test/marks:mode! notes #t))
 
-(test "a source belongs to the module that made it: unloading the module clears its diagnostics"
-  (diagnostics:report! linter notes (list (diagnostics-test/marks:warn notes "beta" "vague")))
-  (check (diagnostics-test/reporter:report-bad! notes))
-  (check-equal? '(("beta" warning "vague") ("delta" error "bad")) (diagnostics-test/marks:all-seen notes))
-  (unload-owner! (module-owner '(diagnostics-test reporter)))
-  (check-equal? '(("beta" warning "vague")) (diagnostics-test/marks:all-seen notes)))

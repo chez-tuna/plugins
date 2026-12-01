@@ -43,10 +43,3 @@
     (check-equal? '((("keyword") "define")) (faced))
     (tables:set! views:span-properties 'face face-attributes)))
 
-(test "the plugin adds faces.css to the stylesheets; an unload takes the entry back, and a new instance registers its own"
-  (check-equal? "faces/faces.css" (tables:ref web:stylesheets 'faces #f))
-  (let ([old (module-owner '(faces))])
-    (unload-owner! old)
-    (check-equal? #f (tables:ref web:stylesheets 'faces #f))
-    (load-module! '(faces))
-    (check-equal? (list #f #t) (list (owner-live? old) (eq? (tables:owner web:stylesheets 'faces) (module-owner '(faces)))))))

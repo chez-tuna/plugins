@@ -1,6 +1,4 @@
 #!tuna
-;; Conversations held in memory, which outlive a reload of chat and of
-;; the sources on them, as an agent's model does.
 (import (hooks))
 
 (hooks:define-hook changed "Called with a talk whenever it changes.")

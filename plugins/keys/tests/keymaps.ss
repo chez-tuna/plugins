@@ -72,39 +72,14 @@
   (check (eq? keys-test/completions:prefix-map (keys:lookup-in (list prefixed-keymap) "C-c p")))
   (check-equal? keys-test/completions:file (keys:lookup-in (list prefixed-keymap) "C-c p f")))
 
-(test "a binding under another module's prefix keymap keeps its prefix when that module unloads, and goes with its own module"
-  (load-module! '(keys-test prefix-binder))
-  (load-module! '(keys-test under-prefix))
-  (let ([under (keys:lookup client "C-c q x")])
-    (check (commands:command? under))
-    (unload-owner! (module-owner '(keys-test prefix-binder)))
-    (check-equal? under (keys:lookup client "C-c q x")))
-  (unload-owner! (module-owner '(keys-test under-prefix)))
-  (check-equal? #f (keys:lookup client "C-c q x"))
-  (check-equal? #f (tables:ref keys:global "C-c q" #f)))
-
-(test "bindings are their binder's changes: unloading a binder takes its bindings back and leaves another's mark of the same prefix"
-  (load-module! '(keys-test prefix-binder))
-  (keys:bind! keys:global "C-c q m" first-command)
-  (check-equal? (current-owner) (tables:owner keys:global "C-c q m"))
-  (check-equal? (current-owner) (tables:owner keys:global "C-c q"))
-  (unload-owner! (module-owner '(keys-test prefix-binder)))
-  (check-equal? (current-owner) (tables:owner keys:global "C-c q"))
-  (check-equal? first-command (keys:lookup client "C-c q m"))
-  (check-equal? '("C-c q m") (keys:where-is client first-command))
-  (keys:unbind! keys:global "C-c q m")
-  (keys:unbind! keys:global "C-c q"))
-
 (test "a module's unbinding hides only the bindings of owners ranked below it, so a binding of the test's own stays"
   (keys:bind! keys:global "C-c q n" second-command)
   (load-module! '(keys-test unbinder))
   (check-equal? second-command (tables:ref keys:global "C-c q n" #f))
-  (unload-owner! (module-owner '(keys-test unbinder)))
-  (check-equal? (current-owner) (tables:owner keys:global "C-c q n"))
   (keys:unbind! keys:global "C-c q n"))
 
 (test "a task spawned as a module's owner binds as that module"
-  (let ([owner (module-owner '(keys-test completions))])
+  (let ([owner '(keys-test completions)])
     (test-runner:join (call-as-owner owner (lambda () (spawn-task (lambda (restore) (keys:bind! keys:global "C-c q p" first-command))))))
     (check-equal? owner (tables:owner keys:global "C-c q p"))))
 
@@ -287,16 +262,6 @@
           (check-equal? (map car typed) (keys:active-keymaps client))
           (check-equal? typed (keys:active-bindings client #f))
           (check-equal? (keys:active-keymaps client posn) (map car clicked)))))))
-
-(test "a binding of a command whose module has unloaded is not listed by active-bindings"
-  (tables:define-table unloaded-keymap)
-  (load-module! '(keys-test under-prefix))
-  (load-module! '(keys-test prefix-binder))
-  (keys:bind! unloaded-keymap "C-c y" (keys:lookup client "C-c q x"))
-  (unload-owner! (module-owner '(keys-test under-prefix)))
-  (with-keymaps-entry (lambda (client posn) (list unloaded-keymap))
-    (lambda () (check-equal? '() (cdr (assq unloaded-keymap (keys:active-bindings client))))))
-  (unload-owner! (module-owner '(keys-test prefix-binder))))
 
 (test "lookup-in looks keys up in the keymaps given by press!'s one rule, a prefix keymap included, and checks its arguments"
   (tables:define-table in-first)

@@ -11,23 +11,11 @@
   (emit (guard (c [(error? c) (cons 'failed (error-text c))])
           (cons 'read (file-properties path)))))
 
-;; Unloading this module stops its jobs without ending them, so it
-;; resumes the tasks waiting for them itself.
 (define %waiting '())
 
 (define (%take-waiter! w)
   (and (memq w %waiting)
        (begin (set! %waiting (remq w %waiting)) #t)))
-
-(define (%stop-waiting!)
-  (let ([stopped %waiting])
-    (set! %waiting '())
-    (for-each (lambda (resume)
-                (resume
-                  (lambda ()
-                    (raise (condition (make-error) (make-who-condition 'editorconfig:file-properties)
-                                      (make-message-condition "the editorconfig plugin was unloaded"))))))
-              stopped)))
 
 (define (file-properties path)
   (unless (and (string? path) (fx> (string-length path) 0) (char=? (string-ref path 0) #\/))
@@ -119,8 +107,8 @@
 
 ;; Options set before and given no value now are taken back, so a key
 ;; deleted from the file stops counting. The values are this module's even
-;; when editorconfig:reapply, a command, runs as the user, so its unload
-;; takes them back.
+;; when editorconfig:reapply, a command, runs as the user, so the user's
+;; own local values still beat them.
 (define (%apply! buffer)
   (let* ([properties (hashtable-ref %properties buffer '())]
          [pairs (buffers:with-buffer buffer
@@ -171,4 +159,3 @@
 ;; A temporary visit, as a picker's preview makes, is read once it
 ;; becomes a visit, as Emacs's delayed mode hooks skip hack-local-variables.
 (for-each (lambda (b) (unless (files:temporary? b) (%read-later! b))) (files:buffers))
-(on-unload %stop-waiting!)

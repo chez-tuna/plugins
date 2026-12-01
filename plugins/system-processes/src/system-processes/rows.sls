@@ -9,8 +9,8 @@
   (import (chezscheme))
 
   ;; A row crosses from the worker that reads it as plain data, an
-  ;; immutable vector; the tag, the same symbol in every process and
-  ;; after a reload, tells a row from any other vector.
+  ;; immutable vector; the tag, the same symbol in every process, tells a
+  ;; row from any other vector.
   (define row-tag (gensym "system-processes-row" "s7d2q9v4k1x8m3p6n0z5wbtcgyfhjr-0"))
 
   (define pid-field 1) (define ppid-field 2) (define pgrp-field 3) (define sess-field 4) (define tpgid-field 5)

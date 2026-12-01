@@ -92,7 +92,6 @@
 
 (define %current #f)
 (define %folders (make-eqv-hashtable))
-(define %by-owner (make-eq-hashtable))
 (define %calls '())
 (define %calling? #f)
 
@@ -130,7 +129,7 @@
                   (lambda (call)
                     (let ([w (car call)])
                       (unless (%watch-ended? w)
-                        (guard (c [(cancelled? c) (raise c)] [(unloaded? c) (void)] [#t (report c)])
+                        (guard (c [(cancelled? c) (raise c)] [#t (report c)])
                           (call-as-owner (%watch-owner w)
                             (lambda () ((%watch-handler w) (cadr call) (caddr call))))))))
                   calls)
@@ -224,23 +223,6 @@
   (when (fx= (hashtable-size %folders) 0)
     (%end-instance!)))
 
-;; One unload action for each owner, not one for each watch, since an
-;; owner may make and end thousands.
-(define (%remember! w)
-  (let ([owner (%watch-owner w)])
-    (unless (hashtable-contains? %by-owner owner)
-      (on-unload
-        (lambda ()
-          (let ([watches (hashtable-ref %by-owner owner #f)])
-            (hashtable-delete! %by-owner owner)
-            (when watches (vector-for-each unwatch! (hashtable-keys watches))))))
-      (hashtable-set! %by-owner owner (make-eq-hashtable)))
-    (eq-hashtable-set! (hashtable-ref %by-owner owner #f) w #t)))
-
-(define (%forget! w)
-  (let ([watches (hashtable-ref %by-owner (%watch-owner w) #f)])
-    (when watches (eq-hashtable-delete! watches w))))
-
 ;; A watch the kernel refuses, as when the folder is missing or the user's
 ;; watch limit is reached, is made inactive, so its caller can poll.
 (define (%add! instance folder)
@@ -270,8 +252,7 @@
                              descriptor #f (and (not folder?) (file-exists? plain)))])
         (if descriptor
             (begin
-              (hashtable-update! %folders descriptor (lambda (watches) (cons w watches)) '())
-              (%remember! w))
+              (hashtable-update! %folders descriptor (lambda (watches) (cons w watches)) '()))
             (%end-instance-if-unused!))
         w))))
 
@@ -282,7 +263,6 @@
     (lambda (restore)
       (unless (%watch-ended? w)
         (%watch-ended?-set! w #t)
-        (%forget! w)
         (let ([descriptor (%watch-descriptor w)])
           (when descriptor
             (%watch-descriptor-set! w #f)
@@ -306,7 +286,9 @@
   (%check-watch 'file-watch:path w)
   (%watch-path* w))
 
-(on-unload %end-instance!)
+;; The job's thread waits in a read of the inotify descriptor, where no
+;; stop reaches it; closing the descriptor ends the read.
+(on-exit %end-instance!)
 
 (record-writer (record-type-descriptor %watch)
   (lambda (w p wr) (fprintf p "#<watch ~a>" (%watch-path* w))))

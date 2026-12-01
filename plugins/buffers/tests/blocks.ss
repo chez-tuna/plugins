@@ -178,16 +178,6 @@
     (lambda (p) (put-string p text))
     'replace))
 
-(test "a kind redefined with (isolating) or without it fits the next deletion by its new definition, in a document fitted before"
-  (let ([boxed (lambda () (buffers-test:fresh '(buffers-test/md:doc () (buffers-test/md:para () "Hi\n") (boxes:box () (buffers-test/md:para () "x\n")) (boxes:box () (buffers-test/md:para () "y\n")) (buffers-test/md:para () "Yo\n"))))])
-    (write-module! "boxes" "#!tuna\n(import (buffers))\n\n(buffers:define-kind box (content nodes))\n")
-    (load-module! '(boxes))
-    (let ([bx (boxed)])
-      (check-equal? '(((1 . 20)) ((1 . 20))) (list (fit bx 2 20) (fit bx 2 20)))
-      (write-module! "boxes" "#!tuna\n(import (buffers))\n\n(buffers:define-kind box (content nodes) (isolating))\n")
-      (reload-modules! '((boxes)))
-      (check-equal? '(((1 . 6) (8 . 9) (14 . 15) (19 . 20)) ((1 . 6) (8 . 9) (14 . 15) (19 . 20)))
-        (list (fit bx 2 20) (fit (boxed) 2 20))))))
 
 (test "fitted-ranges checks its arguments"
   (check-raises (buffers-test:raised? 'buffers:fitted-ranges "not a buffer") (buffers:fitted-ranges "b" 1 2))

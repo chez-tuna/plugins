@@ -83,15 +83,3 @@
   (pi-test:barrier f)
   (check-equal? '("/review") (pi-test:editor-texts)))
 
-(test "a question gone at its deadline stays gone when pi loads again and replays its request, as does one whose deadline passed while pi was off"
-  (test-pi:say! f (test-pi:ui-request "d6" "confirm" '("title" . "Soon?") '("timeout" . 300)))
-  (test-runner:wait-until (lambda () (= 1 (length (pi:chat-dialogs chat)))))
-  (let ([deadline (pi:dialog-deadline (car (pi:chat-dialogs chat)))])
-    (unload-owner! (module-owner '(pi)))
-    (test-runner:wait-until (lambda () (time>? (current-time 'time-utc) deadline))))
-  (load-module! '(pi))
-  (load-module! '(pi-test))
-  (let ([chat (car (pi:chats))])
-    (pi-test:idle chat)
-    (pi-test:barrier (pi-test:fake chat))
-    (check-equal? '() (pi:chat-dialogs chat))))

@@ -73,18 +73,6 @@
     (buffers-test:yank! md (at md "|three") piece)
     (check-equal? '(buffers-test/lists:bulleted () (buffers-test/md:item () "two\n") (buffers-test/md:item () "one\n") (buffers-test/md:item () "three\n")) (caddr (buffers-test:children md)))))
 
-(test "a kind whose module is unloaded refuses edits inside its nodes, which can still be deleted whole; loading it again restores it"
-  (let ([md (fresh-md)])
-    (unload-owner! (module-owner '(buffers-test lists)))
-    (check-equal? #f (buffers:kind 'buffers-test/lists:bulleted))
-    (check-equal? '(refused "inside a node whose kind is not loaded")
-      (buffers-test:refusal (lambda () (buffers:replace! md (at md "t|wo") (at md "t|wo") "x"))))
-    (let* ([doc (buffers:document md)] [the-list (document:enclosing doc (document:node-start (document:enclosing doc (at md "t|wo"))))])
-      (buffers:replace! md (document:node-start the-list) (document:node-end the-list) ""))
-    (check-equal? 4 (length (buffers-test:children md)))
-    (load-module! '(buffers-test lists))
-    (check (buffers:kind? (buffers:kind 'buffers-test/lists:bulleted)))))
-
 (test "a buffers-test/form: labels have no stops and refuse edits, fields hold one line, and a row's own text is its newline"
   (let* ([form (fresh-form)] [stops (buffers-test:all-stops form)])
     (check-equal? '() (filter (lambda (p) (eq? (buffers-test:kind-at form p) 'buffers-test/form:label)) stops))

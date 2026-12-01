@@ -22,7 +22,7 @@
          (test-user:elements-with (view-element v) "data-face"))))
 
 (test "a run writes a header, the output and a footer into a buffer of its own, in runs:mode, silent and unmodified"
-  (let ([b (runs:start-for-user "*run*" "printf 'one\\ntwo\\n'" home)])
+  (let ([b (runs:start "*run*" "printf 'one\\ntwo\\n'" home)])
     (check-equal? #f (runs:status b))
     (check-equal? 0 (runs-test:ended b))
     (check-equal? '("Run started at TIME in ~/" "" "printf 'one\\ntwo\\n'" "one" "two" "" "Run finished at TIME, after S s")
@@ -36,7 +36,7 @@
   (check-equal? (list (or (getenv "SHELL") "/bin/sh") "-c") (options:default runs:shell)))
 
 (test "a list command runs with no shell, and the header shows its words quoted"
-  (let ([b (runs:start-for-user "*list*" '("printf" "%s\\n" "it's") home)])
+  (let ([b (runs:start "*list*" '("printf" "%s\\n" "it's") home)])
     (check-equal? 0 (runs-test:ended b))
     (check-equal? '("Run started at TIME in ~/" "" "printf '%s\\n' 'it'\\''s'" "it's" "" "Run finished at TIME, after S s")
                   (runs-test:lines b))
@@ -53,7 +53,7 @@
 
 (test "output is decoded across pieces, a carriage return before a line feed goes, text after one replaces its line, and a backspace deletes"
   (let ([run! (lambda (name line)
-                (let ([b (runs:start-for-user name line home)])
+                (let ([b (runs:start name line home)])
                   (runs-test:ended b)
                   (runs-test:output b)))])
     (check-equal? "b\nc" (run! "*carriage-a*" "printf 'a\\rb\\r\\nc\\n'"))
@@ -66,13 +66,13 @@
   (runs-test:take-said!))
 
 (test "SGR sequences style the output and other control sequences go; with runs:colors? false the text stays plain"
-  (let ([colored (runs:start-for-user "*colors*" "printf '\\033[1;31mred\\033[0m \\033[2Kplain\\n'" home)])
+  (let ([colored (runs:start "*colors*" "printf '\\033[1;31mred\\033[0m \\033[2Kplain\\n'" home)])
     (runs-test:ended colored)
     (check-equal? "red plain" (runs-test:output colored))
     (check (member '("ansi-colors.red" "red") (faced colored)))
     (check-equal? '(("success" "finished")) (filter (lambda (f) (string=? (cadr f) "finished")) (faced colored))))
   (options:set! runs:colors? #f)
-  (let ([bare (runs:start-for-user "*bare*" "printf '\\033[1;31mred\\033[0m\\n'" home)])
+  (let ([bare (runs:start "*bare*" "printf '\\033[1;31mred\\033[0m\\n'" home)])
     (runs-test:ended bare)
     (check-equal? "red" (runs-test:output bare))
     (check-equal? '() (filter (lambda (f) (string=? (cadr f) "red")) (faced bare))))
@@ -82,7 +82,7 @@
 
 (test "a failed run's end is its exit code or signal, its footer in faces:error, said in the echo area"
   (let ([end-of (lambda (line)
-                  (let ([b (runs:start-for-user "*end*" line home)])
+                  (let ([b (runs:start "*end*" line home)])
                     (list (runs-test:ended b) (runs-test:take-said!))))])
     (check-equal? '(2 ("*end* exited with code 2")) (end-of "exit 2"))
     (check-equal? '(-9 ("*end* ended by signal 9")) (end-of "kill -9 $$")))
@@ -95,7 +95,7 @@
   (let* ([missing #f]
          [reports (test-runner:reports-during
                     (lambda ()
-                      (set! missing (runs:start-for-user "*end*" '("no-such-program-at-all" "it's") home))
+                      (set! missing (runs:start "*end*" '("no-such-program-at-all" "it's") home))
                       (runs-test:ended missing)))])
     (check-equal? '(spawn-process) (map condition-who reports))
     (check (condition? (runs:status missing)))
@@ -106,7 +106,7 @@
     (check (for-all (lambda (e) (condition? (cadr e))) (taken-ends)))))
 
 (test "runs:stop ends a run at once, stopped, with its footer, its entries and its message; a second stop raises"
-  (let ([long (runs:start-for-user "*long*" "echo going; sleep 30" home)])
+  (let ([long (runs:start "*long*" "echo going; sleep 30" home)])
     (test-runner:wait-until (lambda () (string=? (runs-test:output long) "going\n")))
     (check-equal? #f (runs:status long))
     (check-equal? (string-append (getenv "HOME") "/") (files:directory long))
@@ -118,7 +118,7 @@
     (check-equal? (string-append (getenv "HOME") "/") (files:directory long))))
 
 (test "C-c C-k stops the run of the buffer shown; once it has ended, C-c C-k says so"
-  (let ([long (runs:start-for-user "*long*" "echo going; sleep 30" home)])
+  (let ([long (runs:start "*long*" "echo going; sleep 30" home)])
     (test-runner:wait-until (lambda () (string=? (runs-test:output long) "going\n")))
     (layout:switch-to-buffer long)
     (test-user:press! "C-c C-k")
@@ -128,13 +128,13 @@
     (runs-test:take-said!)))
 
 (test "a new run in a going run's buffer asks, then stops the old run, whose entries see the buffer still holding it"
-  (let ([long (runs:start-for-user "*long*" "echo first; sleep 30" home)] [asked #f] [seen #f])
+  (let ([long (runs:start "*long*" "echo first; sleep 30" home)] [asked #f] [seen #f])
     (test-runner:wait-until (lambda () (string=? (runs-test:output long) "first\n")))
     (taken-ends)
     (let ([look (lambda (b end) (unless seen (set! seen (list end (runs:status b) (runs-test:output b)))))])
       (hooks:add! runs:ended look)
       (options:set! ask:yes-or-no-reader (lambda (q) (set! asked q) #t))
-      (let ([again (runs:start-for-user "*long*" "echo second" home)])
+      (let ([again (runs:start "*long*" "echo second" home)])
         (check-equal? (list #t "A run is going in *long*; stop it? " '(stopped stopped "first")) (list (eq? again long) asked seen))
         (check-equal? 0 (runs-test:ended again))
         (check-equal? "second" (runs-test:output again)))
@@ -144,16 +144,16 @@
     (runs-test:take-said!)))
 
 (test "answering no keeps the going run and raises; runs:always-stop? stops it without asking"
-  (let ([long (runs:start-for-user "*long*" "echo first; sleep 30" home)] [asked #f])
+  (let ([long (runs:start "*long*" "echo first; sleep 30" home)] [asked #f])
     (test-runner:wait-until (lambda () (string=? (runs-test:output long) "first\n")))
     (options:set! ask:yes-or-no-reader (lambda (q) (set! asked q) #f))
     (layout:switch-to-buffer long)
-    (check-equal? '((runs:start-for-user "*long* still has a run going")) (test-runner:shown-reports-during (lambda () (test-user:press! "g"))))
+    (check-equal? '((runs:start "*long* still has a run going")) (test-runner:shown-reports-during (lambda () (test-user:press! "g"))))
     (check-raises (test-runner:raised-with 'runs:start "*long* still has a run going") (runs:start "*long*" "echo second" home))
     (check-equal? '(#f "first\n") (list (runs:status long) (runs-test:output long)))
     (set! asked #f)
     (options:set! runs:always-stop? #t)
-    (let ([again (runs:start-for-user "*long*" "echo third" home)])
+    (let ([again (runs:start "*long*" "echo third" home)])
       (check-equal? '(#f 0 "third") (list asked (runs-test:ended again) (runs-test:output again))))
     (options:unset! runs:always-stop?)
     (options:unset! ask:yes-or-no-reader)
@@ -161,7 +161,7 @@
     (runs-test:take-said!)))
 
 (test "killing a going run's buffer stops it without asking; its entries get the end and nothing is said"
-  (let ([doomed (runs:start-for-user "*doomed*" "sleep 30" home)] [asked #f])
+  (let ([doomed (runs:start "*doomed*" "sleep 30" home)] [asked #f])
     (options:set! ask:yes-or-no-reader (lambda (q) (set! asked q) #f))
     (buffers:kill! doomed)
     (options:unset! ask:yes-or-no-reader)
@@ -172,7 +172,7 @@
   (let ([mark (lambda (b start end) (buffers:splice! b end end (document:from-datum "!")))] [written '()])
     (hooks:add! runs:output-written mark)
     (hooks:add! runs:output-written (lambda (b start end) (set! written (cons (buffers:text-between (buffers:document b) start end) written))))
-    (let ([quiet (runs:start-for-user "*quiet*" "echo x" home)])
+    (let ([quiet (runs:start "*quiet*" "echo x" home)])
       (runs-test:ended quiet)
       (hooks:remove! runs:output-written mark)
       (check-equal? '("x\n!" #t #f) (list (runs-test:output quiet) (buffers:silent? quiet) (buffers:modified? quiet)))
@@ -185,7 +185,7 @@
   (runs-test:take-said!))
 
 (test "a run's buffer is read-only: C-k and C-d say so by its name and leave it as it was; C-k copies its line, as a refused kill does"
-  (let ([b (runs:start-for-user "*compilation*" "echo done" home)])
+  (let ([b (runs:start "*compilation*" "echo done" home)])
     (runs-test:ended b)
     (layout:switch-to-buffer b)
     (views:set-point! (layout:selected-view) 1)
@@ -201,7 +201,7 @@
   (runs-test:take-said!))
 
 (test "a new run in a run's buffer made editable makes it read-only again, as Emacs's compile does"
-  (let ([b (runs:start-for-user "*again-ro*" "echo one" home)])
+  (let ([b (runs:start "*again-ro*" "echo one" home)])
     (runs-test:ended b)
     (layout:switch-to-buffer b)
     (test-user:press! "C-x C-q")
@@ -215,7 +215,7 @@
 
 (test "a buffer that shows no run is never taken, and the arguments are checked"
   (buffers:make "*plain*" "keep\n")
-  (check-raises (test-runner:raised-with 'runs:start-for-user "a live buffer that shows no run has the name") (runs:start-for-user "*plain*" "true"))
+  (check-raises (test-runner:raised-with 'runs:start "a live buffer that shows no run has the name") (runs:start "*plain*" "true"))
   (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings") (runs:start "*x*" ""))
   (check-raises (test-runner:raised-with 'runs:start "not a mode derived from runs:mode") (runs:start "*x*" "true" home modes:fundamental))
   (check-raises (test-runner:raised-with 'runs:status "the buffer shows no run") (runs:status (buffers:find "*plain*")))
@@ -228,28 +228,28 @@
       (check-raises (test-runner:raised-with 'options:set! (format "~s is not a valid value for runs:environment" environment))
                     (options:set! runs:environment environment)))
     '((("A=B" . "x")) (("" . "x"))))
-  (let ([b (runs:start-for-user "*env*" "echo \"$TERM,$PAGER,$EXTRA\"" (processes:options [directory "~/"] [environment '(("EXTRA" . "yes"))]))])
+  (let ([b (runs:start "*env*" "echo \"$TERM,$PAGER,$EXTRA\"" (processes:options [directory "~/"] [environment '(("EXTRA" . "yes"))]))])
     (runs-test:ended b)
     (check-equal? "dumb,,yes" (runs-test:output b)))
   (taken-ends)
   (runs-test:take-said!))
 
 (test "a start processes refuses leaves no buffer, or the run's buffer as it was, and the name free"
-  (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start-for-user "*r*" (list "printf" "a\x0;b") home))
+  (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
   (check-equal? #f (buffers:find "*r*"))
-  (let ([b (runs:start-for-user "*r*" "echo kept" home)])
+  (let ([b (runs:start "*r*" "echo kept" home)])
     (runs-test:ended b)
-    (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start-for-user "*r*" (list "printf" "a\x0;b") home))
+    (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
     (check-equal? '("kept" 0 "echo kept") (list (runs-test:output b) (runs:status b) (runs:command b))))
-  (let ([b (runs:start-for-user "*r*" "echo next" home)])
+  (let ([b (runs:start "*r*" "echo next" home)])
     (runs-test:ended b)
     (check-equal? "next" (runs-test:output b)))
   (taken-ends)
   (runs-test:take-said!))
 
 (test "options other than a directory and an environment are refused, leaving no buffer"
-  (check-raises (test-runner:raised-with 'runs:start-for-user "options other than a directory and an environment")
-                (runs:start-for-user "*c*" "true" (processes:options [separate-stderr #t])))
+  (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
+                (runs:start "*c*" "true" (processes:options [separate-stderr #t])))
   (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
                 (runs:start "*c*" "true" (processes:options [terminal (cons 24 80)])))
   (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
@@ -263,7 +263,7 @@
     (check-equal? (runs-test:home-path "src/") (files:directory file))))
 
 (test "a run started by code shows its buffer in no view"
-  (let* ([v (layout:selected-view)] [before (views:buffer v)] [b (runs:start-for-user "*unseen*" "true" home)])
+  (let* ([v (layout:selected-view)] [before (views:buffer v)] [b (runs:start "*unseen*" "true" home)])
     (runs-test:ended b)
     (check-equal? '() (views:showing b))
     (check (eq? before (views:buffer v))))
@@ -271,7 +271,7 @@
   (runs-test:take-said!))
 
 (test "a view whose point is at the end of a run's buffer follows the output, and one whose point is elsewhere stays"
-  (let ([b (runs:start-for-user "*follow*" "echo one; until [ -e go1 ]; do sleep 0.05; done; echo two; until [ -e go2 ]; do sleep 0.05; done; echo three" home)]
+  (let ([b (runs:start "*follow*" "echo one; until [ -e go1 ]; do sleep 0.05; done; echo two; until [ -e go2 ]; do sleep 0.05; done; echo three" home)]
         [v (layout:selected-view)]
         [end (lambda (b) (- (document:length (buffers:document b)) 1))])
     (test-runner:wait-until (lambda () (string=? (runs-test:output b) "one\n")))
@@ -288,7 +288,7 @@
   (runs-test:take-said!))
 
 (test "q in a run's buffer shows the view's previous buffer and the run goes on; SPC, S-SPC, DEL, - and digits are the special mode's"
-  (let ([plain (buffers:make "plain" "text\n")] [b (runs:start-for-user "*quit*" "echo going; sleep 30" home)])
+  (let ([plain (buffers:make "plain" "text\n")] [b (runs:start "*quit*" "echo going; sleep 30" home)])
     (test-runner:wait-until (lambda () (string=? (runs-test:output b) "going\n")))
     (layout:switch-to-buffer plain)
     (layout:switch-to-buffer b)
@@ -306,13 +306,13 @@
   (let ([show-run (lambda (b) (layout:switch-to-buffer b))] [v (layout:selected-view)])
     (hooks:add! runs:started show-run)
     (options:set! runs:follow-output? #t)
-    (let ([meter (runs:start-for-user "*meter*" "printf 'a\\n10%%'; sleep 0.2; printf '\\r20%%'; sleep 0.2; printf '\\rdone\\n'" home)])
+    (let ([meter (runs:start "*meter*" "printf 'a\\n10%%'; sleep 0.2; printf '\\r20%%'; sleep 0.2; printf '\\rdone\\n'" home)])
       (check-equal? meter (views:buffer v))
       (runs-test:ended meter)
       (check-equal? "a\ndone" (runs-test:output meter))
       (check-equal? (- (document:length (buffers:document meter)) 1) (views:point v)))
     (options:unset! runs:follow-output?)
-    (let ([quiet (runs:start-for-user "*meter*" "printf 'b\\n'; sleep 0.2; printf 'c\\n'" home)])
+    (let ([quiet (runs:start "*meter*" "printf 'b\\n'; sleep 0.2; printf 'c\\n'" home)])
       (runs-test:ended quiet)
       (check-equal? 1 (views:point v)))
     (hooks:remove! runs:started show-run))
@@ -320,7 +320,7 @@
   (runs-test:take-said!))
 
 (test "g in a run's buffer runs its command again as the user's run"
-  (let ([b (runs:start-for-user "*again*" "printf 'b\\n'; sleep 0.2; printf 'c\\n'" home)])
+  (let ([b (runs:start "*again*" "printf 'b\\n'; sleep 0.2; printf 'c\\n'" home)])
     (runs-test:ended b)
     (layout:switch-to-buffer b)
     (taken-ends)
@@ -332,7 +332,7 @@
 
 (test "runs:tell-end says nothing once removed from runs:ended"
   (hooks:remove! runs:ended runs:tell-end)
-  (runs-test:ended (runs:start-for-user "*told*" "true" home))
+  (runs-test:ended (runs:start "*told*" "true" home))
   (check-equal? '() (runs-test:take-said!))
   (hooks:add! runs:ended runs:tell-end)
   (taken-ends))

@@ -120,9 +120,9 @@
              [b (buffers:make name (%contents '()))])
         (buffers:set-silent! b #t)
         (modes:set-major-mode major-mode b)
-        ;; As git-mode, so the buffer stays a Git buffer whichever plugin
-        ;; asked for it unloads. Lines do not wrap, as in Magit, so a commit
-        ;; row stays one line and its graph meets the next row's.
+        ;; As git-mode, so the user's own local values still beat these. Lines
+        ;; do not wrap, as in Magit, so a commit row stays one line and its
+        ;; graph meets the next row's.
         (buffers:with-buffer b
           (call-as-owner %self
             (lambda ()

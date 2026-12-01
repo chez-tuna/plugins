@@ -18,24 +18,6 @@
 
 (faces-test:show-fixture!)
 
-(test "under Modus an error or a warning in the echo area, and in the minibuffer while a prompt waits, is semi-bold in its face's colour"
-  (faces-test:set-case! page #t "")
-  (let* ([shot (faces-test:snapshot page)]
-         [colors (list (style-of shot "err" faces:error "color") (style-of shot "warn" faces:warning "color"))]
-         [echoed (map (lambda (face text)
-                        (message! face text)
-                        (message-look (faces-test:snapshot page) "echo-area-message" face))
-                      (list faces:error faces:warning) '("error" "warning"))])
-    (test-browser:press! page "M-x")
-    (faces-test:wait-for page ".minibuffer-question")
-    (let ([prompted (map (lambda (face text)
-                           (message! face text)
-                           (message-look (faces-test:snapshot page) "minibuffer-message" face))
-                         (list faces:error faces:warning) '("error" "warning"))])
-      (faces-test:quit-prompt! page)
-      (check (not (apply equal? colors)))
-      (check-equal? (map (lambda (c) (list "600" c)) colors) echoed)
-      (check-equal? echoed prompted))))
 
 (test "the echo area's message draws in the code font at the text's size"
   (faces-test:set-case! page #f "")
@@ -100,3 +82,22 @@
       (check (not (equal? (faces-test:style shot (header-line shot) "font-size") (faces-test:style plain (header-line plain) "font-size"))))
       (check (not (faces-test:inside? shot (classed shot "dired-summary") (header-face shot))))
       (check-equal? (summary-look plain) (summary-look shot)))))
+
+(test "under Modus an error or a warning in the echo area, and in the minibuffer while a prompt waits, is semi-bold in its face's colour"
+  (faces-test:set-case! page #t "")
+  (let* ([shot (faces-test:snapshot page)]
+         [colors (list (style-of shot "err" faces:error "color") (style-of shot "warn" faces:warning "color"))]
+         [echoed (map (lambda (face text)
+                        (message! face text)
+                        (message-look (faces-test:snapshot page) "echo-area-message" face))
+                      (list faces:error faces:warning) '("error" "warning"))])
+    (test-browser:press! page "M-x")
+    (faces-test:wait-for page ".minibuffer-question")
+    (let ([prompted (map (lambda (face text)
+                           (message! face text)
+                           (message-look (faces-test:snapshot page) "minibuffer-message" face))
+                         (list faces:error faces:warning) '("error" "warning"))])
+      (faces-test:quit-prompt! page)
+      (check (not (apply equal? colors)))
+      (check-equal? (map (lambda (c) (list "600" c)) colors) echoed)
+      (check-equal? echoed prompted))))

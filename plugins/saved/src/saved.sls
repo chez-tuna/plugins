@@ -58,14 +58,14 @@
               [else (put-char p c)])))))))
 
 (define (%owner-source owner)
-  (if (eq? (module-owner (owner-name owner)) owner)
-      (let ([source (plugins:module-source (owner-name owner))])
+  (if (module-file owner)
+      (let ([source (plugins:module-source owner)])
         (if (symbol? source) (symbol->string source) (%file-name-part source)))
       "user"))
 
 (define (%file-for owner name)
   (format "~a/~a~{/~a~}/~a.ss" %folder (%owner-source owner)
-    (map (lambda (part) (%file-name-part (symbol->string part))) (owner-name owner))
+    (map (lambda (part) (%file-name-part (symbol->string part))) owner)
     (%file-name-part (symbol->string name))))
 
 ;; Invalid UTF-8 raises rather than reading as replacement characters, so a
@@ -108,8 +108,8 @@
   (unless (eqv? (get-thread-id) %main-thread)
     (assertion-violation 'saved:define-saved "only the main thread makes changes"))
   (unless (procedure? check) (assertion-violation 'saved:define-saved "not a procedure" check))
-  (let* ([symbol (if (eq? (module-owner (owner-name owner)) owner)
-                     (string->symbol (format "~{~a~^/~}:~a" (owner-name owner) name))
+  (let* ([symbol (if (module-file owner)
+                     (string->symbol (format "~{~a~^/~}:~a" owner name))
                      name)]
          [initial-copy (plain-data:copy 'saved:define-saved initial)]
          [file (%file-for owner name)])
@@ -234,7 +234,7 @@
 
 ;; Reported on the main thread, where report's advice runs. Once exit has
 ;; begun no task starts but a clean-up task, so each failure waits here
-;; until a task reports it, and the unload action reports what is left.
+;; until a task reports it, and the exit action reports what is left.
 (define %unreported (box '()))
 
 (define (%take-unreported! c)
@@ -302,7 +302,7 @@
 
 ;; The writer still runs while this action does, so the last batch lands
 ;; before the kernel stops it.
-(on-unload
+(on-exit
   (lambda ()
     (with-mutex %writer-mutex
       (set-box! %finishing? #t)

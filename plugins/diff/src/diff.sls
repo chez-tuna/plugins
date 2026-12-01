@@ -13,11 +13,9 @@
           (parse-diff output))))
 
 (module %internals
-  (job-result stop-waiting! check-file check-hunk check-line hunk-index combined-error
+  (job-result check-file check-hunk check-line hunk-index combined-error
    file-patch-bytes hunks-patch-bytes lines-patch-bytes)
 
-  ;; Unloading this module stops its jobs without ending them, so it
-  ;; resumes the tasks waiting for them itself.
   (define waiting '())
 
   (define (take-waiter! w)
@@ -48,13 +46,6 @@
                                  (apply error 'diff:parse (vector-ref result 1) (vector-ref result 2))])
                               result))))))))
               (set! waiting (cons w waiting))))))))
-
-  (define (stop-waiting!)
-    (let ([stopped waiting])
-      (set! waiting '())
-      (for-each (lambda (resume)
-                  (resume (lambda () (error 'diff:parse "the diff plugin was unloaded"))))
-                stopped)))
 
   (define (check-file who v)
     (unless (parsed:file? v)
@@ -434,4 +425,3 @@
   (check-hunk 'diff:reverse-lines-patch hunk)
   (lines-patch-bytes 'diff:reverse-lines-patch file hunk first last #t))
 
-(on-unload stop-waiting!)

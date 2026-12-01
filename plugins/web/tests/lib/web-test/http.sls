@@ -2,7 +2,7 @@
 (import (json) (haml))
 
 ;; The client's threads are its own, not those of the code that calls it,
-;; so they end with its unload, which shuts its connections down.
+;; so exit stops them after its exit action has shut its connections down.
 (define %self (current-owner))
 
 (define (%fork proc) (call-as-owner %self (lambda () (fork-task proc))))
@@ -124,8 +124,8 @@
       (hashtable-delete! open-connections c)
       (c-close (connection-fd c))))
 
-  ;; A reader waits in recv, where no stop reaches it, and its module's
-  ;; unload waits for its thread; a shutdown ends the wait.
+  ;; A reader waits in recv, where no stop reaches it, and exit waits for
+  ;; its thread; a shutdown ends the wait.
   (define (shut-down-connections!)
     (with-mutex open-connections-mutex
       (vector-for-each (lambda (c) (c-shutdown (connection-fd c) 2)) (hashtable-keys open-connections))))
@@ -624,8 +624,7 @@
   (string->number (substring url (string-length "http://127.0.0.1:") (fx- (string-length url) 1))))
 
 ;; The client follows the server through a procedure of no arguments
-;; giving its URL, so that it need not import the plugin it tests and is
-;; not reloaded with it.
+;; giving its URL, so that it need not import the plugin it tests.
 (define (use-url! source) (set-port-source! (lambda () (let ([url (source)]) (and url (url-port url))))))
 
 (define (flood! pages n) (flood pages n))
@@ -682,4 +681,4 @@
            (list 'script (element-text first))]
           [else (list 'patch (field "selector") (field "mode") sxml)]))))
 
-(on-unload shut-down-connections!)
+(on-exit shut-down-connections!)

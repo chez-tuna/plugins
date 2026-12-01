@@ -92,21 +92,8 @@
   (run-showcase)
   (check-equal? 1 (ui:selected-row (short) (view))))
 
-(test "reloading ui writes the lists' rows again from the same code; the counts live in the buffer and stay"
-  (reload-modules! '((ui)))
-  (check-equal? '(8 300 2) (list (rows-of (short)) (rows-of (long)) (document:node-attribute (live 'ui:%sample-button) 'n)))
-  (check-equal? "notes.orgoutline"
-    (test-user:element-text (find (lambda (e) (test-user:element-attribute e "aria-current")) (ui-test:elements (view) "ui-list-row")))))
-
-(test "another buffer named *Showcase* is not the showcase: a reload leaves it alone, and the command refuses to take its name"
-  (buffers:kill! (showcase))
-  (let ([f (buffers:make "*Showcase*" (buffers:text '() "my notes\n"))])
-    (reload-modules! '((ui)))
-    (check-equal? "my notes\n" (ui-test:text f))
-    (check-equal? '("a live buffer has the name") (ui-test:report-messages run-showcase))
-    (buffers:kill! f)))
-
 (test "q quits the showcase's view; RET on a row still chooses it"
+  (ui-test:show! (buffers:make "elsewhere again" ""))
   (run-showcase)
   (test-user:press! "C-n RET")
   (check-equal? '(1 "notes.org") (list (ui:selected-row (short) (view)) (document:node-attribute (live 'ui:%chosen) 'name)))

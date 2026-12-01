@@ -292,15 +292,6 @@
                     (layout:region " *Echo Area*")))
                 (outline)))
 
-(test "turning a panel's plugin off leaves its tab and buffer, and turning it on again finds the buffer rather than making another"
-  (panels!)
-  (unload-owner! (module-owner '(layout-tabs-test panels)))
-  (test-user:settle)
-  (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names))
-  (load-module! '(layout-tabs-test panels))
-  (check (eq? counter (buffers:find " *Counter*")))
-  (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names)))
-
 (test "the tabs panel lists the sidebar's tabs, and RET on a row selects that tab"
   (panels!)
   (layout:select! (view-of tabs-panel))

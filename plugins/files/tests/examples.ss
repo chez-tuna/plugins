@@ -62,7 +62,6 @@
       (check-equal? '(#f #t #t #f) (map buffers:modified? (list notes other locked later)))
       (check-equal? '("+ * Today: Buy milk.\nCall Bob.\n" "changed elsewhere\n" "later\n")
         (map files-test:read-text '("~/notes.txt" "~/other.txt" "~/later.txt")))
-      (unload-owner! (module-owner '(files-test autosave)))
       (files:not-modified locked)
       (files:not-modified other))))
 

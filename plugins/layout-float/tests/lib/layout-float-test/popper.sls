@@ -1,5 +1,4 @@
 #!tuna
-;; Shows popups as a completion plugin would, so a test can unload it.
 (import (layout-float) (buffers))
 
 (define (show! view)

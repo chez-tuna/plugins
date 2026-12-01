@@ -13,12 +13,3 @@
   (commands:run commands-test/demo:hello)
   (check-equal? '(commands-test/demo:hello open-notes) (ran)))
 
-(test "reloading commands keeps the configuration's commands and hook entries, and the modules that define commands"
-  (reload-modules! '((commands)))
-  (check (commands:command? (commands:command-named 'open-notes)))
-  (check (commands:command? commands-test/demo:hello))
-  (check-equal? '(open-notes commands-test/demo:hello commands-test/demo:add commands-test/demo:ordered commands-test/demo:slow
-                  commands-test/demo:which-task commands-test/demo:pair-of commands-test/demo:%hidden)
-                (commands:command-names))
-  (check-equal? "Hello, you!" (commands:run commands-test/demo:hello))
-  (check-equal? 'commands-test/demo:hello (car (ran))))

@@ -194,16 +194,3 @@
   (applied)
   (check-equal? " *Counter*" (selected)))
 
-(test "a panel whose plugin is turned off keeps its tab, which draws its buffer, and the plugin turned on again fills it as before"
-  (start!)
-  (click! (label "Counter"))
-  (applied)
-  (check-equal? '() (test-runner:shown-reports-during
-                      (lambda ()
-                        (unload-owner! (module-owner '(layout-tabs-test panels)))
-                        (applied))))
-  (check-equal? 2 (length (query ".tab")))
-  (check-equal? 1 (length (query ".tabs-panel .view")))
-  (load-module! '(layout-tabs-test panels))
-  (applied)
-  (check-equal? 1 (length (query ".tabs-panel .ui-button"))))

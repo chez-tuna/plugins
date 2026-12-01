@@ -4,12 +4,13 @@
 ;; An earlier want may have left a last time, so the first reading for
 ;; this want is the one that moves it.
 (define (wanting source seconds thunk)
-  (let ([o (make-owner '(viewer sampler-test))] [before (sampler:last-time source)])
-    (guard (c [#t (unload-owner! o) (raise c)])
+  (let* ([o '(viewer sampler-test)] [before (sampler:last-time source)]
+         [unwant (lambda () (call-as-owner o (lambda () (sampler:unwant source))))])
+    (guard (c [#t (unwant) (raise c)])
       (call-as-owner o (lambda () (sampler:want source seconds)))
       (test-runner:wait-until (lambda () (not (eqv? before (sampler:last-time source)))))
       (thunk))
-    (unload-owner! o)))
+    (unwant)))
 
 (define (reading! source)
   (let ([before (sampler:last-time source)])

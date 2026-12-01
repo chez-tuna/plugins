@@ -185,15 +185,6 @@
     (escape-as-quit!)))
 
 (test "a binding whose command's module is not loaded warns, naming the keys and the command"
-  (load-module! '(keys-test under-prefix))
-  (let* ([command (keys:lookup 'client "C-c q x")] [name (commands:command-name command)])
-    (keys:bind! keys:global "C-c f" command)
-    (unload-owner! (module-owner '(keys-test under-prefix)))
-    (check-equal? (list (format "C-c f runs ~a, which is not loaded" name))
-                  (undefined-messages (lambda () (test-user:press! "C-c f"))))
-    (load-module! '(keys-test under-prefix))
-    (check-equal? '() (undefined-messages (lambda () (test-user:press! "C-c q x"))))
-    (unload-owner! (module-owner '(keys-test under-prefix))))
   (tables:set! keys:global "C-c s" 'posted)
   (check-equal? '("C-c s runs posted, which is not loaded") (undefined-messages (lambda () (test-user:press! "C-c s"))))
   (tables:remove! keys:global "C-c s"))

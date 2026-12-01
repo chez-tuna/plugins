@@ -75,7 +75,7 @@
       (test-user:type! "first")
       (test-runner:wait-until (lambda () (= 1 (count))))
       (let ([slow (running "slow-rg")])
-        (check-equal? (list '("a.txt:1:first") #t #f (module-owner '(grep)))
+        (check-equal? (list '("a.txt:1:first") #t #f '(grep))
                       (list (completion-test/sessions:texts (session)) (completion:session-busy? (session))
                             (processes:status slow) (processes:owner slow)))
         (test-user:type! "s")

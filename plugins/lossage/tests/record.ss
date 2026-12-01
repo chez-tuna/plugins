@@ -77,15 +77,6 @@
   (commands:run (commands:command-named 'lossage-test:honk))
   (check-equal? '(lossage-test:honk) (since-mark)))
 
-(test "a command stays named once its module has unloaded"
-  (mark!)
-  (commands:run (commands:command-named 'lossage-test:honk))
-  (unload-owner! (module-owner '(lossage-test)))
-  (check-equal? #f (commands:command-named 'lossage-test:honk))
-  (check-equal? '(lossage-test:honk) (since-mark))
-  (load-module! '(lossage-test))
-  (bind-honks!))
-
 (test "the record keeps the newest lossage:size keys and commands; lowering the size drops the rest at once, so raising it brings none back"
   (test-user:press! "<f5>")
   (options:set! lossage:size 3)
@@ -114,20 +105,3 @@
     (join-task (fork-task (lambda (restore) (set! read (lossage:recent-keys)))))
     (check-equal? (lossage:recent-keys) read)))
 
-(test "reloading keys or commands reloads lossage, whose record starts empty"
-  (reload-modules! '((keys)))
-  (check-equal? '() (lossage:recent-keys))
-  (test-user:press! "<f5>")
-  (check-equal? '("<f5>" lossage-test:honk) (lossage:recent-keys))
-  (reload-modules! '((commands)))
-  (check-equal? '() (lossage:recent-keys))
-  (bind-honks!)
-  (test-user:press! "<f5>")
-  (check-equal? '("<f5>" lossage-test:honk) (lossage:recent-keys)))
-
-(test "unloading it takes back its advice and its hook entry"
-  (let ([old (module-owner '(lossage))] [entries (length (hooks:entries commands:before-command))])
-    (unload-owner! old)
-    (check-equal? #f (owner-live? old))
-    (check-equal? #f (exists (lambda (c) (eq? (car c) old)) (definition-changes keys:press!)))
-    (check-equal? (- entries 1) (length (hooks:entries commands:before-command)))))

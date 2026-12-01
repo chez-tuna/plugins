@@ -1,5 +1,11 @@
 #!tuna
-(import (files) (buffers) (layout) (modes) (keys) (commands) (ask) (program-requests) (with-editor state) (hooks) (options) (tables))
+(import (files) (buffers) (layout) (modes) (keys) (commands) (ask) (program-requests) (hooks) (options) (tables))
+
+(define-record-type (%edit %make-edit %edit?)
+  (sealed #t)
+  (fields request path))
+
+(define %edits (make-eq-hashtable))
 
 (hooks:define-hook finish-checks
   "Called with the buffer before finishing; an entry that returns #f keeps the buffer open and the program waiting.")
@@ -26,8 +32,8 @@
                      file)))
 
 (define (%take-edit! buffer)
-  (let ([e (eq-hashtable-ref edits buffer #f)])
-    (eq-hashtable-delete! edits buffer)
+  (let ([e (eq-hashtable-ref %edits buffer #f)])
+    (eq-hashtable-delete! %edits buffer)
     e))
 
 ;; The message comes before the visit, so a message the visited
@@ -42,7 +48,7 @@
             (guard (c [(i/o-error? c) (void)]) (files:revert-from-file stale)))
           (ask:message "Type C-c C-c to finish, C-c C-k to cancel")
           (let ([b (files:visit path)])
-            (eq-hashtable-set! edits b (make-edit request (or (files:path b) path)))
+            (eq-hashtable-set! %edits b (%make-edit request (or (files:path b) path)))
             (buffers:with-buffer b (options:set-local! mode #t))
             (layout:switch-to-buffer b))))))
 
@@ -57,7 +63,7 @@
 
 (define (%waiting-buffer who)
   (let ([b (buffers:current)])
-    (unless (and b (eq-hashtable-ref edits b #f))
+    (unless (and b (eq-hashtable-ref %edits b #f))
       (error who "no program waits for this buffer"))
     b))
 
@@ -66,12 +72,12 @@
   (let ([b (%waiting-buffer 'with-editor:finish)])
     (when (or force (for-all (lambda (entry) (entry b)) (hooks:entries finish-checks)))
       (files:save-buffer b)
-      (let ([e (eq-hashtable-ref edits b #f)])
+      (let ([e (eq-hashtable-ref %edits b #f)])
         (cond
-          [(and (not (program-requests:closed? (edit-request e))) (program-requests:answer! (edit-request e) ""))
+          [(and (not (program-requests:closed? (%edit-request e))) (program-requests:answer! (%edit-request e) ""))
            (%take-edit! b)
            (buffers:kill! b)
-           (finished (edit-path e))]
+           (finished (%edit-path e))]
           [else (ask:message "The program that asked for this file has ended")])))))
 
 ;; Unmarked before it is killed, so files does not ask about the edits
@@ -81,23 +87,17 @@
   (let ([b (%waiting-buffer 'with-editor:cancel)])
     (when (or force (for-all (lambda (entry) (entry b)) (hooks:entries cancel-checks)))
       (let ([e (%take-edit! b)])
-        (program-requests:cancel! (edit-request e))
+        (program-requests:cancel! (%edit-request e))
         (buffers:set-modified! b #f)
         (buffers:kill! b)
-        (canceled (edit-path e))))))
+        (canceled (%edit-path e))))))
 
 (define (%cancel-killed buffer)
   (let ([e (%take-edit! buffer)])
     (when e
-      (program-requests:cancel! (edit-request e))
-      (canceled (edit-path e)))))
+      (program-requests:cancel! (%edit-request e))
+      (canceled (%edit-path e)))))
 
 (keys:bind! keymap "C-c C-c" finish)
 (keys:bind! keymap "C-c C-k" cancel)
 (hooks:add! buffers:killed %cancel-killed)
-
-;; A program waiting from before a reload of this plugin still waits, so
-;; its buffer takes this copy's mode and keys.
-(vector-for-each
-  (lambda (b) (when (buffers:live? b) (buffers:with-buffer b (options:set-local! mode #t))))
-  (hashtable-keys edits))

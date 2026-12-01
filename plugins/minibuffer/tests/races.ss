@@ -110,32 +110,3 @@
                   (echo-area:current-face)))))))
   (options:unset! echo-area:log-max))
 
-(test "reloading undo leaves the minibuffer, which does not import it"
-  (let ([b (buffers:find " *Minibuf*")])
-    (reload-modules! '((undo)))
-    (test-user:settle)
-    (check (eq? b (buffers:find " *Minibuf*")))
-    (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
-      (test-user:press! "RET")
-      (check-equal? "" (minibuffer-test/reading:result r)))))
-
-(test "reloading the minibuffer during a read quits the read, and the new instance's buffer, readers and prompts work"
-  (let* ([old (module-owner '(minibuffer))] [old-buffer (buffers:find " *Minibuf*")]
-         [outcome #f]
-         [asker (spawn-task (lambda (restore) (guard (c [(cancelled? c) (set! outcome 'cancelled)]) (minibuffer:read "Name: "))))])
-    (test-user:settle)
-    (test-user:type! "abc")
-    (check-equal? #t (echo-area:hidden?))
-    (reload-modules! '((minibuffer)))
-    (test-user:settle)
-    (check-equal? 'cancelled outcome)
-    (check-equal? '(#f #f) (list (owner-live? old) (buffers:live? old-buffer)))
-    (check-equal? #f (echo-area:hidden?))
-    (check (not (eq? (ask:line-reader) (options:default ask:line-reader))))
-    (check (eq? (ask:number-reader) minibuffer:read-number))
-    (check (minibuffer:buffer? (buffers:find " *Minibuf*"))))
-  (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
-    (test-user:type! "x")
-    (test-user:press! "RET")
-    (check-equal? "x" (minibuffer-test/reading:result r))
-    (check-equal? "x" (car (minibuffer:history)))))

@@ -13,7 +13,7 @@
                                       (if (irritants-condition? c) (condition-irritants c) '())))
                            'other))))
 
-(on-unload (lambda () (record! "unloaded" 'configuration)))
+(on-exit (lambda () (record! "exited" 'configuration)))
 
 (putprop 'console-test 'phase 'paused)
 (import (console))

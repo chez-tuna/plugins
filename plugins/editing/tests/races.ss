@@ -43,17 +43,13 @@
 (define (on-stops? b)
   (for-all (lambda (c) (eqv? (buffers:stop b (views:cursor-point c)) (views:cursor-point c))) (views:cursors (editing-test/scene:view))))
 
-(test "reloading the plugin keeps its commands and bindings and starts its passing state afresh"
+(test "M-d kills words into the kill ring, consecutive kills joined, which C-y yanks back"
   (editing-test/scene:show! "alpha beta gamma" 1)
   (test-user:press! "M-d")
-  (reload-modules! '((editing)))
   (test-user:press! "M-d")
-  (check-equal? '((" gamma" ((1 #f))) (" beta")) (list (editing-test/scene:state) (editing-test/scene:kills 1)))
+  (check-equal? '((" gamma" ((1 #f))) ("alpha beta")) (list (editing-test/scene:state) (editing-test/scene:kills 1)))
   (test-user:press! "C-y")
-  (reload-modules! '((editing)))
-  (check-equal? '((ask:choice-reader "no reader is loaded")) (editing-test/scene:press-reports! "M-y"))
-  (test-user:press! "M-f x")
-  (check-equal? '(" beta gammax" ((13 #f))) (editing-test/scene:state)))
+  (check-equal? '("alpha beta gamma" ((11 #f))) (editing-test/scene:state)))
 
 (test "quits landing in typing, killing and yanking at three cursors leave every cursor on a stop, an edit still clearing every view's marks, and the history whole"
   (editing-test/scene:with-setting editing:delete-selection #t
@@ -79,17 +75,6 @@
         (check-equal? "alpha beta\ngamma delta\nepsilon zeta\n" (editing-test/scene:text))
         (check (for-all string? (map kill-ring:text (kill-ring:entries)))))))
   (editing-test/scene:take-said!))
-
-(test "reloading the plugin in the middle of a drag ends the drag, and the next press starts afresh"
-  (editing-test/scene:show! "alpha beta gamma\ndelta epsilon\n" 1)
-  (test-user:press-button! (editing-test/scene:view) 2)
-  (test-user:move-pointer! 5)
-  (reload-modules! '((editing)))
-  (test-user:move-pointer! 9)
-  (check-equal? '((5 2)) (editing-test/scene:cursors))
-  (test-user:release-button! 9)
-  (test-user:drag! (editing-test/scene:view) 7 11)
-  (check-equal? '((11 7)) (editing-test/scene:cursors)))
 
 (test "quits landing in presses, moves, drags and clicks leave one cursor on a stop, at most one drag keymap, and clicks working"
   (let ([b (editing-test/scene:show! "alpha beta gamma\ndelta epsilon\n" 1)])

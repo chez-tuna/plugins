@@ -198,8 +198,8 @@
                       (values (list->vector (reverse acc)) to (list->vector (reverse started)))
                       (loop to state (fx* lines 2) acc started)))))))))
 
-  ;; The plugin's own entry, so it goes when the plugin unloads, whatever
-  ;; asked the question that made the lexer.
+  ;; The plugin's own entry, whatever asked the question that made the
+  ;; lexer, so the user's entries beat it.
   (define (make-generic-lexer facts)
     (let ([lexer (lambda (doc)
                    (unless (document? doc)

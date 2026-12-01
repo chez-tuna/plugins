@@ -283,7 +283,6 @@
                   (let ([split (caddr (caddr (layout-split-test/parts:tree)))])
                     (remp (lambda (x) (memq (car x) '(view buffer))) (vector-ref (caddr split) 1))))))
 
-
 (test "a divider that can move lights under the pointer, and one that cannot does not"
   (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
     (show! (row (atom a) (atom b) (atom c '(size . content))))

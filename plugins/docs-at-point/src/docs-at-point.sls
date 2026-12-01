@@ -234,4 +234,3 @@
 (hooks:add! commands:before-command %note-start)
 (hooks:add! commands:after-command %note-end)
 (%set-timer! (delay))
-(on-unload %stop-asking!)

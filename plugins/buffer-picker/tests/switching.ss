@@ -159,12 +159,12 @@
   (check (buffer-picker:internal-buffer? (buffers:find " hidden")))
   (check (not (buffer-picker:internal-buffer? (buffers:find "notes"))))
   (check-raises assertion-violation? (buffer-picker:internal-buffer? " hidden"))
-  (let ([mover (make-owner '(mover))])
+  (let ([mover '(mover)])
     (call-as-owner mover (lambda () (hooks:remove! buffer-picker:excluded buffer-picker:internal-buffer?)))
     (test-user:press! "C-x b")
     (check (member " hidden" (completion-test/picking:choices)))
     (check-equal? '(cancelled) (completion-test/picking:quit!))
-    (unload-owner! mover)))
+    (call-as-owner mover (lambda () (hooks:add! buffer-picker:excluded buffer-picker:internal-buffer?)))))
 
 (test "the excluded buffers preview nothing, even given the view"
   (with-sources (list buffer-picker:buffers buffer-picker:excluded-buffers)

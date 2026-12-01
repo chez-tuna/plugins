@@ -1,7 +1,6 @@
 #!tuna
 ;; A timer is a task of the owner that made it, paused until it is due; the
-;; clock thread resumes it. So a timer goes when its owner unloads, with
-;; nothing of its own to take back.
+;; clock thread resumes it.
 (define-record-type (%timer %make-timer timer?)
   (nongenerative)
   (sealed #t)
@@ -188,15 +187,6 @@
     (and since (/ (- (%monotonic-ns) since) 1e9))))
 
 (define %clock-task (fork-task %clock))
-
-;; The configuration's and REPLs' timers wait on this clock too, and they
-;; are not modules that unload before timers does.
-(on-unload
-  (lambda ()
-    (for-each (lambda (t) (cancel! t)) (live))
-    (with-mutex %mutex
-      (for-each (lambda (s) (s void)) (map cdr (unbox %sleepers)))
-      (set-box! %sleepers '()))))
 
 (record-writer (record-type-descriptor %timer)
   (lambda (t p wr) (display "#<timer>" p)))

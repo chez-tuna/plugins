@@ -17,20 +17,6 @@
   (run shell-commands:shell-command "pwd" #f)
   (check-equal? (shell-commands-test:home-path "listed") (shell-commands-test:message)))
 
-(test "*Shell Command Output*'s folder is that of the command it holds, after edits, a rename and a reload of shell-commands"
-  (run shell-commands:shell-command "ls" #f)
-  (check-equal? (list "a.txt\n" listed) (list (shell-commands-test:text (out)) (files:directory (out))))
-  (layout:switch-to-buffer (out))
-  (run shell-commands:shell-command "pwd" #f)
-  (check-equal? (shell-commands-test:home-path "listed") (shell-commands-test:message))
-  (let ([kept (out)])
-    (buffers:rename! kept "kept output")
-    (layout:switch-to-buffer kept)
-    (run shell-commands:shell-command "pwd" #f)
-    (check-equal? (shell-commands-test:home-path "listed") (shell-commands-test:message))
-    (reload-modules! '((shell-commands)))
-    (check-equal? (list listed #t) (list (files:directory kept) (eq? (revert-function kept) shell-commands:shell-command-again)))))
-
 (test "buffers:revert-buffer there runs the command again, through shell-command-again"
   (layout:switch-to-buffer (out))
   (run shell-commands:shell-command "ls" #f)

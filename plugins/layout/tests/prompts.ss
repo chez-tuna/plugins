@@ -232,11 +232,3 @@
   (let-values ([(a b) (two!)])
     (test-user:press! "C-x k RET")
     (check-equal? '("a" ("a" "b" "echo" " *Minibuf*") #f) (list (selected) (shown) (buffers:find "a")))))
-
-(test "reloading layout while a prompt waits keeps the prompt selected"
-  (let ([a (begin! "a")])
-    (ask!)
-    (load-module! '(layout))
-    (check-equal? " *Minibuf*" (selected))
-    (end-prompt!)
-    (check-equal? "a" (selected))))

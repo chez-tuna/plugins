@@ -85,36 +85,11 @@
                                            (transient:show! transient-test/magit:merge-menu))))))
     (check-equal? "not on the main thread" result)))
 
-(test "when the module that defined a menu unloads, its menu closes"
-  (load-module! '(transient-test extra))
-  (test-user:press! "C-c m")
-  (unload-owner! (module-owner '(transient-test extra)))
-  (test-user:press! "C-g")
-  (load-module! '(transient-test computed))
-  (commands:run (commands:command-named 'transient-test/computed:show-menu))
-  (test-user:settle)
-  (check (transient-test:menu))
-  (unload-owner! (module-owner '(transient-test computed)))
-  (test-user:settle)
-  (check-equal? '(#f #f) (list (transient-test:menu) (transient-test:popup-view))))
-
 (commands:define-command (other) "Does nothing." (void))
 
 (keys:bind! keys:global "C-c o" other)
 
 (commands:define-command (show-plain) "Shows plain's keymap." (transient:show! transient-test/plain:keymap))
-
-(test "a keymap no module defined as a menu stays open, empty, when its module unloads, until a key closes it"
-  (commands:run show-plain)
-  (test-user:settle)
-  (check-equal? '((("h" "transient-test/plain:hello"))) (transient-test:menu))
-  (unload-owner! (module-owner '(transient-test plain)))
-  (test-user:settle)
-  (check-equal? '() (transient-test:menu))
-  (check-equal? '("Plain keys." "The keys of every open menu, searched after the top menu's keymap.")
-                (map tables:documentation (list-head (keys:active-keymaps (test-user:client)) 2)))
-  (test-user:press! "C-c o")
-  (check-equal? #f (transient-test:menu)))
 
 (test "the menus close when the menu's view leaves the layout"
   (test-user:press! "C-x 2")
@@ -157,9 +132,3 @@
   (check-raises assertion-violation? (transient:set-group-depth! ordered "Essential" 1.5))
   (test-user:press! "C-g"))
 
-(test "when the plugin unloads, the menus close, its buffer goes, and the modules that import it unload"
-  (test-user:press! "C-c m")
-  (let ([old (map module-owner '((transient) (transient-test magit)))] [old-buffer (buffers:find " *transient*")])
-    (unload-owner! (car old))
-    (test-user:settle)
-    (check-equal? '(#f (#f #f) #f) (list (transient-test:menu) (map owner-live? old) (buffers:live? old-buffer)))))

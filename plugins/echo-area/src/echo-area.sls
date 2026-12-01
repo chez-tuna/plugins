@@ -279,7 +279,7 @@
         (buffers:splice! b 1 (document:line-start doc (+ (- lines max) 1)) (document:from-datum "")))))
 
   ;; As Emacs does, a repeated message is found by reading the log's last
-  ;; entry, so a count survives a reload of the plugin.
+  ;; entry.
   (define (log! text)
     (let ([max (log-max)])
       (when (> max 0)
@@ -651,4 +651,6 @@
 (advice-add! batch-ended %show-reports)
 (advice-add! batch-ended %follow-echoes)
 (hooks:add! web:client-removed %forget-echo)
-(on-unload (lambda () (let ([v (layout:find-view echo-buffer)]) (when v (layout:delete-part! (layout:view-node v))))))
+;; The layout is saved at exit, after this, and a restart adds the echo
+;; area's part again.
+(on-exit (lambda () (let ([v (layout:find-view echo-buffer)]) (when v (layout:delete-part! (layout:view-node v))))))

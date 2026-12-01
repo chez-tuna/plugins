@@ -59,10 +59,6 @@
 
 (define (%menu-view s) (%live-view (%showing-view-id s)))
 
-;; A menu defined in the configuration or at the REPL outlives this
-;; module, whose definitions then raise, so its unload action does
-;; nothing once this module has unloaded.
-(define %registered '())
 
 (define (%checked-title title)
   (unless (or (string? title) (procedure? title))
@@ -77,15 +73,7 @@
 (define (%register-menu! menu title option incompatible)
   (unless (for-all (lambda (set) (and (list? set) (for-all string? set))) incompatible)
     (assertion-violation 'transient:define-menu "not a list of lists of strings" incompatible))
-  (tables:set! %menus menu (%make-settings title option incompatible))
-  (let ([registered (box menu)])
-    (set! %registered (cons registered %registered))
-    (on-unload
-      (lambda ()
-        (let ([m (unbox registered)])
-          (when m
-            (set! %registered (remq registered %registered))
-            (%close-menu! m)))))))
+  (tables:set! %menus menu (%make-settings title option incompatible)))
 
 (define-syntax define-menu
   (lambda (x)
@@ -200,8 +188,7 @@
 (options:define-option default-level 4 (lambda (v) (and (fixnum? v) (fx<= 1 v 7) #t))
   "The level of a menu that has none of its own: a menu shows the entries at or below its level.")
 
-;; Kept by the menu's full name, so a level outlives the session and a
-;; reload of the plugin that defines the menu.
+;; Kept by the menu's full name, so a level outlives the session.
 (saved:define-saved levels '()
   (lambda (v) (and (list? v) (for-all (lambda (p) (and (pair? p) (string? (car p)) (fixnum? (cdr p)) (fx<= 1 (cdr p) 7))) v))))
 
@@ -213,8 +200,7 @@
     [else (default-level)]))
 
 ;; Each entry and computed group is a table entry of the module that
-;; added it, keyed by its menu and its key or heading, so unloading that
-;; module brings back what it replaced.
+;; added it, keyed by its menu and its key or heading.
 (define-record-type (%placed %make-placed %placed?)
   (sealed #t)
   (fields heading entry order))
@@ -616,11 +602,6 @@
   (set! %stack (remq s %stack))
   (if (null? %stack) (%hide!) (%draw!)))
 
-(define (%close-menu! menu)
-  (let ([shown (filter (lambda (s) (eq? (%showing-menu s) menu)) %stack)])
-    (unless (null? shown)
-      (set! %stack (filter (lambda (s) (not (memq s shown))) %stack))
-      (if (null? %stack) (%hide!) (%draw!)))))
 
 ;; As Magit's transient-scope: what the menu is shown for, such as the
 ;; branch a configuration menu sets, so its entries never take it from a
@@ -788,20 +769,12 @@
 
 (define (%quit) (make-cancelled #f))
 
-;; A chosen command paused at a prompt would resume into this module's
-;; definitions, which raise once it has unloaded.
 (define (%quit-chosen!)
   (let ([c %choice-running])
     (when (and c (not (%choice-ended? c)))
       (let ([t (%choice-task c)])
         (when (and t (not (eq? t (current-task))) (not (eq? (task-state t) 'done)))
           (cancel-task t))))))
-
-(define (%unload)
-  (for-each (lambda (registered) (set-box! registered #f)) %registered)
-  (%quit-chosen!)
-  (%close-all!)
-  (buffers:kill! %buffer))
 
 (keys:bind! keymap "C-g" quit)
 (keys:bind! keymap "ESC" quit)
@@ -831,4 +804,3 @@
   (lambda (ended)
     (guard (c [#t (report c)]) (call-as-owner %self (lambda () (%draw!))))
     (ended)))
-(on-unload %unload)

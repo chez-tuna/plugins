@@ -1,6 +1,6 @@
 (import (tuna) (test-user) (minibuffer) (exit-errors) (exit-errors-test log) (exit-errors-test user))
 
-(on-unload (lambda () (exit-errors-test/log:note! "configuration unloading")))
+(on-exit (lambda () (exit-errors-test/log:note! "configuration exiting")))
 
 (define (exit-with-raise status)
   (spawn-task (lambda (restore) (dynamic-wind void (lambda () (exit status)) (lambda () (car '()))))))

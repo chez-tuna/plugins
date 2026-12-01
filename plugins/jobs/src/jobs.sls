@@ -2,8 +2,8 @@
 (import (rename (only (chezscheme) enable-interrupts) (enable-interrupts chez:enable-interrupts)))
 
 ;; The internals are in a module form, so that they stay private and a
-;; job's thread runs no changeable definition: a job keeps running the code
-;; it started with when this module reloads.
+;; job's thread runs no changeable definition, which advice could change
+;; under it.
 (module ((define-worker make-worker) start-job send-to-job! stop-job! freeze-vector
          job-record? worker-record?)
 
@@ -26,12 +26,12 @@
     (sealed #t)
     (fields worker owner on-result on-end mutex wake
             (mutable inputs-front) (mutable inputs-back) (mutable sent) (mutable delivered)
-            (mutable stop?) (mutable ended?) (mutable dropped?) (mutable task))
+            (mutable stop?) (mutable ended?) (mutable task))
     (protocol
       (lambda (new)
         (lambda (worker owner on-result on-end)
           (new worker owner on-result on-end (make-mutex) (make-condition)
-               '() '() 0 0 #f #f #f #f)))))
+               '() '() 0 0 #f #f #f)))))
 
   ;; A change to a job and its condition-signal must not be split by a
   ;; cancel, which would lose the wake-up.
@@ -177,53 +177,28 @@
             (worker-procedure-set! w p)
             p))))
 
-  ;; One unload action per owner stops all its jobs, so a thousand jobs
-  ;; make one change, not a thousand.
-  (define jobs-by-owner (make-hashtable equal-hash equal?))
-
-  (define (remember! j)
-    (let ([owner (job-owner j)])
-      (unless (hashtable-contains? jobs-by-owner owner)
-        (on-unload
-          (lambda ()
-            (let ([jobs (hashtable-ref jobs-by-owner owner #f)])
-              (hashtable-delete! jobs-by-owner owner)
-              (when jobs
-                (vector-for-each
-                  (lambda (j) (job-dropped?-set! j #t) (stop-job! j))
-                  (hashtable-keys jobs))))))
-        (hashtable-set! jobs-by-owner owner (make-eq-hashtable)))
-      (eq-hashtable-set! (hashtable-ref jobs-by-owner owner #f) j #t)))
-
-  (define (forget! j)
-    (let ([jobs (hashtable-ref jobs-by-owner (job-owner j) #f)])
-      (when jobs (eq-hashtable-delete! jobs j))))
-
   ;; A cancel landing in on-result or on-end would lose a value or the end,
   ;; and leave a task waiting for them paused forever, so they run with the
   ;; count and with cancels held off, as Emacs runs process filters and
   ;; sentinels with inhibit-quit bound.
   (define (deliver! j n v)
-    (unless (job-dropped? j)
-      (without-cancels
-        (lambda ()
-          (with-job-mutex j
-            (let ([half (fxsrl result-limit 1)] [before (fx- (job-sent j) (job-delivered j))])
-              (job-delivered-set! j (fxmax n (job-delivered j)))
-              (when (and (fx> before half) (fx<= (fx- (job-sent j) (job-delivered j)) half))
-                (condition-signal (job-wake j)))))
-          ((job-on-result j) v)))))
+    (without-cancels
+      (lambda ()
+        (with-job-mutex j
+          (let ([half (fxsrl result-limit 1)] [before (fx- (job-sent j) (job-delivered j))])
+            (job-delivered-set! j (fxmax n (job-delivered j)))
+            (when (and (fx> before half) (fx<= (fx- (job-sent j) (job-delivered j)) half))
+              (condition-signal (job-wake j)))))
+        ((job-on-result j) v))))
 
   ;; What the body raised comes tagged, since it may be #f or stopped.
   (define (finish! j ended)
-    (unless (job-dropped? j)
-      (without-cancels
-        (lambda ()
-          (forget! j)
-          ((job-on-end j)
-           (if (pair? ended)
-               (let ([raised (cdr ended)]) (report raised) raised)
-               ended))))))
+    (without-cancels
+      (lambda ()
+        ((job-on-end j)
+         (if (pair? ended)
+             (let ([raised (cdr ended)]) (report raised) raised)
+             ended)))))
 
   ;; A stopped job's value is still sent, since a stop does not undo the
   ;; work the value reports; the job ends after it.
@@ -328,7 +303,6 @@
       (assertion-violation 'jobs:start "not on the main thread"))
     (check-sendable 'jobs:start input)
     (let ([p (worker-procedure! w)] [j (make-job w (current-owner) on-result on-end)])
-      (remember! j)
       (job-task-set! j (fork-task (lambda (restore) (run-job j p input restore))))
       j))
 

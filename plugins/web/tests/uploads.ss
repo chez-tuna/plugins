@@ -35,25 +35,13 @@
 
 (test "a handler runs as the module whose entry is in effect"
   (check-equal? 204 (upload "module-owner" (web-test/http:id p) "x"))
-  (check-equal? (module-owner '(web-test handlers)) (web-test/handlers:upload-owner)))
+  (check-equal? '(web-test handlers) (web-test/handlers:upload-owner)))
 
 (test "a handler that raises is reported as its module's, and the upload gets 500"
   (let ([reported (test-runner:reports-during
                     (lambda () (check-equal? 500 (upload "module-fail" (web-test/http:id p) "x")) (test-runner:wait-for-batch))
                     1)])
     (check-equal? '(car "~s is not a pair") (list (condition-who (car reported)) (condition-message (car reported))))))
-
-(test "an entry whose module has unloaded is no handler, also while the batch that unloads it lasts: 404, and nothing reported"
-  (check-equal? '()
-    (test-runner:reports-during
-      (lambda ()
-        (check-equal? 404
-          (begin
-            (unload-owner! (module-owner '(web-test handlers)))
-            (web-test/http:status
-              (web-test/http:post-in-batch "/upload/module-owner" (list (cons "tuna-client" (web-test/http:id p))) "x"))))
-        (check-equal? 404 (upload "module-owner" (web-test/http:id p) "x"))
-        (test-runner:wait-for-batch)))))
 
 (test "a removed client's uploads are dropped"
   (check-equal? 204 (web-test/http:goodbye! p))

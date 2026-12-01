@@ -66,10 +66,3 @@
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
-(test "turning the declaring plugin off stops its names matching; its buffers keep their mode"
-  (call-with-output-file (home-file "Makefile") (lambda (p) (put-string p "all:\n")) 'replace)
-  (let ([m (files:visit (home-file "Makefile"))])
-    (check-equal? make (modes:major-mode m))
-    (unload-owner! (module-owner '(auto-mode-test declared)))
-    (check-equal? #f (auto-mode:by-file-name b "/src/Makefile"))
-    (check-equal? make (modes:major-mode m))))

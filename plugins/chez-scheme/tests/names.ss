@@ -1,6 +1,5 @@
 (import (tuna) (test) (test-runner) (buffers) (document) (files) (auto-mode) (syntax-highlighting) (chez-scheme) (chez-scheme-test scheme-buffers))
 
-;; Loaded, not imported, so the tests' unloads of them stay unloads.
 (chez-scheme-test/scheme-buffers:write-lib-modules!)
 (load-module! '(zeppo))
 (load-module! '(tunes))
@@ -37,8 +36,8 @@
                 (word-faces "#!tuna\n(import (options))\n(options:define-option x 1 number?) (car 1) (buffers:make)" #t
                             "options:define-option" "car" "buffers:make"))
   (check-equal? '(#f keyword function.builtin)
-                (word-faces "#!tuna\n(options:define-option x 1 number?) (define-public (y) (owner-changes 1))" #t
-                            "options:define-option" "define-public" "owner-changes")))
+                (word-faces "#!tuna\n(options:define-option x 1 number?) (define-public (y) (module-definitions 1))" #t
+                            "options:define-option" "define-public" "module-definitions")))
 
 (test "import forms give their specs, with only, except, prefix, rename, library and for"
   (check-equal? '(function.builtin #f function.builtin function.builtin keyword)
@@ -87,27 +86,6 @@
 (test "a library the running Tuna has not loaded adds no names"
   (check-equal? '(#f #f) (word-faces "(import (nowhere))\n(nowhere:thing car)" #t "nowhere:thing" "car")))
 
-(define hums (chez-scheme-test/scheme-buffers:scheme-buffer "hums.ss" "(import (tunes))\n(tunes:hum)"))
-
-(test "when a module unloads, the buffers that import it lose its names and their colours; loading it again brings them back"
-  (test-runner:wait-until (lambda () (eq? 'function.builtin (chez-scheme-test/scheme-buffers:face-of hums "tunes:hum"))))
-  (unload-owner! (module-owner '(tunes)))
-  (test-runner:wait-until (lambda () (not (chez-scheme-test/scheme-buffers:face-of hums "tunes:hum"))))
-  (check-equal? #f (chez-scheme:find-name hums 'tunes:hum)))
-
-(load-module! '(tunes))
-
-(test "a module loaded again gives its names and colours back"
-  (test-runner:wait-until (lambda () (eq? 'function.builtin (chez-scheme-test/scheme-buffers:face-of hums "tunes:hum")))))
-
-(test "a module's names are classified again when it loads again, and the buffers whose scope holds it are highlighted again"
-  (chez-scheme-test/scheme-buffers:write-text! ".config/tuna/lib/tunes.sls" "#!tuna\n(define (hum) (%note 1))\n(define (%note n) n)\n(define (sing) 1)\n")
-  (let ([singer (chez-scheme-test/scheme-buffers:scheme-buffer "singer.ss" "(import (tunes))\n(tunes:sing)")])
-    (final-faces singer #t)
-    (check-equal? #f (chez-scheme-test/scheme-buffers:face-of singer "tunes:sing"))
-    (reload-modules! '((tunes)))
-    (test-runner:wait-until (lambda () (eq? 'function.builtin (chez-scheme-test/scheme-buffers:face-of singer "tunes:sing"))))))
-
 (define plugins (string-append (path-parent (car (command-line))) "/plugins"))
 
 (define bs (files:visit (string-append plugins "/buffers/src/buffers.sls")))
@@ -148,15 +126,6 @@
 
 (test "kinds are an enumeration"
   (check-equal? 'variable (chez-scheme:binding-kind variable)))
-
-(test "an unloaded module's names go from the REPL's"
-  (unload-owner! (module-owner '(zeppo)))
-  (check-equal? '(#f) (described plain '(zeppo:sing))))
-
-(load-module! '(zeppo))
-
-(test "a module loaded again is in the REPL's names again"
-  (check-equal? '((zeppo:sing (zeppo) procedure)) (described plain '(zeppo:sing))))
 
 (test "arguments are checked"
   (check-raises (raised? 'chez-scheme:names "not a buffer") (chez-scheme:names 'plain))

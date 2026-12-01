@@ -115,15 +115,9 @@
         (library-exports name))))
 
   (define (helpers name)
-    (let ([owner (module-owner name)])
-      (if owner
-          (fold-left
-            (lambda (acc change)
-              (if (and (eq? (car change) 'define) (private-export? (caddr change) name))
-                  (cons (cons (caddr change) 'procedure) acc)
-                  acc))
-            '() (owner-changes owner))
-          '())))
+    (fold-left
+      (lambda (acc d) (if (private-export? (car d) name) (cons (cons (car d) 'procedure) acc) acc))
+      '() (module-definitions name)))
 
   (define (library-classes name)
     (if (if (module-name? name) (member name (loaded-modules)) (member name (library-list)))
@@ -133,8 +127,8 @@
               found))
         '()))
 
-  ;; Chez's library list keeps a module after it unloads; a module is
-  ;; known by the %scope macro every module exports.
+  ;; Chez's library list holds plain libraries too; a module is known by
+  ;; the %scope macro every module exports.
   (define (module-name? name)
     (and (member name (library-list))
          (memq (string->symbol (string-append (module-prefix name) "%scope")) (library-exports name))
@@ -235,8 +229,7 @@
   ;; Finding a file's module searches the library folders, which takes
   ;; milliseconds, and the scope is read again after nearly every edit,
   ;; since the job's definitions move with the text. The answer changes
-  ;; only with the file's path, the folders, or a module loading or
-  ;; unloading.
+  ;; only with the file's path, the folders, or a module loading.
   (define-record-type known-own
     (sealed #t)
     (fields path directories generation name))
@@ -338,17 +331,6 @@
     (set! repl #f)
     (set! stale (cons name stale)))
 
-  ;; The kernel tells of a load, not of an unload, and every unload but
-  ;; those at exit happens in a batch, so the batch's end finds the
-  ;; modules gone since the last.
-  (define seen-modules '())
-
-  (define (note-unloaded!)
-    (let ([now (loaded-modules)])
-      (unless (equal? now seen-modules)
-        (for-each (lambda (name) (unless (member name now) (note-changed! name))) seen-modules)
-        (set! seen-modules now))))
-
   (define (uses? found name)
     (let ([scope (scope-names-scope found)])
       (and (or (memq 'repl (car scope))
@@ -365,7 +347,6 @@
         (and (pair? spec) (list? spec) (spec-library spec))))
 
   (define (drop-stale-names!)
-    (note-unloaded!)
     (and (pair? stale)
          (let ([changed stale])
            (set! stale '())
@@ -446,9 +427,9 @@
          (and definitions version
               (outline:make-outline buffer version (map %outline-entry definitions))))))
 
-(define (%note-module-loaded loaded instance)
-  (loaded instance)
-  (note-changed! (owner-name instance)))
+(define (%note-module-loaded loaded name)
+  (loaded name)
+  (note-changed! name))
 
 (define (%update-names ended)
   (ended)

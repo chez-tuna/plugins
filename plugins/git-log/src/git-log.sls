@@ -82,7 +82,7 @@
 (define (%face face . content) (apply %styled `((face . ,face)) content))
 
 ;; A buffer's own values belong to this plugin whoever asks for the log,
-;; so they outlive the module that asked.
+;; so the user's own local values still beat them.
 (define (%set-local! b . settings)
   (buffers:with-buffer b (call-as-owner %self (lambda () (apply options:set-local! settings)))))
 

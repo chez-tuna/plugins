@@ -414,14 +414,3 @@
     (check-raises (test-runner:raised-with 'layout:allows-splitting? "not a region of the layout") (layout:allows-splitting? (layout:view-node notes)))
     (check-raises (test-runner:raised-with 'layout:region-of "not a view or a part") (layout:region-of 'notes))))
 
-(test "unloading echo-area removes its region, the column collapses, and the user's region keeps its history"
-  (start!)
-  (test-user:press! "C-x 3")
-  (unload-owner! (module-owner '(echo-area)))
-  (check-equal? '(layout:region
-                  (layout-split:container
-                    (layout:region (layout-tabs:container "Files" (layout:region "Term")))
-                    (layout:region (layout-split:container "notes.org" "notes.org" "init.ss"))))
-                (outline))
-  (test-user:press! "C-c <left>")
-  (check-equal? '("Files" "notes.org" "init.ss") (names)))

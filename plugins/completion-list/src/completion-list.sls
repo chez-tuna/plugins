@@ -74,14 +74,6 @@
       (set! %lists (remq l %lists))
       (completion/rows:drop! (%shown-rows l)))))
 
-;; A running session's prompt is waiting, so its content can be cleared.
-(define (%unload)
-  (for-each
-    (lambda (l)
-      (minibuffer:set-content! (%shown-prompt l) '())
-      (%ended (completion/rows:session (%shown-rows l))))
-    %lists))
-
 (keys:remap! completion:keymap editing:next-line completion:next)
 (keys:remap! completion:keymap editing:previous-line completion:previous)
 (keys:remap! completion:keymap editing:beginning-of-buffer completion:first)
@@ -97,4 +89,3 @@
 (hooks:add! completion:started %started)
 (hooks:add! completion:updated %updated)
 (hooks:add! completion:ended %ended)
-(on-unload %unload)

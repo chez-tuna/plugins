@@ -15,7 +15,6 @@
   (let ([shown (test-user:elements (test-user:screen) "minibuffer-message")])
     (and (pair? shown) (test-user:element-text (car shown)))))
 
-
 (test "M-x runs the command chosen with the prefix argument, makes it the last command and adds its name to the history"
   (test-user:show! "|one two")
   (test-user:press! "C-u 3 M-x")

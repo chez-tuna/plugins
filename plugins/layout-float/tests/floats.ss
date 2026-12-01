@@ -259,15 +259,6 @@
   (layout:select! ve)
   (test-user:settle))
 
-(test "the popups a module made go when it unloads"
-  (call-as-owner (module-owner '(layout-float-test popper)) (lambda () (layout-float-test/popper:show! (layout:selected-view))))
-  (test-user:settle)
-  (check-equal? 2 (length (cddr (caddr (popups-datum)))))
-  (unload-owner! (module-owner '(layout-float-test popper)))
-  (test-user:settle)
-  (check-equal? '(layout:popups-root () (layout-float:container () (pal (place box 1/2 1/5) (width . 3/5) (height lines 12) (locked . #t))))
-                (popups)))
-
 (test "a popup can be anchored in a popup's text, and one that moves goes after the others, so its anchor is drawn before it"
   (let* ([cp (named 'cp (layout-float:show-at! ve 2 completions 1/2 '(lines 4)))]
          [pal2 (named 'pal2 (layout-float:display-palette (buffers:make (buffers:free-name "*other*") "Find: \n")))])
@@ -325,17 +316,6 @@
                   (layout-floats desktop))
     (check-raises (test-runner:raised-with 'layout-float:display-palette "not a fraction, (columns n), (lines n) or content")
                   (layout-float:display-palette tall '(lines 0)))))
-
-(test "when layout-float unloads its popups go, and a module that showed one through a display rule unloads later quietly"
-  (tables:set! layout:display-rules (lambda (b) (string=? (buffers:name b) "*asked*")) layout-float:display-palette)
-  (call-as-owner (module-owner '(layout-float-test asker)) (lambda () (layout-float-test/asker:ask!)))
-  (test-user:settle)
-  (unload-owner! (module-owner '(layout-float)))
-  (test-user:settle)
-  (check-equal? '(layout:popups-root ()) (popups))
-  (load-module! '(layout-float))
-  (check-equal? '() (test-runner:shown-reports-during (lambda () (unload-owner! (module-owner '(layout-float-test asker))) (test-user:settle))))
-  (check-equal? '(layout:popups-root ()) (popups)))
 
 (test "every page links the floats' stylesheet"
   (check-equal? "layout-float/layout-float.css" (tables:ref web:stylesheets 'layout-float #f)))

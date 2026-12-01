@@ -87,12 +87,6 @@
     (check-equal? '("Deleted 1 file") told))
   (check-raises (raised? 'ask:message "not a string") (ask:message 'text)))
 
-(test "a plugin fills a reader when it loads, and its unload takes the reader back"
-  (load-module! '(ask-test reader))
-  (check-equal? #t (ask:y-or-n? "Save it? "))
-  (unload-owner! (module-owner '(ask-test reader)))
-  (check-raises (raised? 'ask:y-or-n-reader "no reader is loaded") (ask:y-or-n? "Save it? ")))
-
 (test "the page's commands ask through ask, whichever plugin answers"
   (load-module! '(ask-test scratch))
   (let ([scratch (buffers:make "*scratch*" "")])

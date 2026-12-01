@@ -56,16 +56,6 @@
   (check-equal? '() (git-status-test:take-asked!))
   (check-raises syntax-violation? (eval '(git-mode:confirmation sometimes) (interaction-environment))))
 
-(test "a Git buffer keeps its repository, refresher and revert function when the plugin that made it unloads"
-  (let* ([maker (make-owner '(git-buffer maker))]
-         [b (call-as-owner maker (lambda () (git-mode:buffer other "made" git-mode:commands-mode rebuild)))])
-    (unload-owner! maker)
-    (check-equal? (list other git-mode:refresh)
-                  (buffers:with-buffer b (list (git-mode:repository) (buffers:revert-function))))
-    (set! rebuilt '())
-    (git-mode:refresh-repository other)
-    (check (member "*made: one*" rebuilt))))
-
 (test "a refresh joined while the buffer is being rebuilt ends with the rebuild: when the rebuild raises, the joining task sees the raise"
   (let* ([runs 0] [paused #f]
          [rebuild (lambda (b)

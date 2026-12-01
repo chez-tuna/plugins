@@ -15,8 +15,7 @@
   ;; makes is changed after it is made, so an immutable vector is one
   ;; already frozen.
 
-  ;; The same symbol in every process and after this library reloads, which
-  ;; no other value carries.
+  ;; The same symbol in every process, which no other value carries.
   (define tag (gensym "document" "f6hdbqx9z1lk3n0m8wyr2e7tsc-0"))
 
   (define leaf-max 32)

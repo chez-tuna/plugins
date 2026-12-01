@@ -66,28 +66,6 @@
             '("not a string" "not a keymap" "not a real number" "not a mode"))
   (check-equal? #f (minor-named 'modes-test/bad/minor-lighter:bad)))
 
-(test "a minor mode defined again without a lighter, keymap or majors clause keeps none of the ones it had"
-  (modes-test:write-module! "again"
-    "#!tuna\n(import (modes) (prog) (tables))\n(tables:define-table keymap \"Keys.\")\n(modes:define-minor-mode mode \"Whether again is on.\" (lighter \"Again\") (keymap keymap) (majors prog:mode))\n")
-  (load-module! '(again))
-  (let ([first (minor-named 'again:mode)])
-    (check-equal? "Again" (modes:lighter first))
-    (check (tables:table? (tables:ref modes:keymaps first #f)))
-    (check-equal? (list prog:mode) (tables:ref modes:minor-mode-majors first #f)))
-  (modes-test:write-module! "again" "#!tuna\n(import (modes))\n(modes:define-minor-mode mode \"Whether again is on.\")\n")
-  (reload-modules! '((again)))
-  (let ([second (minor-named 'again:mode)])
-    (check-equal? '(#f #f #f)
-                  (list (modes:lighter second) (tables:ref modes:keymaps second #f) (tables:ref modes:minor-mode-majors second #f))))
-  (unload-owner! (module-owner '(again))))
-
-(test "unloading the defining module takes its mode's entries away, and its name"
-  (modes-test:write-module! "gone" "#!tuna\n(import (modes))\n(modes:define-minor-mode mode \"Whether gone is on.\" (lighter \"Gone\"))\n")
-  (load-module! '(gone))
-  (let ([mode (minor-named 'gone:mode)])
-    (unload-owner! (module-owner '(gone)))
-    (check-equal? '(#f #f #f)
-                  (list (tables:ref modes:minor-modes mode #f) (modes:lighter mode) (modes:name mode)))))
 
 (test "modes:name gives a major mode's own name, a minor mode's recorded one, and #f for anything else, a bare procedure in modes:minor-modes included"
   (let ([plain (lambda () #t)])
@@ -233,10 +211,3 @@
     (check-equal? '(kind mode) (reverse clicked))
     (keys:unbind! modes-test/text:keymap "<mouse-1>")))
 
-(test "taken out of keys:find-keymaps, the modes' keymaps are gone; they come back when the removal goes with its owner"
-  (show-buffer! "removed")
-  (let ([remover (make-owner '(remover))] [found (lambda () (remq 'other (keymap-names (in-view (lambda () (keys:active-keymaps (test-user:client)))) names)))])
-    (call-as-owner remover (lambda () (hooks:remove! keys:find-keymaps modes:active-keymaps)))
-    (check-equal? '(layout global) (found))
-    (unload-owner! remover)
-    (check-equal? '(code prog layout global) (found))))

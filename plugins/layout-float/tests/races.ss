@@ -129,17 +129,3 @@
   (check (for-all (lambda (id) (let ([v (views:find id)]) (and v (buffers:live? (views:buffer v))))) (all-ids)))
   (check (pair? (test-user:elements (test-user:screen desktop) "layout-screen"))))
 
-(test "after the quits, a reload of layout-scroll keeps the layout, one of layout-float closes the popups, and one of layout keeps the layout"
-  (let ([before (list (tree) (popups) (views:id (layout:selected-view)) (map views:id (layout:views)))])
-    (reload-modules! '((layout-scroll)))
-    (check-equal? before (list (tree) (popups) (views:id (layout:selected-view)) (map views:id (layout:views)))))
-  (let ([before (tree)])
-    (reload-modules! '((layout-float)))
-    (check-equal? before (tree))
-    (check-equal? '(layout:popups-root ()) (popups)))
-  (let ([before (list (tree) (views:id (layout:selected-view)) (map views:id (layout:views)))])
-    (reload-modules! '((layout)))
-    (check-equal? before (list (tree) (views:id (layout:selected-view)) (map views:id (layout:views))))
-    (let ([c (test-user:open-client)])
-      (test-user:settle)
-      (check (pair? (test-user:elements (test-user:screen c) "layout-screen"))))))

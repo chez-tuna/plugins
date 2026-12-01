@@ -85,9 +85,3 @@
   (check (for-all whole? all))
   (check (for-all (lambda (v) (views-test/page:view-element desktop v)) all)))
 
-(test "after the quits, the view drawn from an atom comes back from saved data as it is"
-  (let ([before (list (views:point atom) (map views:cursor-point (views:cursors atom)))])
-    (test-user:settle)
-    (reload-modules! '((views)))
-    (let ([v (views:find 50)])
-      (check-equal? before (list (views:point v) (map views:cursor-point (views:cursors v)))))))

@@ -22,9 +22,3 @@
   (test-runner:wait-until (lambda () (pair? (difftastic-test:refined-faces))))
   (check (member '("diff-sections.novel-added" "3") (difftastic-test:refined-faces))))
 
-(test "unloading the plugin takes its refiner back, and the spans go at the next refinement"
-  (unload-owner! (module-owner '(difftastic)))
-  (check-equal? #f (diff-sections:refiner))
-  (git-mode:refresh-repository repo)
-  (git-status-test:settle!)
-  (check-equal? '() (difftastic-test:refined-faces)))

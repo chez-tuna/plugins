@@ -33,3 +33,7 @@
 (test "once C-x C-c has asked about modified buffers, it asks nothing more, even with files:confirm-exit? on"
   (check-equal? '("asked: Modified buffers exist; exit anyway? ")
     (start-with (string-append (getenv "HOME") "/asked") "restart/asked.ss" '())))
+
+(test "files:restart-tuna asks as C-x C-c does, then ends Tuna and starts it again with the same arguments"
+  (check-equal? '("asked: Modified buffers exist; restart anyway? " "started again with (\"e.txt\")")
+    (start-with (string-append (getenv "HOME") "/restarting") "restart/restarting.ss" '("e.txt"))))

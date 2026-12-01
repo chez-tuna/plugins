@@ -1,9 +1,125 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
         (files) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
-        (prefix (ghostty) ghostty:) (prefix (terminal screens) screens:) (hooks) (options) (tables) (saved))
+        (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved))
 
 (define %self (current-owner))
+
+;; The writer is a thread of Chez's own, which no task runs, so the main
+;; thread waits for it at exit only as long as it chooses.
+(module %screens (write-screen! delete-screen! wait-for-writes take-write-failures read-screen)
+  (import (only (chezscheme) fork-thread with-mutex condition-wait with-interrupts-disabled sleep))
+
+  ;; Writes are queued for one thread, so the main thread never waits on
+  ;; the disk except, bounded, at exit.
+  (define queue '())
+  (define writing? #f)
+  (define failures '())
+  (define queue-mutex (make-mutex))
+  (define queue-ready (make-condition))
+
+  (define busy (list 'busy))
+
+  ;; A cancel can land anywhere in code on the main thread, so the main
+  ;; thread holds the mutex only with interrupts disabled. A blocked
+  ;; acquire with interrupts disabled would keep a collection waiting for
+  ;; the main thread, so it only tries the mutex, which the writer holds
+  ;; for a few instructions at a time.
+  (define-syntax with-queue-mutex-on-main-thread
+    (syntax-rules ()
+      [(_ e1 e2 ...)
+       (let retry ()
+         (let ([v (with-interrupts-disabled
+                    (if (mutex-acquire queue-mutex #f)
+                        (let ([v (begin e1 e2 ...)])
+                          (mutex-release queue-mutex)
+                          v)
+                        busy))])
+           (if (eq? v busy) (retry) v)))]))
+
+  (define (queue! job)
+    (with-queue-mutex-on-main-thread
+      (set! queue (append queue (list job)))
+      (condition-signal queue-ready)))
+
+  (define (write-screen! path snapshot offset) (queue! (vector path snapshot offset)))
+
+  (define (delete-screen! path) (queue! (vector path #f #f)))
+
+  ;; The writer cannot report, as it acts for no module; the plugin
+  ;; reports what failed when it next waits for the writes.
+  (define (take-write-failures)
+    (with-queue-mutex-on-main-thread
+      (let ([taken failures])
+        (set! failures '())
+        taken)))
+
+  ;; Waiting on a condition would hold the mutex where a cancel can land,
+  ;; so the main thread looks again every few milliseconds.
+  (define (wait-for-writes seconds)
+    (let ([deadline (add-duration (current-time 'time-monotonic)
+                      (make-time 'time-duration (exact (floor (* (- seconds (floor seconds)) 1e9)))
+                                 (exact (floor seconds))))]
+          [pause (make-time 'time-duration 10000000 0)])
+      (let loop ()
+        (cond
+          [(with-queue-mutex-on-main-thread (and (null? queue) (not writing?))) #t]
+          [(time>=? (current-time 'time-monotonic) deadline) #f]
+          [else (sleep pause) (loop)]))))
+
+  (define (write-queued!)
+    (let loop ()
+      (let ([job (with-mutex queue-mutex
+                   (let wait ()
+                     (cond
+                       [(pair? queue)
+                        (let ([job (car queue)])
+                          (set! queue (cdr queue))
+                          (set! writing? #t)
+                          job)]
+                       [else
+                        (set! writing? #f)
+                        (condition-wait queue-ready queue-mutex)
+                        (wait)])))])
+        (guard (c [#t (with-mutex queue-mutex (set! failures (cons c failures)))])
+          (if (vector-ref job 1)
+              (write-file! (vector-ref job 0) (vector-ref job 1) (vector-ref job 2))
+              (when (file-exists? (vector-ref job 0)) (delete-file (vector-ref job 0)))))
+        (loop))))
+
+  (define (make-folders! folder)
+    (unless (or (string=? folder "") (file-directory? folder))
+      (make-folders! (path-parent folder))
+      (mkdir folder #o700)))
+
+  ;; The scrollback can hold secrets, so the file is the user's alone,
+  ;; and it is renamed into place so a crash never leaves half of one.
+  (define (write-file! path snapshot offset)
+    (make-folders! (path-parent path))
+    (let ([temporary (string-append path ".new")])
+      (when (file-exists? temporary) (delete-file temporary))
+      (call-with-port (open-file-output-port temporary (file-options no-fail))
+        (lambda (p)
+          (chmod temporary #o600)
+          (let ([header (make-bytevector 8)])
+            (bytevector-u64-set! header 0 offset (endianness little))
+            (put-bytevector p header))
+          (put-bytevector p snapshot)))
+      (rename-file temporary path)))
+
+  (define (read-screen path)
+    (and (file-exists? path)
+         (guard (c [(i/o-error? c) #f])
+           (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
+             (and (bytevector? bytes)
+                  (fx> (bytevector-length bytes) 8)
+                  (let ([snapshot (make-bytevector (fx- (bytevector-length bytes) 8))])
+                    (bytevector-copy! bytes 8 snapshot 0 (bytevector-length snapshot))
+                    (cons snapshot (bytevector-u64-ref bytes 0 (endianness little)))))))))
+
+  (fork-thread write-queued!))
+
+(import (prefix %screens screens:))
 
 (options:define-option shell #f (lambda (v) (or (not v) (and (pair? v) (list? v) (for-all string? v))))
   "The program and arguments a terminal runs without a command, or #f for the program $SHELL names.")
@@ -82,8 +198,6 @@
              #f #f #f #f (make-weak-eq-hashtable)
              (cons (ghostty:terminal-columns emulator) (ghostty:terminal-rows emulator)))))))
 
-;; Buffers are made again when buffers reloads, so a terminal is found
-;; by its buffer, never kept by name.
 (define %by-buffer (make-weak-eq-hashtable))
 
 (define (%all) (filter (lambda (t) (buffers:live? (%terminal-buffer t))) (vector->list (hashtable-values %by-buffer))))
@@ -925,10 +1039,10 @@
   (%configure! t)
   (processes:set-buffer! (%terminal-process t) (%terminal-buffer t)))
 
-(define (%attach! t from)
+(define (%attach! t)
   (call-as-owner %self
     (lambda ()
-      (processes:attach! (%terminal-process t) from (%on-output t) (%on-exit t)))))
+      (processes:attach! (%terminal-process t) (%on-output t) (%on-exit t)))))
 
 (define (%entry t)
   (vector (buffers:name (%terminal-buffer t)) (processes:id (%terminal-process t)) (%terminal-command t)
@@ -960,7 +1074,7 @@
          [t (%make-terminal b process (ghostty:make-terminal (car size) (cdr size)) command directory 'semi-char client)])
     (%register! t)
     (%refresh! t (%following-views t))
-    (%attach! t 0)
+    (%attach! t)
     (%save-entries!)
     b))
 
@@ -1491,9 +1605,8 @@
     (lambda (t)
       (when (and (%terminal-process t) (not (%terminal-status t)))
         (%write-screen! t (%following-views t))
-        (let ([snapshot (ghostty:terminal->snapshot (%terminal-emulator t))] [id (processes:id (%terminal-process t))])
-          (screens:keep-screen! id snapshot (%terminal-applied t))
-          (screens:write-screen! (%screen-file id) snapshot (%terminal-applied t)))))
+        (screens:write-screen! (%screen-file (processes:id (%terminal-process t)))
+          (ghostty:terminal->snapshot (%terminal-emulator t)) (%terminal-applied t))))
     (%all))
   (%save-entries!)
   (for-each %close-natives! (%all))
@@ -1521,62 +1634,14 @@
       (%terminal-cursor-set! t cursor))))
 
 (define (%restored-emulator id)
-  (let ([kept (or (screens:take-screen id) (screens:read-screen (%screen-file id)))])
+  (let ([kept (screens:read-screen (%screen-file id))])
     (and kept
          (guard (c [(ghostty:ghostty-error? c) (report c) #f])
            (cons (ghostty:snapshot->terminal (car kept)) (cdr kept))))))
 
-(define (%entry-buffer name)
-  (let ([b (buffers:find name)])
-    (if (and b (eq? (modes:major-mode b) mode) (%screen-node b))
-        (values b #t)
-        (values (%make-buffer (buffers:free-name name)) #f))))
-
-(define (%reattach! entry process)
-  (let ([restored (%restored-emulator (%entry-id entry))])
-    (let-values ([(b kept?) (%entry-buffer (%entry-name entry))])
-      (let* ([emu (if restored (car restored) (ghostty:make-terminal 80 24))]
-             [t (%make-terminal b process emu (%entry-command entry) (%entry-directory entry) (%entry-input-mode entry) #f)])
-        (%terminal-mode-before-copy-set! t 'semi-char)
-        (%register! t)
-        (if kept?
-            (%adopt-buffer! t)
-            (%fill-from-emulator! t))
-        (let* ([from (if restored (cdr restored) 0)] [start (%attach! t from)])
-          (%terminal-applied-set! t start)
-          (when (> start from)
-            (ghostty:terminal-reset! emu)
-            (%track-newest! t 0)
-            (%note! t "[Output was lost here.]")
-            (%refresh! t (%following-views t))
-            (let ([size (%terminal-size t)])
-              (processes:resize! process (cdr size) (fxmax 1 (fx- (car size) 1)))
-              (processes:resize! process (cdr size) (car size)))))))))
-
-;; A buffer kept across the plugin's reload already holds what the
-;; emulator's snapshot holds, so only the rows it shows are read back.
-(define (%adopt-buffer! t)
-  (let* ([b (%terminal-buffer t)] [emu (%terminal-emulator t)] [count (ghostty:terminal-scrollback-rows emu)]
-         [doc (buffers:document b)] [node (%scrollback-node b)]
-         [start (fx+ (document:node-start node) 1)] [end (fx- (document:node-end node) 1)])
-    (%terminal-scrollback-count-set! t (if (fx= start end) 0 (fx- (document:line doc end) (document:line doc start))))
-    (%terminal-alternate?-set! t (eq? (ghostty:terminal-active-screen emu) 'alternate))
-    ;; The primary screen's history cannot be tracked while the alternate
-    ;; screen shows, so it is copied again whole when the program leaves.
-    (if (%terminal-alternate? t)
-        (%clear-scrollback! t)
-        (%track-newest! t count))
-    (let ([screen (%screen-node b)])
-      (let-values ([(rows cursor) (%screen-rows t)])
-        ;; The old rows are unknown, so the screen is written whole.
-        (%terminal-rows-set! t (vector))
-        (buffers:splice! b (fx+ (document:node-start screen) 1) (fx- (document:node-end screen) 1) (document:from-datum ""))
-        (%write-rows! t rows)
-        (%terminal-cursor-set! t cursor)))))
-
 (define (%revive-shell! entry)
   (let ([restored (%restored-emulator (%entry-id entry))])
-    (let-values ([(b kept?) (%entry-buffer (%entry-name entry))])
+    (let ([b (%make-buffer (buffers:free-name (%entry-name entry)))])
       (let* ([directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))]
              [old (and restored (car restored))])
         (when old
@@ -1599,30 +1664,22 @@
               (if (fx= start end) 0 (fx- (document:line doc end) (document:line doc start)))))
           (%register! t)
           (%refresh! t (%following-views t))
-          (%attach! t 0))))))
+          (%attach! t))))))
 
 ;; A shell is revived only once the configuration has set the options it
 ;; starts with, which reach a module after its body has run.
 (define (%restore!)
-  (let ([gone (filter (lambda (entry) (not (processes:find (%entry-id entry)))) (%terminals))])
-    (for-each
-      (lambda (entry)
-        (guard (c [(not (cancelled? c)) (report c)])
-          (let ([process (processes:find (%entry-id entry))])
-            (when process (%reattach! entry process)))))
-      (%terminals))
-    (if (null? gone)
-        (%save-entries!)
-        (spawn-task
-          (lambda (restore)
-            (for-each
-              (lambda (entry)
-                (guard (c [(not (cancelled? c)) (report c)])
-                  (if (%entry-command entry)
-                      (screens:delete-screen! (%screen-file (%entry-id entry)))
-                      (%revive-shell! entry))))
-              gone)
-            (%save-entries!))))))
+  (let ([entries (%terminals)])
+    (spawn-task
+      (lambda (restore)
+        (for-each
+          (lambda (entry)
+            (guard (c [(not (cancelled? c)) (report c)])
+              (if (%entry-command entry)
+                  (screens:delete-screen! (%screen-file (%entry-id entry)))
+                  (%revive-shell! entry))))
+          entries)
+        (%save-entries!)))))
 
 (define (%named-key-names) (map car %named-keys))
 
@@ -1728,4 +1785,4 @@
     (ended)))
 (%bind-keys!)
 (%restore!)
-(on-unload %keep-screens!)
+(on-exit %keep-screens!)

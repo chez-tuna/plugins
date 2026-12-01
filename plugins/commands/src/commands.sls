@@ -30,11 +30,8 @@
   ;; so a table keyed by procedures is searched one key at a time.
   (tables:define-table registry)
 
-  ;; The registry keeps the configuration's and the REPL's entries across
-  ;; a reload of this module, so the record type stays the same while its
-  ;; shape does.
   (define-record-type entry
-    (nongenerative commands:entry/procedure/reader)
+    (nongenerative)
     (sealed #t)
     (fields procedure reader))
 
@@ -63,7 +60,7 @@
   ;; leaves an index entry that command-name-of ignores, never a registry
   ;; entry run and command? refuse.
   (define (register! procedure id reader)
-    (let ([name (exported-name (owner-name (current-owner)) id)])
+    (let ([name (exported-name (current-owner) id)])
       (with-mutex names-mutex (eq-hashtable-set! names procedure name))
       (tables:set! registry name (make-entry procedure reader))))
 

@@ -211,22 +211,3 @@
                                  (string=? "neither a keymap nor #f" (condition-message c))))
     (repeat:show-hint 'resize)))
 
-(test "reloading the plugin ends every repetition, and the repeating keymaps, which keys holds, stay"
-  (test-user:press! "C-c n")
-  (reload-modules! '((repeat)))
-  (check (not (stepping? (test-user:client))))
-  (check (tables:ref keys:repeat-keymaps step-keymap #f))
-  (test-user:press! "C-c p p")
-  (check (stepping? (test-user:client)))
-  (check-equal? '((step #f) back back) (take-steps!))
-  (test-user:press! "C-g"))
-
-(test "unloading the plugin ends the repetition and takes the hint back"
-  (test-user:press! "C-c n")
-  (check-equal? "Repeat with n, p, x, f, C-c s" (echo-area:current-message))
-  (unload-owner! (module-owner '(repeat)))
-  (test-user:settle)
-  (check-equal? '(#f #f) (list (stepping? (test-user:client)) (echo-area:current-message)))
-  (test-user:press! "C-c n")
-  (check (not (stepping? (test-user:client))))
-  (take-steps!))

@@ -1,8 +1,6 @@
 (import (tuna) (test) (hooks) (tables) (commands)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
-;; A test appends to the module's file and reloads it, so it is the user's
-;; own module, in lib/: a copy of the plugin's demo module.
 (define (demo-file) (string-append (getenv "HOME") "/.config/tuna/lib/demo.sls"))
 
 (call-with-output-file (demo-file)
@@ -25,7 +23,6 @@
 (define demo-names
   '(demo:hello demo:add demo:ordered demo:slow
     demo:which-task demo:pair-of demo:%hidden))
-
 
 (test "a command is a procedure whose name is its module's prefix and its id"
   (check-equal? '(#t #t #f #f)
@@ -101,33 +98,6 @@
   (suspend (lambda (resume) (fork-task (lambda (restore) (chez:sleep (make-time 'time-duration 10000000 0)) (resume void))))))
 
 (tables:define-table keymap)
-
-(test "a reload keeps the procedure a command's name gives, so a key bound to it keeps working, and registers a command added to the file"
-  (let ([hello demo:hello])
-    (tables:set! keymap "C-h" demo:hello)
-    (next-file-tick)
-    (call-with-output-file (demo-file)
-      (lambda (p) (put-string p "\n(commands:define-command (later) \"Added later.\" 'later)\n"))
-      'append)
-    (reload-modules! '((demo)))
-    (check (eq? hello demo:hello))
-    (check (commands:command? hello))
-    (check-equal? "Hello, you!" (commands:run (tables:ref keymap "C-h" #f)))
-    (check-equal? (append demo-names '(demo:later)) (commands:command-names))
-    (check-equal? 'later (commands:run (commands:command-named 'demo:later)))))
-
-(test "unloading a module unregisters its commands; loading it again registers the same procedures"
-  (let ([hello demo:hello])
-    (unload-owner! (module-owner '(demo)))
-    (check-equal? #f (commands:command? hello))
-    (check-equal? #f (commands:command-named 'demo:hello))
-    (check-equal? '() (commands:command-names))
-    (check-raises (raised? 'commands:run "not a command") (commands:run hello))
-    (load-module! '(demo))
-    (check (eq? hello (commands:command-named 'demo:hello)))
-    (check (commands:command? hello))
-    (check-equal? "Hello, you!" (commands:run hello))
-    (check-equal? (append demo-names '(demo:later)) (commands:command-names))))
 
 (test "a plugin marks a command's modes, and the commands that act on a region, in tables"
   (tables:set! commands:command-modes demo:hello '())

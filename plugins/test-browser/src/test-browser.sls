@@ -271,7 +271,7 @@
   (hashtable-delete! %clients page)
   (call (lambda () (page-close! page))))
 
-(on-unload
+(on-exit
   (lambda ()
     (when %browser
       (browser-close! %browser))))

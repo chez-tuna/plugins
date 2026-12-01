@@ -80,15 +80,6 @@
   (check-equal? '(cpu) (metrics:label-names metrics-test/first:load))
   (check-equal? '() (metrics:label-names metrics-test/second:load)))
 
-(test "unloading the defining module takes its metric out of the list, and with it its history"
-  (let ([first first-load])
-    (metrics:record! first '(0) 0.5)
-    (check (memq first (metrics:all)))
-    (unload-owner! (module-owner '(metrics-test first)))
-    (check-equal? #f (memq first (metrics:all)))
-    (check-equal? #f (metrics:latest first '(0)))
-    (check-raises assertion-violation? (metrics:record! first '(0) 0.5))))
-
 (define recorded '())
 (define (note-recorded m labels value time) (set! recorded (cons (list m labels value) recorded)))
 (define (fail-on-record m labels value time) (error 'listener "broken"))
@@ -157,13 +148,15 @@
   (check-raises assertion-violation? (let () (metrics:define-metric wrong (unit count) (source 'ticks)) wrong)))
 
 (test "a generic loop makes every metric that has a source live"
-  (let ([o (make-owner '(viewer generic))])
+  (let ([o '(viewer generic)])
     (call-as-owner o
       (lambda ()
         (for-each (lambda (m) (when (metrics:source m) (sampler:want (metrics:source m) 2))) (metrics:all))))
     (check-equal? 2 (sampler:interval ticks))
     (test-runner:wait-until (lambda () (metrics:latest filled '("a"))))
-    (unload-owner! o)))
+    (call-as-owner o
+      (lambda ()
+        (for-each (lambda (m) (when (metrics:source m) (sampler:unwant (metrics:source m)))) (metrics:all))))))
 
 (define (reading-after source)
   (let ([before (sampler:last-time source)])
@@ -171,7 +164,7 @@
     (test-runner:wait-until (lambda () (not (eqv? before (sampler:last-time source)))))))
 
 (test "a reading that drops points warns once, with the count, and no more until a reading keeps them all"
-  (let ([o (make-owner '(viewer drops))])
+  (let ([o '(viewer drops)])
     (call-as-owner o (lambda () (sampler:want shifts 3600)))
     (test-runner:wait-until (lambda () (sampler:last-time shifts)))
     (set! offset 100)
@@ -184,10 +177,10 @@
     (set! offset 100)
     (check-equal? 1 (length (test-runner:reports-during (lambda () (reading-after shifts)))))
     (set! offset 0)
-    (unload-owner! o)))
+    (call-as-owner o (lambda () (sampler:unwant shifts)))))
 
 (test "a series its source stops filling is gone a retention later, after a reading; a metric with no source prunes at each record"
-  (let ([o (make-owner '(viewer stops))])
+  (let ([o '(viewer stops)])
     (call-as-owner o (lambda () (sampler:want ticks 3600)))
     (reading-after ticks)
     (set! fill-labels '(("b")))
@@ -195,7 +188,7 @@
     (reading-after ticks)
     (check-equal? '(("b")) (metrics:label-sets filled))
     (set! fill-labels '(("a") ("b")))
-    (unload-owner! o))
+    (call-as-owner o (lambda () (sampler:unwant ticks))))
   (metrics:record! fleeting '("old") 1)
   (timers:sleep 1.2)
   (metrics:record! fleeting '("new") 2)

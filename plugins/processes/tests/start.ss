@@ -231,7 +231,7 @@
   (let* ([lines '()] [r (processes-test/recorder:make)]
          [tty (processes:start-for-user "sh" '("-c" "stty size; read line; stty size; tty")
                 (processes:options [terminal '(24 . 80)]))])
-    (processes:attach! tty 0 (processes:line-receiver 0 (lambda (line end) (set! lines (cons line lines)))) (processes-test/recorder:on-exit r))
+    (processes:attach! tty (processes:line-receiver 0 (lambda (line end) (set! lines (cons line lines)))) (processes-test/recorder:on-exit r))
     (test-runner:wait-until (lambda () (pair? lines)))
     (processes:resize! tty 30 100)
     (processes:send! tty "go\n")

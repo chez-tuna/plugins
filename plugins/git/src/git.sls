@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (diff) (git state) (hooks) (options))
+(import (processes) (diff) (hooks) (options))
 
 (options:define-option program "git" string? "The git program run.")
 
@@ -28,6 +28,19 @@
   "Called with a repository and a command after the command ends, whatever its status.")
 
 (define-enumeration untracked-listing (normal all no) %untracked-listings)
+
+(define-record-type (%command %make-command %command?)
+  (sealed #t)
+  (fields repository arguments (mutable exit) (mutable parts) (mutable out-parts) (mutable canceled?)
+          (mutable process) (mutable stopped?)))
+
+;; Each repository's commands run one at a time, in the order called,
+;; since git's index admits one writer.
+(define-record-type (%state %make-state %state?)
+  (sealed #t)
+  (fields (mutable log) (mutable queue) (mutable running)))
+
+(define %states (make-hashtable string-hash string=?))
 
 (define (command? v) (%command? v))
 
@@ -200,17 +213,17 @@
 
   (define (state-of repository)
     (let ([root (vector-ref repository 1)])
-      (or (hashtable-ref states root #f)
-          (let ([s (make-state '() '() #f)])
-            (hashtable-set! states root s)
+      (or (hashtable-ref %states root #f)
+          (let ([s (%make-state '() '() #f)])
+            (hashtable-set! %states root s)
             s))))
 
-  (define (log-of repository) (state-log (state-of repository)))
+  (define (log-of repository) (%state-log (state-of repository)))
 
   (define (log! state command)
-    (let* ([log (append (state-log state) (list command))]
+    (let* ([log (append (%state-log state) (list command))]
            [extra (fx- (length log) (command-log-size))])
-      (state-log-set! state (if (fx> extra 0) (list-tail log extra) log))))
+      (%state-log-set! state (if (fx> extra 0) (list-tail log extra) log))))
 
   (define (updated command) (command-updated (%command-repository command) command))
 
@@ -221,10 +234,10 @@
     (updated command))
 
   (define (start-next! state)
-    (when (and (not (state-running state)) (pair? (state-queue state)))
-      (let ([entry (car (state-queue state))])
-        (state-queue-set! state (cdr (state-queue state)))
-        (state-running-set! state (car entry))
+    (when (and (not (%state-running state)) (pair? (%state-queue state)))
+      (let ([entry (car (%state-queue state))])
+        (%state-queue-set! state (cdr (%state-queue state)))
+        (%state-running-set! state (car entry))
         ((cdr entry)))))
 
   (define (note-output! command bytes stdout?)
@@ -241,8 +254,8 @@
       (note-output! command (string->utf8 (string-append (if (message-condition? status) (condition-message status) "git did not start") "\n")) #f))
     (%command-exit-set! command (if (fixnum? status) status 127))
     (%command-process-set! command #f)
-    (when (eq? (state-running state) command)
-      (state-running-set! state #f))
+    (when (eq? (%state-running state) command)
+      (%state-running-set! state #f))
     (updated command)
     (on-end command)
     (command-ended (%command-repository command) command)
@@ -251,7 +264,7 @@
   (define (enqueue! command starter)
     (let ([state (state-of (%command-repository command))])
       (log! state command)
-      (state-queue-set! state (append (state-queue state) (list (cons command starter))))
+      (%state-queue-set! state (append (%state-queue state) (list (cons command starter))))
       (updated command)
       (start-next! state)))
 
@@ -499,7 +512,7 @@
         (raise (failure-condition (%make-command (repository-vector (with-slash folder) "") '("init") status (list err out) (list out) #f #f #f))))
       (let ([command (%make-command repository '("init") status (list err out) (list out) #f #f #f)])
         (let ([state (state-of repository)])
-          (state-log-set! state (append (state-log state) (list command))))
+          (%state-log-set! state (append (%state-log state) (list command))))
         (command-updated repository command)
         (command-ended repository command)
         repository))))
@@ -540,12 +553,12 @@
 
 (define (running repository)
   (check-repository 'git:running repository)
-  (state-running (state-of repository)))
+  (%state-running (state-of repository)))
 
 (define (queued? repository)
   (check-repository 'git:queued? repository)
   (let ([state (state-of repository)])
-    (or (and (state-running state) #t) (pair? (state-queue state)))))
+    (or (and (%state-running state) #t) (pair? (%state-queue state)))))
 
 (define (stop! command)
   (unless (command? command)

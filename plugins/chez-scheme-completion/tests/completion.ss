@@ -2,7 +2,6 @@
         (files) (prog) (minibuffer) (completion) (layout-float) (completion-popup) (completion-annotations)
         (chez-scheme) (chez-scheme-completion) (chez-scheme-test scheme-buffers))
 
-;; Loaded, not imported, so the test's unload of it stays an unload.
 (chez-scheme-test/scheme-buffers:write-lib-modules!)
 (load-module! '(zeppo))
 
@@ -128,14 +127,6 @@
       (check-equal? (list typed '("zeppo:sing" "zeppo:%tune")) (list typed (texts)))
       (quit!))
     '("(cond [(zeppo:" "(cond ((zeppo:" "((zeppo:" "(f ((zeppo:" "(let ((a (zeppo:" "(f x ((zeppo:")))
-
-(test "once an import unloads, the buffer's names lose its names; loaded again, they come back"
-  (unload-owner! (module-owner '(zeppo)))
-  (test-user:settle)
-  (check-equal? #f (chez-scheme:find-name user 'zeppo:sing))
-  (complete! " zeppo:")
-  (check-equal? '() (texts))
-  (quit!))
 
 (load-module! '(zeppo))
 

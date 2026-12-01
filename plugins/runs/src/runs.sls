@@ -1,6 +1,6 @@
 #!tuna
 (import (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
-        (ansi-colors) (hooks) (options) (tables) (saved))
+        (ansi-colors) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -43,18 +43,9 @@
 
 (define %output-kind (buffers:kind-name (buffers:constructor-kind %output)))
 
-(define (%saved-runs? v)
-  (or (null? v)
-      (and (list? v) (fx>= (length v) 2) (fixnum? (car v)) (fixnum? (cadr v))
-           (for-all (lambda (entry) (and (list? entry) (fx= (length entry) 12))) (cddr v)))))
-
-;; Unload actions also run at exit, so the process id tells a reload,
-;; whose user processes still run, from a restart, which has none.
-(saved:define-saved %saved-runs '() %saved-runs?)
-
 (module %internals
   (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-command quoted-line run-mode
-   run-directory run-environment run-end run-killed? own-runs going? save-runs! restore-runs!
+   run-directory run-environment run-end run-killed? going?
    forget-killed! end-words)
 
   (define main-thread (get-thread-id))
@@ -72,7 +63,7 @@
 
   (define-record-type run
     (sealed #t)
-    (fields number (mutable process) command mode owner directory environment started
+    (fields number (mutable process) command mode directory environment started
             (mutable offset) (mutable end) (mutable ended-at) (mutable line-start) (mutable cr?)
             (mutable filter) (mutable stretches) (mutable killed?)))
 
@@ -265,12 +256,12 @@
       (when p (processes:stop! p)))
     (end-run! b r 'stopped footer?))
 
-  (define (attach! b r from)
-    (let ([receiver (processes:text-receiver from
+  (define (attach! b r)
+    (let ([receiver (processes:text-receiver 0
                       (lambda (text end) (unless (eof-object? text) (receive! b r text end))))])
       (call-as-owner %self
         (lambda ()
-          (processes:attach! (run-process r) from receiver
+          (processes:attach! (run-process r) receiver
             (lambda (status) (end-run! b r status #t)))))))
 
   (define (merged-environment given)
@@ -288,13 +279,13 @@
 
   ;; The program starts before the buffer changes, so whatever processes
   ;; refuses leaves the buffer as it was; its output waits in the log
-  ;; until the run attaches from 0.
-  (define (start-run! b name command directory options major-mode owner)
+  ;; until the run attaches.
+  (define (start-run! b name command directory options major-mode)
     (hold-quits
       (lambda ()
-        (start-held! b name command directory options major-mode owner))))
+        (start-held! b name command directory options major-mode))))
 
-  (define (start-held! b name command directory options major-mode owner)
+  (define (start-held! b name command directory options major-mode)
     (let* ([given (processes:options-environment options)]
            [line (program-line command)]
            [p (processes:start-for-user (car line) (cdr line)
@@ -309,7 +300,7 @@
         (lambda ()
           (processes:close-input! p)
           (set! last-number (fx+ last-number 1))
-          (let* ([r (make-run last-number p command major-mode owner directory given (now) 0 #f #f #f #f #f '() #f)]
+          (let* ([r (make-run last-number p command major-mode directory given (now) 0 #f #f #f #f #f '() #f)]
                  [b (if b
                         (begin
                           (buffers:splice! b 0 (document:length (buffers:document b))
@@ -323,20 +314,9 @@
             (run-line-start-set! r (buffers:anchor b (end-position b)))
             (run-filter-set! r (new-filter r))
             (eq-hashtable-set! runs b r)
-            (attach! b r 0)
+            (attach! b r)
             (processes:set-buffer! p b)
             b)))))
-
-  (define (own-runs owner)
-    (let-values ([(bs rs) (hashtable-entries runs)])
-      (let loop ([i 0] [acc '()])
-        (if (fx= i (vector-length bs))
-            acc
-            (loop (fx+ i 1)
-                  (let ([r (vector-ref rs i)])
-                    (if (and (going? r) (equal? (run-owner r) owner))
-                        (cons (cons (vector-ref bs i) r) acc)
-                        acc)))))))
 
   (define (forget-killed! b)
     (let ([r (run-of b)])
@@ -345,79 +325,12 @@
         (when (going? r) (stop-run! b r #f))
         (eq-hashtable-delete! runs b))))
 
-  (define (saved-end end)
-    (if (condition? end) (end-message end) end))
-
-  (define (save-runs!)
-    (saved:set! %saved-runs
-      (cons* (get-process-id) last-number
-        (fold-right
-          (lambda (b acc)
-            (let ([r (run-of b)])
-              (if r
-                  (cons (list (run-number r) (buffers:name b) (and (run-process r) (processes:id (run-process r)))
-                              (run-command r) (run-mode r) (and (run-owner r) (owner-name (run-owner r))) (run-directory r) (run-environment r)
-                              (run-offset r) (saved-end (run-end r)) (run-started r) (run-ended-at r))
-                        acc)
-                  acc)))
-          '() (buffers:all)))))
-
-  (define (restore-run! entry b)
-    (apply
-      (lambda (number name id command major-mode owner-name directory environment offset end started ended-at)
-        ;; Saved data holds an owner by name; a module's run is its
-        ;; instance's again, another owner's is no one's.
-        (let* ([p (and id (processes:find id))]
-               [owner (and (list? owner-name) (pair? owner-name) (for-all symbol? owner-name) (module-owner owner-name))]
-               [r (make-run number p command major-mode owner directory environment started
-                            offset (if (string? end) (make-message-condition end) end) ended-at #f #f #f '() #f)])
-          (cond
-            [b
-             (eq-hashtable-set! runs b r)
-             (run-line-start-set! r (buffers:anchor b (last-line-start b)))
-             (run-filter-set! r (new-filter r))
-             (when (going? r)
-               (if p
-                   (attach! b r offset)
-                   (end-run! b r (lost-end) #t)))]
-            [else
-             (let ([b (make-run-buffer! (buffers:free-name name) r (header r))])
-               (modes:set-major-mode mode b)
-               (eq-hashtable-set! runs b r)
-               (run-line-start-set! r (buffers:anchor b (end-position b)))
-               (run-filter-set! r (new-filter r))
-               (cond
-                 [(and (going? r) p)
-                  (processes:set-buffer! p b)
-                  (attach! b r 0)]
-                 [else
-                  (append-text! b "Output lost when buffers reloaded\n" '())
-                  (if (going? r)
-                      (end-run! b r (lost-end) #t)
-                      (write-footer! b r))]))])))
-      entry))
-
-  (define (lost-end)
-    (condition (make-who-condition 'runs) (make-message-condition "the program's end was lost while runs was off")))
-
   (define (last-line-start b)
     (let ([doc (buffers:document b)])
       (let loop ([p (end-position b)])
         (if (or (fx<= p 1) (eqv? (document:token doc (fx- p 1)) #\newline))
             p
-            (loop (fx- p 1))))))
-
-  (define (restore-runs!)
-    (let ([saved (%saved-runs)])
-      (when (and (pair? saved) (eqv? (car saved) (get-process-id)))
-        (set! last-number (cadr saved))
-        (let ([by-number (make-eqv-hashtable)])
-          (for-each
-            (lambda (b) (let ([n (buffer-number b)]) (when n (hashtable-set! by-number n b))))
-            (buffers:all))
-          (for-each
-            (lambda (entry) (restore-run! entry (hashtable-ref by-number (car entry) #f)))
-            (cddr saved)))))))
+            (loop (fx- p 1)))))))
 
 (import %internals)
 
@@ -440,15 +353,7 @@
 
 (define %no-options (processes:options))
 
-;; One unload action per owner stops all its runs, so a thousand runs
-;; make one change, not a thousand.
-(define %owners-with-action '())
-
-(define (%stop-own-runs! owner)
-  (set! %owners-with-action (remove owner %owners-with-action))
-  (for-each (lambda (entry) (stop-run! (car entry) (cdr entry) #t)) (own-runs owner)))
-
-(define (%start who name command options major-mode owner)
+(define (%start who name command options major-mode)
   (check-main-thread who)
   (unless (string? name)
     (assertion-violation who "not a string" name))
@@ -472,10 +377,7 @@
           (let ([r (run-of b)])
             (when (and r (going? r) (buffers:live? b))
               (stop-run! b r #t))))))
-    (when (and owner (not (member owner %owners-with-action)))
-      (set! %owners-with-action (cons owner %owners-with-action))
-      (on-unload (lambda () (%stop-own-runs! owner))))
-    (let ([b (start-run! (buffers:find name) name command directory options major-mode owner)])
+    (let ([b (start-run! (buffers:find name) name command directory options major-mode)])
       (buffers:with-buffer b (started b))
       (let ([at (if (buffers:with-buffer b (follow-output?))
                     (fx- (document:length (buffers:document b)) 1)
@@ -487,13 +389,7 @@
   (case-lambda
     [(name command) (start name command %no-options mode)]
     [(name command options) (start name command options mode)]
-    [(name command options major-mode) (%start 'runs:start name command options major-mode (current-owner))]))
-
-(define start-for-user
-  (case-lambda
-    [(name command) (start-for-user name command %no-options mode)]
-    [(name command options) (start-for-user name command options mode)]
-    [(name command options major-mode) (%start 'runs:start-for-user name command options major-mode #f)]))
+    [(name command options major-mode) (%start 'runs:start name command options major-mode)]))
 
 (commands:define-command (stop [buffer (buffers:current)])
   "Stops the run in BUFFER, which ends stopped."
@@ -523,7 +419,7 @@
 (commands:define-command (run-again [buffer (buffers:current)])
   "Starts BUFFER's command again in it, in its directory, environment and mode, as the user's run."
   (let ([r (check-run-buffer 'runs:run-again buffer)])
-    (start-for-user (buffers:name buffer) (run-command r) (options buffer) (run-mode r))))
+    (start (buffers:name buffer) (run-command r) (options buffer) (run-mode r))))
 
 (define (tell-end buffer end)
   (unless (run-killed? (check-run-buffer 'runs:tell-end buffer))
@@ -541,5 +437,3 @@
 (hooks:add! buffers:killed forget-killed!)
 (hooks:add! files:directory-finders %run-directory)
 (keys:bind! keymap "C-c C-k" stop)
-(restore-runs!)
-(on-unload save-runs!)

@@ -156,8 +156,8 @@
               (entry-whole?-set! entry #t)
               (flush-log! entry)]))])))
 
-  ;; A buffer that went without the killed hook, as when buffers reloads,
-  ;; has no history left to take, which must not delete its log.
+  ;; A buffer that went without the killed hook has no history left to
+  ;; take, which must not delete its log.
   (define (flush-logs!)
     (without-cancels
       (lambda ()
@@ -267,9 +267,8 @@
   ;; Attaching begins at once, so no edit made before the log arrives goes
   ;; unrecorded or starts a history of its own; whether the file keeps a
   ;; log is asked when it finishes, after the configuration's settings. A
-  ;; buffer undo already keeps a history for, as when this plugin alone
-  ;; reloads, keeps it, and its log is written again whole once its saves
-  ;; are read.
+  ;; buffer undo already keeps a history for keeps it, and its log is
+  ;; written again whole once its saves are read.
   (define (begin-attach! b)
     (let ([path (files:path b)])
       (cond
@@ -320,8 +319,8 @@
            (set! attaching (remp (lambda (a) (eq? (car a) b)) attaching))
            #t)))
 
-  ;; A cancel ends the task quietly: the stop an unload sends comes
-  ;; after the unload actions have ended its attach.
+  ;; A cancel ends the task quietly: the stop exit sends comes before the
+  ;; exit actions.
   (define (finish-attach! b snapshot)
     (let* ([version (snapshot-version snapshot)] [path (snapshot-path snapshot)]
            [file (and (buffers:live? b) (equal? (logged-path b) path) (log-file path))])
@@ -437,8 +436,7 @@
                   (+ (* (time-second t) 1000000000) (time-nanosecond t)))))))
 
   ;; The logs have a thread of their own, not jobs: a file's reads and
-  ;; appends must keep their order, and a job stops when its module
-  ;; unloads, before an unload action could wait for its last write.
+  ;; appends must keep their order.
   (define writer-mutex (make-mutex))
   (define writer-work (make-condition))
   (define writer-idle (make-condition))
@@ -566,10 +564,8 @@
 
   (define (start-writer!) (fork-task (lambda (restore) (run-writer))))
 
-  ;; Exit unloads this module too, so the wait is bounded: a round that
-  ;; prints a huge edit could otherwise hold exit for seconds. A round
-  ;; still running when the wait ends goes on, and can append to a log as
-  ;; a reloaded instance's writer does.
+  ;; The wait is bounded: a round that prints a huge edit could otherwise
+  ;; hold exit for seconds.
   (define writer-wait 2)
 
   (define (stop-writer!)
@@ -616,6 +612,6 @@
   (lambda (ended)
     (ended)
     (call-as-owner %self (lambda () (guard (c [(not (cancelled? c)) (report c)]) (flush-logs!))))))
-(on-unload stop!)
+(on-exit stop!)
 (let ([finish-attaching (attach-open-buffers)])
   (spawn-task (lambda (restore) (finish-attaching))))

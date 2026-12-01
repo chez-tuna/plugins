@@ -1,5 +1,19 @@
 #!tuna
-(import (prefix (program-requests state) state:) (tables))
+(import (tables))
+
+(define %request-token
+  (let ([bytes (call-with-port (open-file-input-port "/dev/urandom") (lambda (p) (get-bytevector-n p 16)))])
+    (apply string-append (map (lambda (b) (format "~(~2,'0x~)" b)) (bytevector->u8-list bytes)))))
+
+(define %tuna-pid (get-process-id))
+
+(define-record-type (%request %make-request %request?)
+  (sealed #t)
+  (fields kind folder directory arguments variables wrapper (mutable closed?) (mutable task)))
+
+(define %canceled-wrappers (make-weak-eq-hashtable))
+
+(define %open-requests (make-eq-hashtable))
 
 (define-record-type (%kind %make-kind kind?)
   (sealed #t)
@@ -67,7 +81,7 @@
         [else (loop (cdr cs) (cons (car cs) acc))])))
 
   (define (write-answer! request status text)
-    (let ([folder (state:request-folder request)])
+    (let ([folder (%request-folder request)])
       (and (file-directory? folder)
            (guard (c [(i/o-error? c) #f])
              (let ([temporary (string-append folder "/answer.tmp")])
@@ -106,7 +120,7 @@
     (guard (c [(i/o-error? c) #f])
       (let ([kind (split (file-bytes (string-append folder "/kind")) 10)]
             [directory (split (file-bytes (string-append folder "/directory")) 10)])
-        (state:make-request (if (pair? kind) (car kind) "") folder (if (pair? directory) (car directory) "/")
+        (%make-request (if (pair? kind) (car kind) "") folder (if (pair? directory) (car directory) "/")
                       (split (file-bytes (string-append folder "/arguments")) 0)
                       (map variable-pair (split (file-bytes (string-append folder "/variables")) 10))
                       wrapper #f #f))))
@@ -149,7 +163,7 @@
            [n (string-length rest)])
       (and (fx> n 0) (char=? (string-ref rest 0) #\;)
            (let ([semicolon (let find ([k 1]) (cond [(fx= k n) #f] [(char=? (string-ref rest k) #\;) k] [else (find (fx+ k 1))]))])
-             (and semicolon (string=? (substring rest 1 semicolon) state:request-token)
+             (and semicolon (string=? (substring rest 1 semicolon) %request-token)
                   (cons (if end? 'end 'request) (substring rest (fx+ semicolon 1) n)))))))
 
   (define (filtering receiver on-request on-end on-eof)
@@ -200,10 +214,10 @@
 
 (import %internals)
 
-(define (request? v) (state:request? v))
+(define (request? v) (%request? v))
 
 (define (%check-request who v)
-  (unless (state:request? v)
+  (unless (%request? v)
     (assertion-violation who "not a request" v)))
 
 (define (launcher kind)
@@ -241,19 +255,19 @@
     kind))
 
 (define (environment)
-  (list (cons "TUNA_REQUEST_TOKEN" state:request-token) (cons "TUNA_PID" (number->string state:tuna-pid))))
+  (list (cons "TUNA_REQUEST_TOKEN" %request-token) (cons "TUNA_PID" (number->string %tuna-pid))))
 
-(define (request-kind request) (%check-request 'program-requests:request-kind request) (state:request-kind request))
+(define (request-kind request) (%check-request 'program-requests:request-kind request) (%request-kind request))
 
-(define (request-directory request) (%check-request 'program-requests:request-directory request) (state:request-directory request))
+(define (request-directory request) (%check-request 'program-requests:request-directory request) (%request-directory request))
 
-(define (request-arguments request) (%check-request 'program-requests:request-arguments request) (state:request-arguments request))
+(define (request-arguments request) (%check-request 'program-requests:request-arguments request) (%request-arguments request))
 
 (define (request-variable request name)
   (%check-request 'program-requests:request-variable request)
   (unless (string? name)
     (assertion-violation 'program-requests:request-variable "not a string" name))
-  (let ([pair (assoc name (state:request-variables request))])
+  (let ([pair (assoc name (%request-variables request))])
     (and pair (cdr pair))))
 
 (define (answer! request text)
@@ -268,37 +282,37 @@
 
 (define (cancel! request)
   (%check-request 'program-requests:cancel! request)
-  (eq-hashtable-set! state:canceled-wrappers (state:request-wrapper request) #t)
+  (eq-hashtable-set! %canceled-wrappers (%request-wrapper request) #t)
   (write-answer! request "refuse" ""))
 
 (define (closed? request)
   (%check-request 'program-requests:closed? request)
-  (state:request-closed? request))
+  (%request-closed? request))
 
 (define (canceled? wrapper)
   (unless (procedure? wrapper)
     (assertion-violation 'program-requests:canceled? "not a procedure" wrapper))
-  (eq-hashtable-ref state:canceled-wrappers wrapper #f))
+  (eq-hashtable-ref %canceled-wrappers wrapper #f))
 
 (define (%close! request)
-  (hashtable-delete! state:open-requests request)
-  (unless (state:request-closed? request)
-    (state:request-closed?-set! request #t)
-    (let ([t (state:request-task request)])
+  (hashtable-delete! %open-requests request)
+  (unless (%request-closed? request)
+    (%request-closed?-set! request #t)
+    (let ([t (%request-task request)])
       (when (and t (not (eq? (task-state t) 'done)))
         (cancel-task t 'closed)))))
 
 (define (%serve! request)
-  (let ([kind (tables:ref %kinds (state:request-kind request) #f)])
+  (let ([kind (tables:ref %kinds (%request-kind request) #f)])
     (if kind
         (call-as-owner (%kind-owner kind)
           (lambda ()
-            (state:request-task-set! request (spawn-task (lambda (restore) ((%kind-serve kind) request))))
+            (%request-task-set! request (spawn-task (lambda (restore) ((%kind-serve kind) request))))
             ((%kind-output-text kind) request)))
         (begin (write-answer! request "refuse" "") #f))))
 
 (define (%open-through wrapper)
-  (filter (lambda (r) (eq? wrapper (state:request-wrapper r))) (vector->list (hashtable-keys state:open-requests))))
+  (filter (lambda (r) (eq? wrapper (%request-wrapper r))) (vector->list (hashtable-keys %open-requests))))
 
 (define (output-wrapper)
   (letrec ([wrapper
@@ -310,10 +324,10 @@
                   (let ([request (read-request folder wrapper)])
                     (and request
                          (begin
-                           (hashtable-set! state:open-requests request #t)
+                           (hashtable-set! %open-requests request #t)
                            (%serve! request)))))
                 (lambda (folder)
-                  (for-each %close! (filter (lambda (r) (string=? folder (state:request-folder r))) (%open-through wrapper))))
+                  (for-each %close! (filter (lambda (r) (string=? folder (%request-folder r))) (%open-through wrapper))))
                 (lambda () (for-each %close! (%open-through wrapper)))))])
     wrapper))
 

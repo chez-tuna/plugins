@@ -83,18 +83,6 @@
     (test-user:settle)
     (check-equal? '(#f ("s-new" . "/review")) (list (assoc before (pi-chat:drafts)) (assoc "s-new" (pi-chat:drafts))))))
 
-(test "what is typed in a question's field stays when pi reloads, and pi-chat finds the chat's buffer again"
-  (test-pi:say! f (test-pi:ui-request "d6" "input" '("title" . "Why")))
-  (pi-chat-test:wait-for-elements "chat-field" 1)
-  (test-user:press! "C-c a d")
-  (test-user:type! "Because")
-  (reload-modules! '((pi)))
-  (let ([chat (car (pi:chats))])
-    (pi-chat-test:idle chat)
-    (test-runner:wait-until (lambda () (= 1 (length (pi-chat-test:elements "chat-field")))))
-    (check-equal? '("Because") (pi-chat-test:texts "chat-field"))
-    (check (eq? b (chat:buffer chat)))))
-
 (test "killing a chat's buffer ends Pi at once and ends the chat"
   (let* ([chat (car (pi:chats))] [process (pi:chat-process chat)])
     (buffers:kill! (chat:buffer chat))

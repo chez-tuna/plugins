@@ -49,20 +49,6 @@
     (check-equal? (list (list "Folder: " (dired-test:home-path "deep/inner/")) (list "Find file: " (dired-test:home-path "deep/inner/")))
       (reverse started))))
 
-(test "reloading the plugin keeps its listings, their marks and their mode, and its entry in files:folder-visitors comes back"
-  (dired-test:touch! "r/a.txt" "a\n")
-  (let ([r (dired:visit (dired-test:home-path "r"))])
-    (layout:switch-to-buffer r)
-    (dired-test:goto! "a.txt")
-    (test-user:press! "m")
-    (reload-modules! '((dired)))
-    (check-equal? (list #t '("  ." "  .." "* a.txt") dired:mode #f)
-      (list (eq? r (files:visit (dired-test:home-path "r"))) (dired-test:lines r) (modes:major-mode r) (buffers:with-buffer r (files:offer-save?))))
-    (dired-test:press-until-read! "g")
-    (check-equal? '("  ." "  .." "* a.txt") (dired-test:lines r))
-    (test-user:settle)
-    (check (pair? (dired-test:drawn "dired-entry")))))
-
 (define read-listings '())
 
 (define (note-read b) (set! read-listings (cons (buffers:name b) read-listings)))

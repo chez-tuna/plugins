@@ -137,14 +137,3 @@
       (lambda () (equal? "c0 > c1 > c2 > c3 > c4 > c5 > c6 > c7 > c8 > c9 > c10 > c11" (crumbs))))
     (layout:switch-to-buffer cart)))
 
-(test "unloading breadcrumb takes its segment away, and the outline is read no longer"
-  (go! 3 4)
-  (crumbs)
-  (unload-owner! (module-owner '(breadcrumb)))
-  (check-equal? #f (member "breadcrumb:path" (status-line-test:segment-names (view))))
-  (buffers:replace! cart (editing:line-position cart 1) (editing:line-position cart 1) "x")
-  (idle-pass!)
-  (let ([asked (outline-test/toy:asked cart)])
-    (buffers:replace! cart (editing:line-position cart 1) (editing:line-position cart 1) "y")
-    (idle-pass!)
-    (check-equal? asked (outline-test/toy:asked cart))))

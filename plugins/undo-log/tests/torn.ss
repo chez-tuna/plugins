@@ -51,17 +51,3 @@
     (let-values ([(records torn?) (read-log cut)]) (check torn?))
     (delete-file cut)))
 
-(test "a visit of a log a crash cut short attaches what the whole records hold, and writes the log again whole"
-  (let ([before (list (text t) (undo-log-test/edits:tree t))] [file (undo-log-test/logs:log-of t-path)])
-    (in-t undo-log-test/edits:insert 1 "lost")
-    (undo-log-test/logs:logged-kinds t-path 13)
-    (let ([size (call-with-port (open-file-input-port file) port-length)])
-      (call-with-port (open-file-output-port file (file-options no-fail no-truncate))
-        (lambda (p) (truncate-port p (- size 3)))))
-    (reload-modules! '((buffers)))
-    (test-runner:wait-until (lambda () (= (length (files:buffers)) 1)))
-    (set! t (files:visit t-path))
-    (check-equal? (list "art\nq\"uote\\λ ü!" #f before) (list (text t) (buffers:modified? t) (list (text t) (undo-log-test/edits:tree t))))
-    (test-runner:wait-until (lambda () (let-values ([(records torn?) (read-log file)]) (not torn?))))
-    (let-values ([(records torn?) (read-log file)])
-      (check-equal? '(undo-history group group group group saved saved at) (map car records)))))

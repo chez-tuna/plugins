@@ -40,7 +40,7 @@
       (web:close-client! b))))
 
 (test "a screen is received as given, with its title, as the opener, unless its bytes and title equal the last ones"
-  (let* ([o (make-owner '(code-pages opener))]
+  (let* ([o '(code-pages opener)]
          [c (call-as-owner o
               (lambda ()
                 (web:open-client
@@ -59,7 +59,7 @@
                     (map (lambda (e) (list (car e) (caddr e))) received))
       (check (eq? one (cadr (car received))))
       (check (eq? two (cadr (caddr received)))))
-    (unload-owner! o)))
+    (web:close-client! c)))
 
 (test "web:wait-for-applied returns at once for a code page, which applies a screen as it receives it"
   (let ([c (open-noting 'a)])
@@ -165,11 +165,6 @@
     (web:call-page! c "after" 1)
     (web:send-screen! c (haml (:p "after")) "After")
     (check-equal? '() (taken!))))
-
-(test "a code page's client closes when the owner that opened it unloads"
-  (let* ([o (make-owner '(code-pages unloading))] [c (call-as-owner o (lambda () (open-noting 'a)))])
-    (unload-owner! o)
-    (check (not (memq c (web:clients))))))
 
 (test "web:post-input! runs items through web:input-handlers in order, with the client current"
   (let ([c (open-noting 'a)])
@@ -292,15 +287,6 @@
       (lambda ()
         (stop-task (asker))
         (test-runner:wait-until (lambda () (eq? 'done (task-state (asker)))))))))
-
-(test "a command whose owner unloads while it asks its page holds its client's later items no longer"
-  (let-values ([(c set-ask! asker) (open-asking)])
-    (let ([o (make-owner '(code-pages asking))])
-      (set-ask! (lambda (client) (call-as-owner o (lambda () (web:ask-page client "size" 1)))))
-      (asked-and-left! c
-        (lambda ()
-          (check-equal? '(#t)
-            (map unloaded? (test-runner:reports-during (lambda () (unload-owner! o) (test-runner:wait-for-batch))))))))))
 
 ;; The spinning item holds the main thread, so the quit comes from a
 ;; thread of its own, as a page's would; a second quit, should the first

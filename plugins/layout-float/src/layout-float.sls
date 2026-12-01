@@ -79,8 +79,6 @@
 
 (import %internals)
 
-;; Read while the plugin is live and kept: from the first step of its
-;; unload its kind is out of effect, and the unload still finds its popups.
 (define %kind
   (let ([name #f])
     (lambda ()
@@ -88,18 +86,6 @@
           (begin
             (set! name (buffers:kind-name (buffers:constructor-kind container)))
             name)))))
-
-;; Each module that shows popups has an entry of the numbers of their
-;; views, so that they go when it unloads; a number outlives a view
-;; dropped meanwhile. A module that does not import this one may unload
-;; after this one, when this one's definitions raise; so this one, as it
-;; unloads, removes every popup and sets each entry's numbers to #f, and
-;; the entry's unload action then does nothing.
-(define %made '())
-
-(define (%forget-made! v)
-  (let ([id (views:id v)])
-    (for-each (lambda (e) (set-cdr! e (remv id (cdr e)))) %made)))
 
 (define (%size? v)
   (or (and (real? v) (exact? v) (< 0 v) (<= v 1))
@@ -229,27 +215,6 @@
     (buffers:replace! layout:popups-buffer (document:node-start atom) end
       (apply document:from-datum (append later (list d))))))
 
-(define (%remove-popups!)
-  (let ([c (%popups-container)])
-    (when c
-      (for-each %remove-anchor-of! (parts c))
-      (buffers:replace! layout:popups-buffer (document:node-start c) (document:node-end c) ""))))
-
-(define (%unmade! e)
-  (set! %made (remq e %made))
-  (for-each (lambda (id) (let ([a (%popup-atom-of id)]) (when a (%remove-popup! a)))) (cdr e)))
-
-;; Called before the popup is added, and the unload action is registered
-;; before its entry is kept, so a cancel between any two steps leaves at
-;; worst a number or an action with nothing to remove.
-(define (%note-made! v)
-  (let ([e (or (assoc (current-owner) %made)
-               (let ([e (list (current-owner))])
-                 (on-unload (lambda () (when (cdr e) (%unmade! e))))
-                 (set! %made (cons e %made))
-                 e))])
-    (set-cdr! e (cons (views:id v) (cdr e)))))
-
 (define (%check-extent who v)
   (unless (%extent? v)
     (assertion-violation who "not a fraction, (columns n), (lines n) or content" v)))
@@ -277,7 +242,7 @@
                                (cons 'width width) (cons 'height height) '(locked . #t))])
             (if atom
                 (%replace-popup! atom d)
-                (begin (%note-made! v) (%add-popup! d)))
+                (%add-popup! d))
             v)))))
 
 (define (close! view)
@@ -286,7 +251,6 @@
   (let ([atom (%popup-atom view)])
     (unless atom
       (assertion-violation 'layout-float:close! "not a popup" view))
-    (%forget-made! view)
     (%remove-popup! atom)
     (void)))
 
@@ -299,7 +263,6 @@
      (%check-extent 'layout-float:display-palette height)
      (or (%popup-of b #f)
          (let ([v (views:make b)])
-           (%note-made! v)
            (%add-popup! (view-datum v '(place box 1/2 1/5) '(width . 3/5) (cons 'height height) '(locked . #t)))
            v))]))
 
@@ -310,14 +273,12 @@
            (not (and a (%shown? (views:anchor-view a))))))))
 
 ;; A popup goes once its anchor goes, or the anchor's view leaves the
-;; layout and the popups, whatever edit or reload did it, not only after
+;; layout and the popups, whatever edit did it, not only after
 ;; commands. Removing one may leave another anchored in it.
 (define (%sweep)
   (let loop ()
     (let* ([c (%popups-container)] [orphan (and c (find %orphan? (parts c)))])
       (when orphan
-        (let ([v (views:find (document:node-attribute orphan 'view))])
-          (when v (%forget-made! v)))
         (%remove-popup! orphan)
         (loop)))))
 
@@ -405,11 +366,6 @@
   "Wraps the selected part in a float container, as its base."
   (layout:wrap! (lambda (parts) (apply container '() parts))))
 
-(on-unload
-  (lambda ()
-    (for-each (lambda (e) (set-cdr! e #f)) %made)
-    (set! %made '())
-    (%remove-popups!)))
 (keys:bind! keys:global "s-v" toggle)
 (keys:bind! layout:part-mode-keymap "w f" wrap-in-float)
 (keys:bind! keymap "s-V" cycle)

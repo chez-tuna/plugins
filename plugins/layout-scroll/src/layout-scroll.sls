@@ -11,7 +11,7 @@
 
 (module %internals
   (parts strip-node? holding-strip child-holding position-of size-of fraction-of size-length row? item-id datum-of replace-node! with-size cross-direction
-   scroller-of strip-of-scroller forget-strips!)
+   scroller-of strip-of-scroller)
 
   (define (parts node)
     (let ([acc '()])
@@ -108,11 +108,7 @@
   (define (strip-of-scroller s)
     (let ([e (find (lambda (e) (eq? (cdr e) s)) (live-strips))])
       (and e (let ([n (document:enclosing (buffers:document layout:buffer) (buffers:anchor-position (car e)))])
-               (and n (fx= (fx+ (document:node-start n) 1) (buffers:anchor-position (car e))) n)))))
-
-  (define (forget-strips!)
-    (for-each (lambda (e) (views:drop-scroller! (cdr e))) strips)
-    (set! strips '())))
+               (and n (fx= (fx+ (document:node-start n) 1) (buffers:anchor-position (car e))) n))))))
 
 (import %internals)
 
@@ -481,4 +477,3 @@
 (keys:bind! handle-keymap "<double-mouse-1>" mouse-reset-size)
 (tables:set! web:stylesheets 'layout-scroll "layout-scroll/layout-scroll.css")
 (tables:set! web:scripts 'layout-scroll "layout-scroll/layout-scroll.js")
-(on-unload forget-strips!)

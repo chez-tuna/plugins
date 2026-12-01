@@ -21,10 +21,3 @@
 (test "the last file is shown, at the line +N before it names"
   (check-equal? '("b.txt" 2) (command-line-test:shown)))
 
-(test "a reload of files and of the plugin opens no argument again, so a file killed since stays closed"
-  (buffers:kill! (files:buffer-visiting (command-line-test:home-path "a.txt")))
-  (reload-modules! '((files)))
-  (reload-modules! '((command-line)))
-  (test-user:settle)
-  (check-equal? '("--odd.txt" "b.txt") (names))
-  (check-equal? '("b.txt" 2) (command-line-test:shown)))

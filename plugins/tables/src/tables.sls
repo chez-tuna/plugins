@@ -1,11 +1,10 @@
 #!tuna
 (import (owned))
 
-;; A table's entries live in owned's set of its full name, so they outlive
-;; a reload of the defining module or of tables. Each key's entry in effect
-;; is kept here, worked out at each change, so a read is one lookup; a key
-;; whose entry's owner has begun to unload is worked out again when read.
-;; Only the main thread changes a table and reads without the mutex; other
+;; A table's entries live in owned's set of its full name, so its
+;; definition evaluated again finds the entries made before. Each key's
+;; entry in effect is kept here, worked out at each change, so a read is one
+;; lookup. Only the main thread changes a table and reads without the mutex; other
 ;; threads take it, since a hashtable read while another thread adds to it
 ;; can see it half changed. A key's entry is kept in a box, so a change to
 ;; a key the hashtable holds is one write, which needs no mutex.
@@ -65,10 +64,9 @@
     (let ([keys (%key-table t key #f)])
       (and keys (hashtable-ref keys key #f))))
 
-  ;; A key whose entries a removal hides, or whose owners' unload took them,
-  ;; stays in its hashtable, holding #f, so it keeps its place in the order
-  ;; keys first took an entry, as a plugin's do across its reload; a key its
-  ;; owners took back themselves goes, so keys made for a moment, such as a
+  ;; A key whose entries a removal hides stays in its hashtable, holding
+  ;; #f, so it keeps its place in the order keys first took an entry; a key
+  ;; its owners took back themselves goes, so keys made for a moment, such as a
   ;; highlight's span source, do not pile up. The order is a list of each
   ;; key and its box, so a walk over the entries looks up no key.
   (define (%refresh-key! t key)
@@ -98,11 +96,7 @@
       (for-each (lambda (key+cell) (%refresh-key-keeping! t (car key+cell) #t)) order))
     (for-each (lambda (e) (%refresh-key! t (owned:entry-key e))) (owned:entries (%table-set t))))
 
-  (define (%cell-entry t key cell)
-    (let ([e (unbox cell)])
-      (if (and e (not (owner-live? (car e))) (%on-main-thread?))
-          (begin (%refresh-key! t key) (unbox cell))
-          e)))
+  (define (%cell-entry t key cell) (unbox cell))
 
   (define (%entry t key)
     (let ([cell (if (%on-main-thread?) (%cell t key) (with-mutex (%table-mutex t) (%cell t key)))])
@@ -118,14 +112,14 @@
                   (hashtable-set! %tables symbol t)
                   t))])
     (%table-doc-set! t doc)
-    (%table-set-set! t (owned:make symbol (lambda () (%refresh-all! t))))
+    (%table-set-set! t (owned:make symbol))
     (%refresh-all! t)
     t))
 
 (define-syntax define-table
   (syntax-rules ()
     [(_ id) (define-table id #f)]
-    [(_ id doc) (define-public id (%define-table (owner-name (current-owner)) 'id doc))]))
+    [(_ id doc) (define-public id (%define-table (current-owner) 'id doc))]))
 
 (define set!
   (case-lambda

@@ -15,17 +15,15 @@
 
 (hooks:define-hook recorded "Called with a metric, its labels, the value and the time after each point is kept.")
 
-;; A metric keeps its identity when its module reloads, so a view that
-;; holds it goes on; its history goes with the module's unload.
 (define-record-type (%metric %make-metric metric?)
   (nongenerative)
   (sealed #t)
   (fields module name (mutable unit) (mutable label-names) (mutable levels) (mutable source) (mutable documentation)
-          (mutable definer) series (mutable next) (mutable dropping?))
+          series (mutable next) (mutable dropping?))
   (protocol
     (lambda (new)
       (lambda (module name)
-        (new module name #f '() #f #f #f #f (make-hashtable equal-hash equal?) 0 #f)))))
+        (new module name #f '() #f #f #f (make-hashtable equal-hash equal?) 0 #f)))))
 
 (define-record-type (%series %make-series %series?)
   (nongenerative)
@@ -47,9 +45,6 @@
 
 (define (%check-metric who m)
   (unless (metric? m) (assertion-violation who "not a metric" m)))
-
-(define (%check-live who m)
-  (unless (%metric-definer m) (assertion-violation who "the metric's module is unloaded" m)))
 
 (define (%check-labels who m labels)
   (unless (and (list? labels) (= (length labels) (length (%metric-label-names m))) (plain-data:plain-data? labels))
@@ -73,7 +68,6 @@
     (%metric-levels-set! m levels)
     (%metric-source-set! m source)
     (%metric-documentation-set! m documentation)
-    (%metric-definer-set! m (current-owner))
     (%metric-dropping?-set! m #f)
     (unless (memq m %order) (set! %order (append %order (list m))))
     m))
@@ -117,7 +111,7 @@
                                         [#f #'#f]
                                         [c (syntax-violation 'metrics:define-metric "expected (documentation string)" x #'c)])])
            #'(define-public id
-               (%define-metric (owner-name (current-owner)) 'id unit labels levels source documentation))))]
+               (%define-metric (current-owner) 'id unit labels levels source documentation))))]
       [(_ . rest) (syntax-violation 'metrics:define-metric "expected (metrics:define-metric id clause ...)" x)])))
 
 ;; The retention is read when a series is made, so a setting made after
@@ -169,7 +163,6 @@
     [(m labels value time)
      (%check-main-thread 'metrics:record!)
      (%check-metric 'metrics:record! m)
-     (%check-live 'metrics:record! m)
      (%check-labels 'metrics:record! m labels)
      (unless (and (real? value) (finite? value)) (assertion-violation 'metrics:record! "not a finite value" value))
      (unless (and (real? time) (finite? time)) (assertion-violation 'metrics:record! "not a finite time" time))
@@ -251,19 +244,9 @@
 
 (define (documentation m) (%check-metric 'metrics:documentation m) (%metric-documentation m))
 
-(define (all) (filter %metric-definer %order))
+(define (all) %order)
 
 (hooks:add! sampler:sampled %after-reading)
-
-(advice-add! owner-unloading
-  (lambda (next owner)
-    (next owner)
-    (for-each
-      (lambda (m)
-        (when (eq? (%metric-definer m) owner)
-          (%metric-definer-set! m #f)
-          (hashtable-clear! (%metric-series m))))
-      %order)))
 
 (record-writer (record-type-descriptor %metric)
   (lambda (m p wr) (fprintf p "#<metric ~s ~a>" (%metric-module m) (%metric-name m))))

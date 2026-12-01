@@ -20,17 +20,17 @@
     (let ([parts (split-on-dash (processes:id shell))])
       (check-equal? 3 (length parts))
       (check (for-all string->number parts)))
-    (check-equal? shell (processes:find (processes:id shell)))
-    (check-equal? #f (processes:find "1763367298-41822-4"))
     (processes:stop! shell)))
 
-(test "a module follows a user process from an offset: the output from there still in the log, then new output, the end and the exit status"
+(test "a module follows a user process: the output still in the log, then new output, the end and the exit status"
   (let* ([r (processes-test/recorder:make)]
          [shell (processes:start-for-user "sh" '("-c" "printf 'a\\nb\\n'; read line; printf 'c\\n'"))])
     (test-runner:wait-until (lambda () (= (processes:output-end shell) 4)))
-    (check-equal? 2 (processes:attach! shell 2 (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r)))
+    (processes:attach! shell (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
     (processes:send! shell "\n")
-    (check-equal? '((output "b\nc\n" 6) (eof 6) (exit 0)) (processes-test/recorder:wait-for-exit r))
+    (let ([events (processes-test/recorder:wait-for-exit r)])
+      (check-equal? "a\nb\nc\n" (apply string-append (map cadr (filter (lambda (e) (eq? (car e) 'output)) events))))
+      (check-equal? '((eof 6) (exit 0)) (list-tail events (- (length events) 2))))
     (check (not (memq shell (processes:all))))))
 
 (test "an ended user process stays in processes:all until an attachment's on-exit has run"
@@ -38,17 +38,17 @@
     (test-runner:wait-until (lambda () (and (processes:status later) (= (processes:output-end later) 5))))
     (check-equal? 0 (processes:status later))
     (check (memq later (processes:all)))
-    (check-equal? 5 (processes:attach! later (processes:output-end later) (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r)))
-    (check-equal? '((eof 5) (exit 0)) (processes-test/recorder:wait-for-exit r))
+    (processes:attach! later (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
+    (check-equal? '((output "done\n" 5) (eof 5) (exit 0)) (processes-test/recorder:wait-for-exit r))
     (check (not (memq later (processes:all))))))
 
 (test "attaching again from the same module replaces its attachment"
   (let* ([first-calls '()] [r (processes-test/recorder:make)]
          [talker (processes:start-for-user "sh" '("-c" "read line; echo \"$line\""))])
-    (processes:attach! talker 0
+    (processes:attach! talker
       (lambda (bytes end) (set! first-calls (cons 'output first-calls)))
       (lambda (status) (set! first-calls (cons 'exit first-calls))))
-    (check-equal? 0 (processes:attach! talker 0 (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r)))
+    (processes:attach! talker (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
     (processes:send! talker "hello\n")
     (check-equal? '((output "hello\n" 6) (eof 6) (exit 0)) (processes-test/recorder:wait-for-exit r))
     (check-equal? '() first-calls)))
@@ -69,13 +69,13 @@
         (test-runner:wait-until (lambda () status))
         (list taken ended status)))))
 
-(test "a user process nobody follows drops its oldest output by default, and attaching from an offset the log no longer holds starts at the oldest kept"
+(test "a user process nobody follows drops its oldest output by default, and attaching starts at the oldest kept"
   (processes-test/setting:with processes:log-size 1000
     (lambda ()
       (let ([flood (processes:start-for-user "head" '("-c" "200000" "/dev/zero"))])
         (test-runner:wait-until (lambda () (= (processes:output-end flood) 200000)))
         (let-values ([(on-output on-exit result) (counting)])
-          (check-equal? 199000 (processes:attach! flood 0 on-output on-exit))
+          (processes:attach! flood on-output on-exit)
           (check-equal? '(1000 200000 0) (result)))))))
 
 (test "with full-log pause a user process stops reading once its log is full, so it waits and nothing it writes is lost"
@@ -88,19 +88,16 @@
         (check-equal? 1000 (processes:output-end held))
         (check-equal? #f (processes:status held))
         (let-values ([(on-output on-exit result) (counting)])
-          (check-equal? 0 (processes:attach! held 0 on-output on-exit))
+          (processes:attach! held on-output on-exit)
           (check-equal? '(200000 200000 0) (result)))))))
 
-(test "processes:attach! and processes:find check their arguments"
+(test "processes:attach! checks its arguments"
   (let ([held (processes:start-for-user "sleep" '("5"))])
     (test-runner:wait-until (lambda () (processes:pid held)))
     (check-equal? '(processes:attach! "not a user process")
-      (violation (lambda () (processes:attach! (processes:start "true" '() ignore-output) 0 ignore-output))))
-    (check-equal? '(processes:attach! "past the output read so far")
-      (violation (lambda () (processes:attach! held 300000 ignore-output))))
-    (check-equal? '(processes:attach! "not an output offset") (violation (lambda () (processes:attach! held -1 ignore-output))))
-    (check-equal? '(processes:attach! "not a process") (violation (lambda () (processes:attach! 'held 0 ignore-output))))
-    (check-equal? '(processes:find "not a string") (violation (lambda () (processes:find 'id))))
+      (violation (lambda () (processes:attach! (processes:start "true" '() ignore-output) ignore-output))))
+    (check-equal? '(processes:attach! "not a process") (violation (lambda () (processes:attach! 'held ignore-output))))
+    (check-equal? '(processes:attach! "not a procedure") (violation (lambda () (processes:attach! held 'output))))
     (processes:stop! held)))
 
 (test "a user process asks before a quit ends it unless told not to, as Emacs's process-query-on-exit-flag; an own process does not"

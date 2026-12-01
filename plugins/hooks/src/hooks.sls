@@ -1,10 +1,11 @@
 #!tuna
 (import (scopes) (owned))
 
-;; A hook's global entries live in owned's set of its full name, so they
-;; outlive a reload of the defining module or of hooks. Entries run in order
-;; of depth, then owner rank, then the order each owner added them; the
-;; order in effect is worked out at each change, so a call reads one field.
+;; A hook's global entries live in owned's set of its full name, so its
+;; definition evaluated again, from init.ss or the REPL, finds the entries
+;; made before. Entries run in order of depth, then owner rank, then the
+;; order each owner added them; the order in effect is worked out at each
+;; change, so a call reads one field.
 (define-record-type (%hook %make-hook %hook?)
   (nongenerative)
   (sealed #t)
@@ -29,10 +30,8 @@
       (lambda (owner procedure depth)
         (new owner procedure depth #f)))))
 
-;; Local entries are kept in the scopes, which outlive a reload of this
-;; module, so the record type stays the same while its shape does.
 (define-record-type (%local %make-local %local?)
-  (nongenerative hooks:local/owner/procedure/depth/removal?/sequence)
+  (nongenerative)
   (sealed #t)
   (fields owner procedure depth removal? sequence))
 
@@ -46,7 +45,7 @@
 
 ;; In a module, so Chez may inline these calls, as it never does a call of
 ;; a changeable procedure: a call of a hook makes several.
-(module %internals (%runner-of %refresh! %changed! %hook-of %entries-now %run %note-definer! %unloaded-definition?)
+(module %internals (%runner-of %refresh! %changed! %hook-of %entries-now %run)
   (define (%runner-of e)
     (or (%entry-runner e)
         (let ([runner (%runner (%entry-owner e) (%entry-procedure e))])
@@ -120,7 +119,6 @@
     (let loop ([items (reverse (list-sort %local<? items))] [kept '()])
       (cond
         [(null? items) (list-sort %depth<? kept)]
-        [(not (owner-live? (%local-owner (car items)))) (loop (cdr items) kept)]
         [(%local-removal? (car items))
          (let ([p (%local-procedure (car items))])
            (loop (remp (lambda (i) (eq? (%local-procedure i) p)) (cdr items)) kept))]
@@ -139,44 +137,9 @@
             (if (null? local) global (merge %depth<? global local)))
           global)))
 
-  ;; The kernel offers no test of a changeable procedure, its readers
-  ;; refusing any other value, and names no definer once that instance has
-  ;; unloaded. So each entry procedure's definer is kept from when it was
-  ;; loaded, and #f for a procedure that is not changeable; one first seen
-  ;; with no loaded definer is taken for a definition whose module is gone.
-  ;; hooks:entries may be called on any thread, and a key lookup asks for
-  ;; each entry; only the main thread adds to the table, so it alone reads
-  ;; it without the mutex.
-  (define %definers (make-weak-eq-hashtable))
-  (define %definers-mutex (make-mutex))
-
-  (define (%note-definer! p)
-    (let* ([main? (eqv? (get-thread-id) %main-thread)]
-           [known (if main?
-                      (hashtable-ref %definers p 'unknown)
-                      (with-mutex %definers-mutex (hashtable-ref %definers p 'unknown)))])
-      (if (eq? known 'unknown)
-          (let* ([changes (guard (c [(assertion-violation? c) 'none]) (definition-changes p))]
-                 [definer (cond
-                            [(eq? changes 'none) #f]
-                            [(find (lambda (change) (eq? (cadr change) 'define)) changes) => car]
-                            [else 'unknown])])
-            (when (and main? (not (eq? definer 'unknown)))
-              (with-mutex %definers-mutex (hashtable-set! %definers p definer)))
-            definer)
-          known)))
-
-  ;; A definition its loaded module no longer defines does not count: a
-  ;; call of it is a mistake to report.
-  (define (%unloaded-definition? p)
-    (let ([o (%note-definer! p)])
-      (or (eq? o 'unknown)
-          (and o (not (owner-live? o)) (not (module-owner (owner-name o)))))))
-
   ;; One escape and one handler per call, not per entry. A raise is reported
   ;; where it happens and the next entry runs; a cancel meant for the task
-  ;; goes on to end it; an entry whose owner's unload began, before or while
-  ;; it runs, is skipped. Entries run in the caller's mask state.
+  ;; goes on to end it. Entries run in the caller's mask state.
   (define (%run h invoke)
     (let ([entries (%entries-now h)])
       (unless (null? entries)
@@ -190,25 +153,15 @@
                                   (cond
                                     [(cancelled? c) (raise-continuable c)]
                                     [(and (warning? c) (not (serious-condition? c))) (report c)]
-                                    [else
-                                     ;; An entry whose owner, or whose procedure's module, is
-                                     ;; gone is skipped quietly. An entry that calls a module
-                                     ;; that is gone, or a definition its loaded module no
-                                     ;; longer defines, is a mistake to report.
-                                     (unless (and (unloaded? c)
-                                                  (or (eq? (unloaded-owner c) (%entry-owner (car at)))
-                                                      (%unloaded-definition? (%entry-procedure (car at)))))
-                                       (report c))
-                                     (k (cdr at))]))
+                                    [else (report c) (k (cdr at))]))
                                 (lambda ()
                                   (let loop ([es entries])
                                     (unless (null? es)
                                       (let ([e (car es)])
                                         (set! at es)
-                                        (cond
-                                          [(not (owner-live? (%entry-owner e)))]
-                                          [(eq? (%entry-owner e) caller) (invoke (%entry-procedure e))]
-                                          [else (call-as-owner (%entry-owner e) (lambda () (invoke (%entry-procedure e))))])
+                                        (if (eq? (%entry-owner e) caller)
+                                            (invoke (%entry-procedure e))
+                                            (call-as-owner (%entry-owner e) (lambda () (invoke (%entry-procedure e)))))
                                         (loop (cdr es)))))
                                   '())))))])
               (unless (null? rest) (run rest)))))))))
@@ -220,7 +173,7 @@
     (assertion-violation 'hooks:define-hook "not a documentation string" doc))
   (let* ([symbol (%full-symbol module name)]
          [h (or (hashtable-ref %hooks symbol #f)
-                (letrec ([h (%make-hook symbol doc (owned:make symbol (lambda () (%refresh! h))))])
+                (let ([h (%make-hook symbol doc (owned:make symbol))])
                   (hashtable-set! %hooks symbol h)
                   h))])
     (%hook-doc-set! h doc)
@@ -243,8 +196,8 @@
       [(k id doc)
        (identifier? #'id)
        #'(begin
-           (define-public id (%define-hook (owner-name (current-owner)) 'id doc))
-           (define-values () (begin (%register! id (owner-name (current-owner)) 'id) (values))))])))
+           (define-public id (%define-hook (current-owner) 'id doc))
+           (define-values () (begin (%register! id (current-owner) 'id) (values))))])))
 
 (define (hook? v) (and (procedure? v) (hashtable-ref %by-procedure v #f) #t))
 
@@ -258,7 +211,6 @@
     [(h proc depth)
      (let ([st (%hook-of 'hooks:add! h)])
        (%check-entry 'hooks:add! proc depth)
-       (%note-definer! proc)
        (call-with-cancellation-masked
          (lambda (restore)
            (owned:add! (%hook-set st) proc depth)
@@ -281,7 +233,7 @@
   (unless (eqv? (get-thread-id) %main-thread)
     (assertion-violation who "only the main thread makes changes"))
   (let* ([st (%hook-of who h)] [s (%current-scope who)] [o (current-owner)])
-    (unless (and o (owner-live? o)) (assertion-violation who "this code acts for no live owner" o))
+    (unless o (assertion-violation who "this code acts for no owner" o))
     (call-with-cancellation-masked
       (lambda (restore)
         (%hook-localized?-set! st #t)
@@ -296,35 +248,14 @@
     [(h proc) (add-local! h proc 0)]
     [(h proc depth)
      (%check-entry 'hooks:add-local! proc depth)
-     (%note-definer! proc)
      (%put-local! 'hooks:add-local! h proc depth #f)]))
 
 (define (remove-local! h proc)
   (unless (procedure? proc) (assertion-violation 'hooks:remove-local! "not a procedure" proc))
   (%put-local! 'hooks:remove-local! h proc 0 #t))
 
-;; An entry whose owner has begun to unload is out of effect, whether or
-;; not owned has dropped it yet; so is one whose procedure's module is
-;; gone, which a call of the hook skips.
 (define (entries h)
-  (map %runner-of
-       (filter (lambda (e) (and (owner-live? (%entry-owner e)) (not (%unloaded-definition? (%entry-procedure e)))))
-               (%entries-now (%hook-of 'hooks:entries h)))))
+  (map %runner-of (%entries-now (%hook-of 'hooks:entries h))))
 
 (define (documentation h)
   (%hook-doc (%hook-of 'hooks:documentation h)))
-
-;; Local entries are not in owned's sets, so they are dropped here, after
-;; the owner's own clean-up.
-(advice-add! owner-unloading
-  (lambda (next owner)
-    (next owner)
-    (vector-for-each
-      (lambda (h)
-        (when (%hook-localized? h)
-          (for-each
-            (lambda (s)
-              (scopes:set! s (%hook-key h)
-                (remp (lambda (i) (eq? (%local-owner i) owner)) (scopes:ref s (%hook-key h)))))
-            (scopes:holding (%hook-key h)))))
-      (hashtable-values %hooks))))

@@ -40,11 +40,6 @@
     (check (>= (length batches) 2))
     (check-equal? (apply append (map (lambda (b) (map (lambda (c) (cons b c)) (web:clients))) batches)) drawn)))
 
-(test "advice on drawing runs as its owner"
-  (let ([owners '()] [mine (current-owner)])
-    (with-screen-advice (lambda (screen client) (set! owners (cons (current-owner) owners)) (screen client)) test-user:settle)
-    (check (pair? owners))
-    (check (for-all (lambda (o) (eq? o mine)) owners))))
 
 (test "a draw that raises is reported once until a draw for that client succeeds, the client shows the condition, and the others are drawn"
   (let* ([fails (lambda (screen client) (if (eq? client desktop) (car '()) (screen client)))]

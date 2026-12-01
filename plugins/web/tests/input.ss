@@ -45,7 +45,7 @@
   (web-test/http:send! p '(("type" . "owner")))
   (check-equal? (list (current-owner)) (taken!))
   (web-test/http:send! p '(("type" . "module-owner")))
-  (check-equal? (module-owner '(web-test handlers)) (web-test/handlers:owner)))
+  (check-equal? '(web-test handlers) (web-test/handlers:owner)))
 
 (test "a handler that raises is reported as its module's, and the next item runs"
   (let ([reported (test-runner:reports-during

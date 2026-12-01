@@ -41,15 +41,14 @@
       (and (<= (due-earliest (car dues)) (due-latest (cadr dues))) (in-due-order? (cdr dues)))))
 
 (test "a timer runs its procedure once, in a task of its own, as the owner that made it, and then ends"
-  (let* ([o (make-owner '(timer maker))] [seen #f] [made #f])
+  (let* ([o '(timer maker)] [seen #f] [made #f])
     (wait-for-done
       (lambda (done)
         (set! made (call-as-owner o (lambda () (timers:run-after 0.01 (lambda () (set! seen (list (current-owner) (task? (current-task)))) (done))))))
         (check (timers:timer? made))
         (check-equal? (list made) (timers:live))))
     (check-equal? (list o #t) seen)
-    (test-runner:wait-until (lambda () (null? (timers:live))))
-    (unload-owner! o)))
+    (test-runner:wait-until (lambda () (null? (timers:live))))))
 
 (test "timers:procedure gives the procedure a timer runs"
   (let* ([ring (lambda () 'ring)] [t (timers:run-after 60 ring)])
@@ -145,25 +144,6 @@
     (check-equal? 2 runs)
     (timers:set-idle! #f)
     (check-raises assertion-violation? (timers:set-idle! 'yes))))
-
-(import (timers-test ticker))
-
-(test "unloading a module stops its timers, paused ones past their handlers, and reloading starts them afresh"
-  (test-runner:wait-until (lambda () (> (timers-test/ticker:count) 1)))
-  (let ([first (timers:live)])
-    (check-equal? 1 (length first))
-    (reload-modules! '((timers-test ticker)))
-    (check-equal? 1 (length (timers:live)))
-    (check (not (eq? (car first) (car (timers:live))))))
-  (let ([quit #f] [inside (box #f)])
-    (call-as-owner (module-owner '(timers-test ticker))
-      (lambda ()
-        (timers:run-after 0
-          (lambda () (guard (c [(cancelled? c) (set! quit #t)]) (set-box! inside #t) (timers:sleep 3600))))))
-    (test-runner:wait-until (lambda () (unbox inside)))
-    (unload-owner! (module-owner '(timers-test ticker)))
-    (check-equal? '() (timers:live))
-    (check-equal? #f quit)))
 
 (test "arguments are checked, and a timer is made and cancelled on any thread"
   (check-raises assertion-violation? (timers:run-after -1 void))

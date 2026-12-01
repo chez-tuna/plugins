@@ -117,10 +117,6 @@
                       (parameterize ([web:current-client client])
                         (views:call-with-view view (lambda () (completion:start-at-point minimum)))))))))))))))
 
-(define (%unload)
-  (when %timer (timers:cancel! %timer))
-  (for-each (lambda (l) (%ended (completion/rows:session (%shown-rows l)))) %popups))
-
 (keys:remap! completion:region-keymap editing:next-line completion:next)
 (keys:remap! completion:region-keymap editing:previous-line completion:previous)
 (keys:remap! completion:region-keymap editing:beginning-of-buffer completion:first)
@@ -134,4 +130,3 @@
 (hooks:add! completion:updated %updated)
 (hooks:add! completion:ended %ended)
 (hooks:add! commands:after-command %maybe-start)
-(on-unload %unload)

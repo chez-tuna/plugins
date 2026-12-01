@@ -969,10 +969,6 @@
   "Shows the answers in the prompt until the next key."
   (%answer 'replace:help (lambda (s) (%session-help?-set! s #t))))
 
-(define (%end-all!)
-  (vector-for-each %end-run! (hashtable-values %runs))
-  (vector-for-each (lambda (s) (%finish! s)) (hashtable-values %sessions)))
-
 (keys:bind! keys:global "M-%" query-replace)
 (keys:bind! keys:global "C-M-%" query-replace-regexp)
 (keys:bind! isearch:keymap "M-%" isearch-query-replace)
@@ -1012,4 +1008,3 @@
 (keys:bind! files-keymap "N" skip-file)
 (keys:bind! %paused-keymap "C-M-c" resume)
 (tables:set! web:stylesheets 'replace "replace/replace.css")
-(on-unload %end-all!)

@@ -110,22 +110,6 @@
           (keys:push-keymap! one checked-temporary (lambda (f c) #t) void prompt)))
       (list 'x '() '(("x" . #f)) (list 7)))))
 
-(test "a temporary keymap ends with the owner that pushed it, without running its on-exit then, and another owner's stays"
-  (tables:define-table own-temporary "own")
-  (let* ([one (test-user:client)] [exits '()] [count (lambda () (length (keys:active-keymaps one)))] [before (count)])
-    (load-module! '(keys-test pusher))
-    (check-equal? (+ before 1) (count))
-    (unload-owner! (module-owner '(keys-test pusher)))
-    (check-equal? before (count))
-    (load-module! '(keys-test pusher))
-    (let ([end-own (keys:push-keymap! one own-temporary (lambda (f c) #t) (lambda () (set! exits (cons 'own exits))))])
-      (check-equal? (+ before 2) (count))
-      (unload-owner! (module-owner '(keys-test pusher)))
-      (check-equal? (+ before 1) (count))
-      (check (memq own-temporary (keys:active-keymaps one)))
-      (check-equal? '() exits)
-      (end-own)
-      (check-equal? '(own) exits))))
 
 (test "a client that is gone takes its session with it, even when its temporary keymap's procedures hold it"
   (tables:define-table holding-temporary "holding")

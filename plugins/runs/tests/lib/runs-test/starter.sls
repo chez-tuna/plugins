@@ -11,5 +11,5 @@
 (define (users!)
   (call-as-owner %self
     (lambda ()
-      (runs:start-for-user "*users*" "echo users; until [ -e go ]; do sleep 0.05; done; echo later"
+      (runs:start "*users*" "echo users; until [ -e go ]; do sleep 0.05; done; echo later"
                            (processes:options [directory "~/"])))))

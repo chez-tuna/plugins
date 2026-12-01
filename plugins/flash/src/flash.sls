@@ -306,9 +306,7 @@
       (%jump-resume-set! j #f)
       (when (eq? (eq-hashtable-ref %jumps client #f) j)
         (eq-hashtable-delete! %jumps client))
-      ;; Flash's unload takes its sources back itself, and refuses a
-      ;; removal once it has begun.
-      (when (and (%jump-sources j) (owner-live? %self)) (%remove-sources! j))
+      (when (%jump-sources j) (%remove-sources! j))
       (let ([end-keymap (%jump-end-keymap j)]) (when end-keymap (end-keymap)))
       (when resume
         (if (eq? outcome %cancelled)
@@ -382,8 +380,6 @@
         (unless (memq (task-state (%jump-task j)) '(paused woken))
           (%end! j #f))))))
 
-;; The jump runs as flash, so its keymap and marks are flash's and go
-;; when flash unloads, and its task is then inside flash's code.
 (define (%start who query given)
   (let ([client (web:current-client)])
     (unless client

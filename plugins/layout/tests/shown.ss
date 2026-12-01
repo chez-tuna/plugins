@@ -151,7 +151,4 @@
     (check-equal? "b2" (selected))
     (check-equal? '("b2") (remove "echo" (shown)))))
 
-;; The kinds above go when this file unloads, before the echo area
-;; removes its part at exit, and an edit of the layout refuses a part of
-;; a kind no longer loaded, so the layout is left without them.
 (layout-test/focus:reset! (atom (view-named "a")))

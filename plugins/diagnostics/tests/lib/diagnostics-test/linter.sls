@@ -1,5 +1,4 @@
 #!tuna
-;; Its own module, so unloading it can be tested.
 (import (buffers) (document) (diagnostics) (hooks))
 
 (define (check b)

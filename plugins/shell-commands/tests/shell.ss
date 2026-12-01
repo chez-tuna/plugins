@@ -60,7 +60,7 @@
                   (list (shell-commands-test:text notes) (map views:cursor-point (views:cursors v)) (map views:cursor-mark (views:cursors v))))))
 
 (test "with a prefix argument a buffer that refuses text at a cursor is found first, so the program never runs"
-  (let ([ended-run (runs:start-for-user "*ended*" "true")])
+  (let ([ended-run (runs:start "*ended*" "true")])
     (shell-commands-test:ended ended-run)
     (layout:switch-to-buffer ended-run)
     (check-equal? '((shell-commands:shell-command "*ended* is read-only"))

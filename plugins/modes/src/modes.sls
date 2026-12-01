@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (views) (keys) (commands) (ask) (hooks) (options) (tables) (saved) (plugins))
+(import (buffers) (views) (keys) (commands) (ask) (hooks) (options) (tables) (plugins))
 
 (tables:define-table hooks
   "Maps each major mode to its hook. A major mode is defined while it has an entry here.")
@@ -34,20 +34,9 @@
 (hooks:define-hook fundamental-hook
   "Called in each buffer whose major mode becomes modes:fundamental.")
 
-(define (%saved-modes? v)
-  (or (null? v)
-      (and (pair? v) (fixnum? (car v)) (list? (cdr v))
-           (for-all (lambda (entry) (and (pair? entry) (string? (car entry)) (symbol? (cdr entry))))
-                    (cdr v)))))
-
-;; Unload actions also run at exit, so the process id tells a reload, which
-;; finds its buffers' modes again by name, from a restart, which starts
-;; with none.
-(saved:define-saved %saved-modes '() %saved-modes?)
-
 (module %internals
   (check-main-thread check-live-buffer define-major-mode! define-minor-mode! buffer-modes ancestry-of
-   minor-modes-on view-keymaps module-part save-modes! restore-modes!)
+   minor-modes-on view-keymaps module-part)
 
   (define main-thread (get-thread-id))
 
@@ -62,7 +51,7 @@
   (define buffer-modes (make-weak-eq-hashtable))
 
   (define (exported-symbol id)
-    (let ([owner (owner-name (current-owner))])
+    (let ([owner (current-owner)])
       (if (member owner '((init) (repl)))
           id
           (string->symbol
@@ -184,25 +173,7 @@
         (cond
           [(fx< i 0) s]
           [(char=? (string-ref s i) #\:) (substring s 0 i)]
-          [else (loop (fx- i 1))]))))
-
-  (define (save-modes!)
-    (saved:set! %saved-modes
-      (cons (get-process-id)
-            (fold-right
-              (lambda (b acc)
-                (let ([mode (eq-hashtable-ref buffer-modes b #f)])
-                  (if mode (cons (cons (buffers:name b) mode) acc) acc)))
-              '() (buffers:all)))))
-
-  (define (restore-modes!)
-    (let ([saved (%saved-modes)])
-      (when (and (pair? saved) (eqv? (car saved) (get-process-id)))
-        (for-each
-          (lambda (entry)
-            (let ([b (buffers:find (car entry))])
-              (when b (eq-hashtable-set! buffer-modes b (cdr entry)))))
-          (cdr saved))))))
+          [else (loop (fx- i 1))])))))
 
 (import %internals)
 
@@ -485,10 +456,9 @@
         (unless spoke? (ask:message (%toggle-message mode buffer on?))))
       (buffers:with-buffer buffer (options:set-local! mode on?))))
 
-;; Loading a module takes back its local values in every scope, so the
-;; hooks run again where a mode was set, and a new plugin's hook entries
-;; reach buffers already open. The configuration, read again whenever a
-;; plugin it imports reloads, is no module, so its reading counts too.
+;; The hooks run again where a mode was set when a module loads, so a new
+;; plugin's hook entries reach buffers already open. The configuration is
+;; no module, so its reading counts too.
 (define (%run-hooks-after-load loaded name)
   (loaded name)
   (%run-mode-hooks-again!))
@@ -505,7 +475,6 @@
           (run-mode-hooks b))))
     (buffers:all)))
 
-(restore-modes!)
 (keys:bind! special-keymap "g" buffers:revert-buffer)
 (keys:bind! special-keymap "SPC" views:scroll-up)
 (keys:bind! special-keymap "S-SPC" views:scroll-down)
@@ -516,4 +485,3 @@
 (hooks:add! keys:find-keymaps active-keymaps 50)
 (advice-add! module-loaded %run-hooks-after-load)
 (advice-add! plugins:configuration-loaded %run-hooks-after-configuration)
-(on-unload save-modes!)

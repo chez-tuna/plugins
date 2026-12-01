@@ -49,31 +49,6 @@
     (check-equal? 5000 (length (completion-test/sessions:texts s)))
     (quit! r)))
 
-(test "reloading completion during a read quits the read and drops its list, and a read after it works"
-  (let ([r (minibuffer-test/reading:start! (lambda () (completion:read "Item: " (list (completion:source (candidates items))) #f)))])
-    (test-user:type! "5")
-    (check-equal? 1 (length (completions-buffers)))
-    (reload-modules! '((completion)))
-    (test-user:settle)
-    (check-raises cancelled? (minibuffer-test/reading:result r))
-    (check-equal? #f (minibuffer:current-prompt))
-    (check-equal? '() (completions-buffers)))
-  (let ([r (minibuffer-test/reading:start! (lambda () (completion:read "Item: " (list (completion:source (candidates (vector "a" "b")))) #f)))])
-    (test-user:press! "RET")
-    (check-equal? "a" (minibuffer-test/reading:result r))))
-
-(test "unloading completion-list during a read takes its list away and leaves the read going; loading it again gives its keys back"
-  (let ([r (minibuffer-test/reading:start! (lambda () (completion:read "Item: " (list (completion:source (candidates (vector "a" "b")))) #f)))])
-    (check-equal? 1 (length (test-user:elements (test-user:screen) "completion-list")))
-    (unload-owner! (module-owner '(completion-list)))
-    (test-user:settle)
-    (check-equal? '() (test-user:elements (test-user:screen) "completion-list"))
-    (check-equal? '() (completions-buffers))
-    (check-equal? 'waiting (minibuffer-test/reading:result r))
-    (load-module! '(completion-list))
-    (test-user:press! "C-n RET")
-    (check-equal? "b" (minibuffer-test/reading:result r))))
-
 (test "a storm of quits while reads over a job start, match and end leaves no session, prompt or list behind"
   (let* ([stop #f]
          [askers (map (lambda (i)

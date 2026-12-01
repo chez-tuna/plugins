@@ -349,8 +349,8 @@
   (define initial-wanted (make-wanted 100 20000 100 20000 2000))
 
   ;; Placement numbers start at a random base, so a page that applied a
-  ;; number before this module reloaded never takes a new placement for
-  ;; one it has applied.
+  ;; number before Tuna restarted never takes a new placement for one it
+  ;; has applied.
   (define last-placement
     (call-with-port (open-file-input-port "/dev/urandom")
       (lambda (p) (bytevector-uint-ref (get-bytevector-n p 6) 0 (endianness little) 6))))
@@ -369,8 +369,8 @@
         last-placement)))
 
   ;; Anchors are numbered from the placements' random base, so a number
-  ;; kept in another plugin's data from before this module reloaded never
-  ;; names an anchor in other text.
+  ;; kept in another plugin's data from before Tuna restarted never names
+  ;; an anchor in other text.
   (define (new-anchor! v b p)
     (let ([a (make-anchor-record (next-number!) v (buffers:anchor b p) #f)])
       (hashtable-set! anchors-by-id (anchor-record-id a) a)
@@ -1056,35 +1056,19 @@
         [(memv (point-of (car cs)) seen) (loop (cdr cs) seen kept)]
         [else (loop (cdr cs) (cons (point-of (car cs)) seen) (cons (car cs) kept))])))
 
-  ;; A value's owner takes it back when it unloads, as the core takes
-  ;; back the owner's own option settings.
-  (define owners-with-actions '())
-
   (define (set-view-option! who v option value owner)
     (guard (c [(and (message-condition? c) (not (cancelled? c)))
                (apply assertion-violation who (condition-message c)
                       (if (irritants-condition? c) (condition-irritants c) '()))])
       (options:with ([option value]) #f))
-    (when (and owner (not (member owner owners-with-actions)))
-      (on-unload (lambda () (take-back-options! owner)))
-      (set! owners-with-actions (cons owner owners-with-actions)))
     (view-record-options-set! v
       (append (remp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v))
               (list (make-view-option option value owner))))
     (mark-dirty!))
 
-  (define (take-back-options! owner)
-    (set! owners-with-actions (remove owner owners-with-actions))
-    (for-each
-      (lambda (v)
-        (view-record-options-set! v (remp (lambda (e) (equal? (view-option-owner e) owner)) (view-record-options v))))
-      views)
-    (mark-dirty!))
-
   (define (own-option? v option)
     (exists (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))
 
-  ;; Kept as the owner that set it, so it goes when that owner unloads.
   (define (replace-own-option! who v option value)
     (let ([e (car (memp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))])
       (set-view-option! who v option value (view-option-owner e))))
@@ -1938,7 +1922,7 @@
       [else #f]))
 
   (define (report-as module c)
-    (if (and module (owner-live? module))
+    (if module
         (call-as-owner module (lambda () (report c)))
         (report c)))
 
@@ -3385,7 +3369,7 @@
 
   ;; Histories and last points change with every edit of a buffer they
   ;; hold, and building them costs far more than a view's own entry, so
-  ;; they are saved apart, at idle and when the plugin unloads, not after
+  ;; they are saved apart, at idle and at exit, not after
   ;; every batch with the views.
   (define (saved-entry? e)
     (and (list? e) (fx= (length e) 5)
@@ -3636,10 +3620,8 @@
     (sealed #t)
     (fields view showing anchor posn (mutable version)))
 
-  ;; Nongenerative, so an event made before this module reloads still
-  ;; holds a posn its accessors take.
   (define-record-type posn-record
-    (nongenerative views:posn/view/point/node/keymaps/x/y/column/row/part)
+    (nongenerative)
     (sealed #t)
     (fields view point node keymaps x y column row part))
 
@@ -3864,7 +3846,7 @@
     (lambda ()
       (when waiting? (forget-waiting!))
       (when history-dirty? (write-histories!))))
-  (on-unload write-histories!))
+  (on-exit write-histories!))
 
 (import %internals)
 

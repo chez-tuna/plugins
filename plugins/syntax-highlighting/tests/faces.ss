@@ -97,26 +97,3 @@
 
 (define m (marked "m" "#m (y)" syntax-highlighting-test/marks:mode))
 
-(test "unloading a language's plugin stops its jobs and their spans go; loading it again highlights its buffers again"
-  (faces-become m '(("#m" comment)))
-  (buffers:kill! f)
-  (test-user:settle)
-  (job-events)
-  (unload-owner! (module-owner '(syntax-highlighting-test marks)))
-  (test-user:settle)
-  (check-equal? '((() ()) (() ())) (map syntax-highlighting-test:all-spans (list p m)))
-  (check-equal? '((stop %marks) (stop %marks)) (job-events))
-  (load-module! '(syntax-highlighting-test marks))
-  (faces-become p '(("#note" comment)))
-  (faces-become m '(("#m" comment)))
-  (parens-become m '("(" ")"))
-  (check-equal? '((start %marks) (start %marks)) (job-events)))
-
-(test "unloading syntax-highlighting stops every job and takes its spans away, and the plugins that import it go with it"
-  (unload-owner! (module-owner '(syntax-highlighting)))
-  (test-user:settle)
-  (check-equal? '((() ()) (() ())) (map syntax-highlighting-test:all-spans (list p m)))
-  (check-equal? '(#f #f) (map (lambda (name) (and (member name (loaded-modules)) #t)) '((syntax-highlighting) (syntax-highlighting-test marks))))
-  (load-module! '(syntax-highlighting-test marks))
-  (faces-become p '(("#note" comment)))
-  (faces-become m '(("#m" comment))))

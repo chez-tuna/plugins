@@ -44,13 +44,3 @@
   (buffers:replace! buffers-test/chat-example:chat 27 27 "Thanks")
   (check-equal? "Hello.How can I help?Thanks" (document:text (buffers:document buffers-test/chat-example:chat))))
 
-(test "reloading the chat alone keeps its buffer; reloading buffers closes every buffer, and the chat makes its own again from its saved data"
-  (let ([before buffers-test/chat-example:chat] [notes (buffers:make "notes" "x\n")])
-    (reload-modules! '((buffers-test chat-example)))
-    (check (eq? before (buffers:find "*chat*")))
-    (reload-modules! '((buffers)))
-    (let ([chat (buffers:find "*chat*")])
-      (check-equal? '(#f #f #t) (list (buffers:live? before) (buffers:live? notes) (buffers:live? chat)))
-      (check (not (eq? before chat)))
-      (check-equal? "Hello.How can I help?" (document:text (buffers:document chat)))
-      (check-equal? '("*chat*") (map buffers:name (remp (lambda (b) (buffers:internal-name? (buffers:name b))) (buffers:all)))))))

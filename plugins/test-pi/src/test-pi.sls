@@ -1,5 +1,4 @@
 #!tuna
-;; No import of pi, so a test that reloads pi keeps its fakes.
 (import (processes) (hooks) (json) (test-runner))
 
 (define-record-type (%fake %make-fake fake?)

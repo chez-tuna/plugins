@@ -19,7 +19,7 @@
 (module %internals
   (make-highlighter-record highlighter-record? check-main-thread note-faces-changed! note-mode-set!
    note-mode-set-delaying-hooks! note-module-loaded! stop-stale! start-pending! stop! forget-buffer! send-edit!
-   update-buffer! reread-input! update-all! stop-all! buffer-data-version)
+   update-buffer! reread-input! update-all! buffer-data-version)
 
   (define main-thread (get-thread-id))
 
@@ -142,9 +142,6 @@
     (guard (c [(not (cancelled? c)) (report c) (eq-hashtable-set! failed buffer h)])
       (unless (highlighter-record? h)
         (assertion-violation 'syntax-highlighting:highlighters "not a highlighter" h))
-      ;; The layers are taken at the start: from the first step of this
-      ;; plugin's unload its layer types are out of effect, and the unload
-      ;; still clears them.
       (let* ([s (make-state buffer h #f #f #f #f (faces-on? buffer)
                             (map (lambda (type) (buffers:layer buffer type)) (highlighter-record-layers h)))]
              [input (input-of s)])
@@ -253,9 +250,6 @@
   (define (update-all!)
     (vector-for-each send-input! (hashtable-values running)))
 
-  (define (stop-all!)
-    (vector-for-each stop! (hashtable-keys running)))
-
   (define (buffer-data-version buffer)
     (let ([s (eq-hashtable-ref running buffer #f)])
       (and s (state-data-version s))))
@@ -327,4 +321,3 @@
 (hooks:add! buffers:after-edit %send-edit)
 (advice-add! module-loaded %note-module-loaded)
 (advice-add! batch-ended %reconcile)
-(on-unload stop-all!)

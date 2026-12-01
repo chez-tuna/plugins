@@ -24,7 +24,3 @@
   (test-runner:wait-until (lambda () (member "Stale" (auto-revert-test:lighters v))))
   (check-equal? 1 (auto-revert-test:inotify-watches)))
 
-(test "unloading the plugin ends every watch and takes Stale away"
-  (unload-owner! (module-owner '(auto-revert)))
-  (check-equal? #f (member "Stale" (auto-revert-test:lighters v)))
-  (check-equal? 0 (auto-revert-test:inotify-watches)))

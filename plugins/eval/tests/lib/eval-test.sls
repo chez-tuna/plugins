@@ -13,7 +13,6 @@
   (next-file-tick)
   (call-with-output-file (home-path name) (lambda (p) (put-string p text)) 'replace))
 
-;; Tests visit, edit and reload greet.sls as a user's own module, in lib/.
 (define (write-greet!)
   (write-file! ".config/tuna/lib/greet.sls" "#!tuna\n(define (text n) (string-append \"Hello, \" n \"!\"))\n"))
 
@@ -75,8 +74,8 @@
              (list (and (who-condition? c) (condition-who c)) (and (message-condition? c) (condition-message c)))))
        (eval-test/caught-reports:during thunk)))
 
-;; A command that pauses, as to save a file or reload a module, goes on
-;; after the keys have settled; it ends with a message or a report.
+;; A command that pauses, as to save a file, goes on after the keys have
+;; settled; it ends with a message or a report.
 (define (after-message thunk)
   (echo-area:message! "")
   (thunk)

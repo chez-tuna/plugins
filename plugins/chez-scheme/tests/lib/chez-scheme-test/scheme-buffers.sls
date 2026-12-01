@@ -35,7 +35,6 @@
   (call-with-port (open-file-output-port (home-file path) (file-options no-fail))
     (lambda (p) (put-bytevector p (string->utf8 text)))))
 
-;; Tests open, edit and reload these as a user's own modules, in lib/.
 (define (write-lib-modules!)
   (write-text! ".config/tuna/lib/zeppo.sls"
     "#!tuna\n(import (buffers))\n\n(define (%tune n) n)\n\n(define (sing n) (%tune n))\n\n(define volume 3)\n")

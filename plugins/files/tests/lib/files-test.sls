@@ -72,9 +72,7 @@
 (define (take-said!) (let ([s (reverse %said)]) (set! %said '()) s))
 
 ;; A user may type at any time, so also between the start of a reload's
-;; read and its result, which a job delivers in a later task. The job is
-;; known by the text it reads against, since this library imports no files,
-;; which a test unloads.
+;; read and its result, which a job delivers in a later task.
 (define (typing-during-read buffer text thunk)
   (let ([typed? #f])
     (define (type next worker input . rest)

@@ -267,9 +267,6 @@
 ;; The transcript holds Markdown's kinds, which take edits as text does.
 (buffers:define-layer %read-only (read-only))
 
-;; A buffer outlives this module's reloads; the marks on its root find it
-;; again.
-
 (define %buffers (make-eq-hashtable))
 
 (define %claims (make-weak-eq-hashtable))
@@ -302,7 +299,7 @@
 (define %history-place (make-eq-hashtable))
 
 (define (%exported-symbol id)
-  (let ([owner (owner-name (current-owner))])
+  (let ([owner (current-owner)])
     (if (member owner '((init) (repl)))
         id
         (string->symbol
@@ -432,9 +429,6 @@
           (%claim! c b (%session entry c))
           b))))
 
-;; A source's buffers are found when it is defined, before its code runs
-;; again, so a conversation that moves to another session after a reload
-;; of chat is still found by the session its buffer was marked with.
 (define (%define-source! id s)
   (let ([name (%exported-symbol id)])
     (tables:set! sources name s)
@@ -688,7 +682,7 @@
           (lambda (i) ((%source-answer (cdr entry)) c q (%answer-field (vector-ref answers i) 'value))))))))
 
 ;; A question's node is written once and removed once, never rewritten,
-;; so what is typed in its field stays, through a reload of the source too.
+;; so what is typed in its field stays.
 (define (%write-questions! entry c b)
   (let* ([questions ((%source-questions (cdr entry)) c)] [ids (map (lambda (q) (%question-id entry q)) questions)])
     (let remove ()

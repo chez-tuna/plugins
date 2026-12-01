@@ -141,10 +141,3 @@
     (modes:set-major-mode modes:fundamental script)
     (check-equal? '() (diagnostics-test/marks:all-seen script))))
 
-(test "a checker's findings go when its module unloads"
-  (let ([bad (buffers:make "bad" "a bad word\n")])
-    (diagnostics-test/marks:mode! bad #t)
-    (test-runner:wait-until (lambda () (pair? (diagnostics:in bad))))
-    (check-equal? '(("bad" error "bad word")) (diagnostics-test/marks:all-seen bad))
-    (unload-owner! (module-owner '(diagnostics-test linter)))
-    (check-equal? '() (diagnostics-test/marks:all-seen bad))))

@@ -27,10 +27,6 @@
   (suspend (lambda (resume) (fork-task (lambda (restore) (chez:sleep (make-time 'time-duration 10000000 0)) (resume void)))))
   (saved-test/files:write-text! (string-append (getenv "HOME") "/.config/tuna/lib/" name ".sls") text))
 
-(define (again-file) (saved-test/files:file "user" "again" "kind.ss"))
-
-(define (kind) ((eval 'again:kind (environment '(again)))))
-
 (saved:define-saved answers '() list?)
 (saved:define-saved flag #t boolean?)
 (saved:define-saved each-0 0 fixnum?)
@@ -46,34 +42,13 @@
 (saved:define-saved |a/b%c| 0 fixnum?)
 (saved:define-saved |..| 0 fixnum?)
 
-(test "a datum starts as its initial value, and a reload of its module keeps its value"
+(test "a datum starts as its initial value"
   (check-equal? '() (answers))
   (saved:set! answers '("yes"))
   (check-equal? '("yes") (answers))
   (check (saved:saved? answers))
   (check (not (saved:saved? car)))
-  (check (not (saved:saved? (lambda () '()))))
-  (write-module! "again" "#!tuna\n(import (saved))\n(saved:define-saved kind '(1 2) list?)\n")
-  (load-module! '(again))
-  (saved:set! (eval 'again:kind (environment '(again))) '(1 2 3))
-  (reload-modules! '((again)))
-  (check-equal? '(1 2 3) (kind)))
-
-(test "a reload whose check the value fails moves the value aside, with a warning"
-  (saved-test/files:wait-for-stored! (again-file) '(1 2 3))
-  (let ([reported (test-runner:reports-during
-                    (lambda ()
-                      (write-module! "again" "#!tuna\n(import (saved))\n(saved:define-saved kind 0 fixnum?)\n")
-                      (reload-modules! '((again))))
-                    1)])
-    (check-equal? 1 (length reported))
-    (check (warning? (car reported))))
-  (check-equal? 0 (kind))
-  (test-runner:wait-until (lambda () (not (file-exists? (again-file)))))
-  (check-equal? '(1 2 3) (saved-test/files:stored (string-append (again-file) ".rejected")))
-  (write-module! "again" "#!tuna\n(import (saved))\n(saved:define-saved kind \"none\" string?)\n")
-  (reload-modules! '((again)))
-  (check-equal? "none" (kind)))
+  (check (not (saved:saved? (lambda () '())))))
 
 (test "saved:set! checks the value and writes it as it was when set; only saved:set! sets it"
   (check-raises assertion-violation? (saved:set! answers 5))
@@ -131,14 +106,6 @@
     (check-equal? '("boxed.ss.rejected" "broken.ss.rejected" "cyclic.ss.rejected" "empty.ss.rejected" "entries.ss"
                     "stored.ss" "trailing.ss.rejected" "wrong.ss.rejected")
                   (sort string<? (directory-list (saved-test/files:file "tuna" "saved-test" "hist"))))))
-
-(test "unloading a module leaves its saved data, and a procedure held from before is the same one"
-  (let* ([env (environment '(saved-test hist))] [held (eval 'saved-test/hist:entries env)])
-    (unload-owner! (module-owner '(saved-test hist)))
-    (load-module! '(saved-test hist))
-    (let ([entries (eval 'saved-test/hist:entries (environment '(saved-test hist)))])
-      (check-equal? '("first" "first") (entries))
-      (check (eq? held entries)))))
 
 (test "a check that never returns can be ended, and the stored file stays"
   (let ([x (saved-test/files:file "tuna" "saved-test" "looping" "x.ss")])
@@ -244,37 +211,23 @@
       ("user" "test-file" "saved" "saved" "%2E..ss")
       ("tuna" "saved-test" "util" "hits.ss"))))
 
-(test "a plugin installed from a folder files its data by that folder, so a fork keeps its own"
-  (let ([folder (lambda (name) (string-append (getenv "HOME") "/src/" name))])
-    (for-each
-      (lambda (name)
-        (saved-test/files:write-text! (string-append (folder name) "/src/notes.sls")
-          "#!tuna\n(import (saved))\n(saved:define-saved hits 0 fixnum?)\n"))
-      '("notes" "notes-fork"))
-    (plugins:install! `(use-plugin notes (local ,(folder "notes"))))
-    (load-module! '(notes))
-    (saved:set! (eval 'notes:hits (environment '(notes))) 3)
-    (saved-test/files:wait-for-stored! (saved-test/files:file (saved-test/files:escaped (folder "notes")) "notes" "hits.ss") 3)
-    (unload-owner! (module-owner '(notes)))
-    (plugins:remove! 'notes)
-    (plugins:install! `(use-plugin notes (local ,(folder "notes-fork"))))
-    (load-module! '(notes))
-    (check-equal? 0 ((eval 'notes:hits (environment '(notes)))))
-    (check (file-exists? (saved-test/files:file (saved-test/files:escaped (folder "notes")) "notes" "hits.ss")))))
 
-
-(test "a stored file that cannot be opened makes the load raise and stays; a deletion that fails is reported and the file stays"
+(test "a stored file that cannot be opened makes the load raise and stays"
   (let ([hits (saved-test/files:file "tuna" "saved-test" "locked" "hits.ss")])
     (saved-test/files:write-text! hits "1")
     (chmod hits #o000)
     (check-raises serious-condition? (load-module! '(saved-test locked)))
     (chmod hits #o644)
-    (check (not (file-exists? (string-append hits ".rejected"))))
-    (load-module! '(saved-test locked))
-    (check-equal? 1 ((eval 'saved-test/locked:hits (environment '(saved-test locked)))))
+    (check (not (file-exists? (string-append hits ".rejected"))))))
+
+(test "a deletion that fails is reported and the file stays"
+  (let ([hits (saved-test/files:file "tuna" "saved-test" "unremovable" "hits.ss")])
+    (saved-test/files:write-text! hits "1")
+    (load-module! '(saved-test unremovable))
+    (check-equal? 1 ((eval 'saved-test/unremovable:hits (environment '(saved-test unremovable)))))
     (chmod (path-parent hits) #o555)
     (let ([reported (test-runner:reports-during
-                      (lambda () (saved:remove! (eval 'saved-test/locked:hits (environment '(saved-test locked)))))
+                      (lambda () (saved:remove! (eval 'saved-test/unremovable:hits (environment '(saved-test unremovable)))))
                       1)])
       (chmod (path-parent hits) #o755)
       (check-equal? 1 (length reported))

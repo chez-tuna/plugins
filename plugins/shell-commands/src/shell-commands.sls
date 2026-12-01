@@ -79,7 +79,7 @@
     (cond
       [(options:local? compile-command) (options:set-local! compile-command line)]
       [(equal? (compile-command) (options:setting compile-command)) (options:set! compile-command line)]))
-  (%show-run (runs:start-for-user ((compile-buffer-name)) line (%here) compilation-mode)))
+  (%show-run (runs:start ((compile-buffer-name)) line (%here) compilation-mode)))
 
 (define (%compile-buffer? b)
   (and (runs:run-buffer? b) (modes:derived? (modes:major-mode b) compilation-mode)))
@@ -92,7 +92,7 @@
         (let ([line (if edit
                         (%read-line "Compile command: " (runs:command-text (runs:command b)) compile-history)
                         (runs:command b))])
-          (%show-run (runs:start-for-user (buffers:name b) line (runs:options b) (modes:major-mode b))))
+          (%show-run (runs:start (buffers:name b) line (runs:options b) (modes:major-mode b))))
         (let* ([name ((compile-buffer-name))]
                [target (buffers:find name)]
                [line (if edit
@@ -100,7 +100,7 @@
                          (compile-command))])
           (%check-line 'shell-commands:recompile line)
           (%show-run
-            (runs:start-for-user name line
+            (runs:start name line
               (if (and target (runs:run-buffer? target)) (runs:options target) (%here))
               compilation-mode))))))
 
@@ -273,7 +273,7 @@
 (commands:define-command (async-shell-command [line (%read-line "Async shell command: " #f shell-command-history)])
   "Runs LINE through the shell as the user's run, in the buffer shell-commands:async-shell-command-buffer names."
   (%check-line 'shell-commands:async-shell-command line)
-  (%show-run (runs:start-for-user (async-shell-command-buffer) line (%here) shell-command-mode)))
+  (%show-run (runs:start (async-shell-command-buffer) line (%here) shell-command-mode)))
 
 (commands:define-command (shell-command-again)
   "Runs the command line the current buffer's root holds again, as shell-commands:shell-command does."

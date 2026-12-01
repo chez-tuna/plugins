@@ -8,8 +8,6 @@
 
 (tables:define-table keymap "The keymap of the status line, searched after its segments' keymaps.")
 
-;; Tables, so unloading the module that defines a segment takes back its
-;; show procedure and keymap.
 (tables:define-table %shows)
 
 (tables:define-table %keymaps)
@@ -27,10 +25,8 @@
     (unless (views:view? v)
       (assertion-violation who "not a view" v)))
 
-  ;; Places made by the configuration outlive a reload of this module, so
-  ;; the record type stays the same.
   (define-record-type (place make-place place-record?)
-    (nongenerative status-line:place/side/n)
+    (nongenerative)
     (sealed #t)
     (fields side n))
 
@@ -65,8 +61,7 @@
                (make-message-condition "a show procedure returned what is not HTML, a string or #f")
                (make-irritants-condition (list r))))]))))
 
-  ;; A module's unload takes back its show procedure and its place one
-  ;; at a time, and a line drawn in between has a place with no show.
+  ;; A segment's place may be set before its show procedure is.
   (define (segment-html name window)
     (let ([content (let ([show (tables:ref %shows name #f)]) (or (and show (shown-html name show window)) (list)))]
           [keymap (tables:ref %keymaps name #f)])
@@ -109,7 +104,7 @@
     (assertion-violation 'status-line:define-segment "not a procedure" show))
   (unless (or (not keymap) (tables:table? keymap))
     (assertion-violation 'status-line:define-segment "not a keymap or #f" keymap))
-  (let ([name (exported-name (owner-name (current-owner)) id)])
+  (let ([name (exported-name (current-owner) id)])
     (tables:set! %shows name show)
     (if keymap (tables:set! %keymaps name keymap) (tables:remove! %keymaps name))
     name))

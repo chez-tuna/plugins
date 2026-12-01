@@ -93,5 +93,5 @@
                       [environment (cons (cons "PATH" (path-without-sh (string-append home "/tmp")))
                                          (test-runner:home-environment home))]))])
       (check-equal? 0 status)
-      (check-equal? "! processes: cannot start the watcher; programs on pipes outlive Tuna\n" (utf8->string errors))
+      (check-equal? "! (processes) processes: cannot start the watcher; programs on pipes outlive Tuna\n" (utf8->string errors))
       (check-equal? 0 (call-with-input-file (string-append home "/status") read)))))

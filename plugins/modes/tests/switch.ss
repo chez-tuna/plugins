@@ -270,14 +270,6 @@
     (check-raises (buffers-test:raised? 'modes:switch-major-mode "not a live buffer") (modes:switch-major-mode python:mode gone))
     (check-equal? (list modes:fundamental help:mode) (list (modes:major-mode b) (modes:major-mode help-buffer)))))
 
-(test "a major mode is offered while its plugin is loaded"
-  (reset!)
-  (let ([text-offered? (lambda () (ask-major!) (let ([o (offered)]) (quit!) (and (member "modes-test/text:mode" o) #t)))])
-    (check-equal? #t (text-offered?))
-    (unload-owner! (module-owner '(modes-test text)))
-    (check-equal? #f (text-offered?))
-    (load-module! '(modes-test text))
-    (check-equal? #t (text-offered?))))
 
 (test "a prefix argument changes nothing: the prompt and the switch are as without"
   (for-each
@@ -294,20 +286,6 @@
 
 (test "no key runs the command"
   (check-equal? '() (keys:where-is (test-user:client) modes:switch-major-mode)))
-
-(test "a mode chosen by hand, and the local values its hooks set, last through a revert, a save and a reload of modes"
-  (reset!)
-  (switch! "modes-test/code:mode")
-  (write-file! "build.py" "import sys\nprint(sys.path)\n")
-  (test-user:press! "C-x x g")
-  (check-equal? (list "import sys\nprint(sys.path)\n" modes-test/code:mode 79)
-                (list (document:text (buffers:document b)) (modes:major-mode b) (local modes-test/fill:column b)))
-  (buffers:replace! b 1 1 "# x\n")
-  (test-user:press! "C-x C-s")
-  (test-runner:wait-until (lambda () (not (buffers:modified? b))))
-  (check-equal? modes-test/code:mode (modes:major-mode b))
-  (reload-modules! '((modes)))
-  (check-equal? (list modes-test/code:mode 79) (list (modes:major-mode b) (local modes-test/fill:column b))))
 
 (test "a later entry in modes:plugin-only wins over the plugin's mark: the mode is offered and its buffers are switched"
   (tables:set! modes:plugin-only help:mode #f)

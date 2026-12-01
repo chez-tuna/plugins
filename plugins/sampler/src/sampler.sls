@@ -3,10 +3,9 @@
 
 (hooks:define-hook sampled "Called with a source and the time of its reading, after its on-sample procedure returned.")
 
-;; A source's job and timer belong to the module that defined it, so that
-;; module's unload or reload stops them; its wants live in owned, keyed by
-;; the defining module's name and the source's, so they outlive a reload
-;; of that module or of sampler.
+;; A source's job and timer belong to the module that defined it; its
+;; wants live in owned, keyed by the defining module's name and the
+;; source's.
 (define-record-type (%source %make-source source?)
   (nongenerative)
   (sealed #t)
@@ -92,7 +91,7 @@
 (define (%refresh! s)
   (let ([interval (%interval s)])
     (cond
-      [(and interval (not (%source-failure s)) (%live? s))
+      [(and interval (not (%source-failure s)))
        (unless (%source-job s) (%read! s))
        (unless (eqv? interval (%source-timer-interval s))
          (when (%source-timer s) (timers:cancel! (%source-timer s)))
@@ -124,16 +123,12 @@
     (syntax-case x ()
       [(_ id worker input on-sample)
        (identifier? #'id)
-       #'(define-public id (%define-source (owner-name (current-owner)) 'id worker input on-sample))]
+       #'(define-public id (%define-source (current-owner) 'id worker input on-sample))]
       [(_ . rest) (syntax-violation 'sampler:define-source "expected (sampler:define-source id worker input on-sample)" x)])))
-
-(define (%live? s)
-  (and (%source-definer s) (owner-live? (%source-definer s))))
 
 (define (want source seconds)
   (%check-main-thread 'sampler:want)
   (%check-source 'sampler:want source)
-  (unless (%live? source) (assertion-violation 'sampler:want "the source's module is unloaded" source))
   (unless (and (real? seconds) (finite? seconds) (positive? seconds))
     (assertion-violation 'sampler:want "not a positive number of seconds" seconds))
   (owned:add! %wants-set (%key source) seconds)
@@ -178,9 +173,9 @@
   (%check-source 'sampler:failure source)
   (%source-failure source))
 
-(define (all) (filter %live? %order))
+(define (all) %order)
 
-(define %wants-set (owned:make 'sampler:wants (lambda () (for-each %refresh! %order))))
+(define %wants-set (owned:make 'sampler:wants))
 
 (record-writer (record-type-descriptor %source)
   (lambda (s p wr) (fprintf p "#<source ~s ~a>" (%source-module s) (%source-name s))))

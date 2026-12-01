@@ -115,10 +115,3 @@
     (layout:display-buffer b)
     (check-equal? (list 'layout:region (list 'layout:region (list 'column (name-of text) (buffers:name b)))) (outline))))
 
-(test "a configuration's own display action wins, and unloading layout-split takes its setting back"
-  (options:set! layout:display-action layout-split:display-right)
-  (check (eq? layout-split:display-right (layout:display-action)))
-  (options:unset! layout:display-action)
-  (check (eq? layout-split:display-pop-up (layout:display-action)))
-  (unload-owner! (module-owner '(layout-split)))
-  (check (eq? layout:use-other-view (layout:display-action))))

@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (files) (layout) (views) (editing) (command-line handled))
+(import (plugins) (files) (layout) (views) (editing))
 
 (define (%starts-with? prefix argument)
   (let ([n (string-length prefix)])
@@ -55,4 +55,4 @@
        (let ([b (%visit (car arguments))])
          (loop (cdr arguments) #f (if b (cons b line) shown)))])))
 
-(spawn-task (lambda (restore) (%handle-arguments! (take-arguments!))))
+(spawn-task (lambda (restore) (%handle-arguments! (command-line-arguments))))

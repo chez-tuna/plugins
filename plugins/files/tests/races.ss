@@ -83,38 +83,7 @@
     (files:revert-from-file two)
     (check-equal? '("from disk\n" #f) (list (files-test:text two) (buffers:modified? two)))))
 
-(define (unloaded? c) (and (error? c) (equal? "the files plugin was unloaded" (condition-message c))))
 
-(test "unloading files ends the tasks waiting for its jobs, with an error"
-  (call-with-output-file (files-test:expand "~/big.txt") (lambda (p) (display (make-string 8000000 #\x) p)))
-  (check-equal? '(files:read-document)
-    (map condition-who
-      (test-runner:reports-during
-        (lambda ()
-          (let* ([visitor (spawn-task (lambda (restore) (files:visit "~/big.txt")))]
-                 [unloader (spawn-task (lambda (restore) (unload-owner! (module-owner '(files)))))])
-            (check-raises (lambda (c) (and (unloaded? c) (eq? 'files:read-document (condition-who c)))) (test-runner:join visitor))
-            (test-runner:join unloader))))))
-  (load-module! '(files))
-  (test-runner:wait-until (lambda () (files:buffer-visiting "~/one.txt")))
-  (check-equal? '("one.txt" "same.txt<p>" "same.txt<q>") (list-sort string<? (map buffers:name (files:buffers)))))
-
-(test "it also ends the tasks of other modules waiting for a buffer's turn"
-  (let ([large (files:visit "~/big.txt")])
-    (buffers:replace! large 1 1 "y")
-    (check-equal? '(files:save-buffer files:save-buffer)
-      (map condition-who
-        (test-runner:reports-during
-          (lambda ()
-            (let* ([first-saver (spawn-task (lambda (restore) (files:save-buffer large)))]
-                   [second-saver (spawn-task (lambda (restore) (files:save-buffer large)))]
-                   [unloader (spawn-task (lambda (restore) (unload-owner! (module-owner '(files)))))])
-              (for-each (lambda (t) (check-raises (lambda (c) (and (unloaded? c) (eq? 'files:save-buffer (condition-who c)))) (test-runner:join t)))
-                        (list first-saver second-saver))
-              (test-runner:join unloader)))))))
-  (load-module! '(files))
-  (test-runner:wait-until (lambda () (files:buffer-visiting "~/big.txt")))
-  (buffers:kill! (files:buffer-visiting "~/big.txt")))
 
 ;; The thread asks for a quit every tenth of a millisecond, once for each
 ;; time the main thread arms it, so no quit lands outside the guard but in

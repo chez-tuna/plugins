@@ -55,7 +55,7 @@
       [_ (syntax-violation 'completion:define-category "expected (completion:define-category id doc-string)" x)])))
 
 (define (%category-name id)
-  (let ([owner (owner-name (current-owner))])
+  (let ([owner (current-owner)])
     (if (member owner '((init) (repl)))
         id
         (string->symbol
@@ -2310,11 +2310,6 @@
          (let ([form (%form-around buffer (views:point view))])
            (and form (%text-target top-level-form-category buffer (car form) (cdr form)))))))
 
-(define (%unload)
-  (for-each (lambda (r) (cancel-task (%read-state-task r))) %reads)
-  (for-each end-session! sessions)
-  (end-preview-place))
-
 (tables:set! any-order-dispatch #\! %dispatch-not)
 (tables:set! any-order-dispatch #\= %dispatch-literal)
 (tables:set! any-order-dispatch #\^ %dispatch-starts)
@@ -2383,4 +2378,3 @@
 (hooks:add! target-finders %identifier-target 20)
 (hooks:add! target-finders %expression-target 30)
 (hooks:add! target-finders %top-level-form-target 60)
-(on-unload %unload)

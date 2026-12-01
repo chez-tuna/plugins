@@ -114,19 +114,6 @@
               [else (layout:history-forward)])]
       [else (layout:neighbour selected (pick (list (layout:direction left) (layout:direction right) (layout:direction up) (layout:direction down)) k))])))
 
-(test "quits landing in window commands, selections, zooms, displays and draws leave the layout whole, and a reload of layout finds it as it was"
-  (layout-test/parts:set-parts! (atom (views:make notes)))
-  (check (> (stress! (for-seconds 2) window-step) 100))
-  (check (whole? (tree)))
-  (check (ids-once? (atom-ids (tree))))
-  (check (layout:view-node (layout:selected-view)))
-  (check (pair? (layout:views)))
-  (check (live-views?))
-  (check (drawn?))
-  (let ([before (list (tree) (layout:selected-view) (layout:views))])
-    (reload-modules! '((layout)))
-    (check-equal? before (list (tree) (layout:selected-view) (layout:views)))))
-
 (define (part-mode-step k)
   (case (mod k 20)
     [(0) (layout:select-parent)]
@@ -157,29 +144,6 @@
     [(17) (layout:select-first)]
     [(18) (layout:select-last)]
     [else (batch-ended)]))
-
-(test "quits landing in the part mode's moves, wraps, splices, raises and draws leave the layout whole and a part selected, and a reload of layout ends the mode"
-  (let ([fresh (lambda () (atom (views:make notes)))])
-    (layout-test/parts:set-parts!
-      (layout-split:container '((direction . row)) (fresh)
-        (layout-scroll:container '() (fresh) (layout-split:container '((direction . column)) (fresh) (fresh)))
-        (layout-float:container '() (fresh)))))
-  (layout:part-mode)
-  (check (> (stress! (for-seconds 2) part-mode-step) 100))
-  (batch-ended)
-  (check (whole? (tree)))
-  (check (ids-once? (atom-ids (tree))))
-  (check (live-views?))
-  (let ([n (layout:selected-part)] [doc (buffers:document layout:buffer)])
-    (check (layout:part-mode?))
-    (check (document:node? n))
-    (check (< 0 (document:node-start n) (document:node-end n) (document:length doc))))
-  (check (layout:view-node (layout:selected-view)))
-  (check (drawn?))
-  (let ([before (list (tree) (layout:selected-view))])
-    (reload-modules! '((layout)))
-    (check-equal? before (list (tree) (layout:selected-view)))
-    (check (not (layout:part-mode?)))))
 
 (test "quits landing in draws are never reported as errors, drawing goes on, and once they stop every client shows the newest screen"
   (let* ([phone (test-user:open-client)] [n 0] [started 0] [finished 0] [storming #t]

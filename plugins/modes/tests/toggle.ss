@@ -204,11 +204,3 @@
   (toggle! "modes-test/probe:talking-mode")
   (check-equal? (list #t "talking-mode is on") (list (local modes-test/probe:talking-mode b) (echo-area:current-message))))
 
-(test "a minor mode goes with its plugin: no longer offered or named"
-  (reset!)
-  (let ([counted modes-test/probe:counted-mode])
-    (unload-owner! (module-owner '(modes-test probe)))
-    (ask-minor!)
-    (check-equal? '(("modes-test/fill:mode" . "off")) (ours (rows)))
-    (quit!)
-    (check-equal? #f (modes:name counted))))

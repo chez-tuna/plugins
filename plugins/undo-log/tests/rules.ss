@@ -19,16 +19,11 @@
 
 (define r (visited "r.txt" "rules\n"))
 
-(test "reloading undo-log alone keeps undo's history, and writes the log again whole with the saves it held"
+(test "a log holds each edit group and each save"
   (undo-log-test/edits:run-in r undo-log-test/edits:insert 1 "1 ")
   (files:save-buffer r)
   (undo-log-test/edits:run-in r undo-log-test/edits:insert 1 "2 ")
-  (check-equal? '(undo-history group saved at saved group) (undo-log-test/logs:logged-kinds r-path 6))
-  (reload-modules! '((undo-log)))
-  (test-runner:wait-until (lambda () (equal? (undo-log-test/logs:kinds r-path) '(undo-history group group saved saved at))))
-  (undo-log-test/edits:run-in r undo-log-test/edits:insert 1 "3 ")
-  (check-equal? '(undo-history group group saved saved at group) (undo-log-test/logs:logged-kinds r-path 7))
-  (check-equal? '(3 1 (0 #f) (1 0) (2 1) (3 2)) (undo-log-test/edits:tree r)))
+  (check-equal? '(undo-history group saved at saved group) (undo-log-test/logs:logged-kinds r-path 6)))
 
 (define n (visited "n.txt" "no log\n"))
 
@@ -65,27 +60,6 @@
     (let ([reports (test-runner:reports-during (lambda () (buffers:replace! l 1 1 (make-string 200 #\x)) (test-user:settle)))])
       (check-equal? '(undo:limit) (map condition-who reports)))
     (check-equal? '(#t #f #f) (list (buffers:modified? l) (cadr (undo:history l)) (kept? l)))))
-
-(test "reloading undo-log alone writes no log for a buffer that had none until its history holds a group, and then with the saved state"
-  (let ([f (visited "f.txt" "fresh\n")] [f-path (undo-log-test/logs:home-path "f.txt")])
-    (reload-modules! '((undo-log)))
-    (test-user:settle)
-    (check (not (undo-log-test/logs:logged? f-path)))
-    (buffers:replace! f 1 1 "x")
-    (check-equal? '(undo-history group saved at) (undo-log-test/logs:logged-kinds f-path 4))
-    (check (kept? f))))
-
-(test "reloading undo-log alone does not keep edits made while the buffer kept no log, as it has no saved state for them"
-  (let ([m-path (undo-log-test/logs:home-path "m.nolog")])
-    (options:set! undo-log:keep-log? (lambda (path) (not (string=? (path-extension path) "nolog"))))
-    (let ([m (visited "m.nolog" "missed\n")])
-      (buffers:replace! m 1 1 "x")
-      (test-user:settle)
-      (options:set! undo-log:keep-log? (lambda (path) #t))
-      (reload-modules! '((undo-log)))
-      (buffers:replace! m 1 1 "y")
-      (undo-log-test/logs:logged-kinds m-path 3)
-      (check-equal? '(#t 0 #f) (list (buffers:modified? m) (cadr (undo:history m)) (kept? m))))))
 
 (test "a silent edit that changes tokens leaves the edits unkept until the buffer is saved again"
   (let ([s (visited "s.txt" "silent\n")])

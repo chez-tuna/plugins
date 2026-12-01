@@ -78,7 +78,7 @@
   (check-equal? '(("--ignore-space-change") ()) (list (buffers:with-buffer (diff-buffer) (git:diff-arguments)) (git:diff-arguments)))
   (press! "D s")
   (check-equal? '("--ignore-space-change") (git:diff-arguments))
-  (call-as-owner (module-owner '(git-diff)) (lambda () (options:unset! git:diff-arguments)))
+  (call-as-owner '(git-diff) (lambda () (options:unset! git:diff-arguments)))
   (press! "D - b g"))
 
 (test "D t turns the buffer's refiner off and on again; with C-u it reads one of diff-sections:refiners by name"

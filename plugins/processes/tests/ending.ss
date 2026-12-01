@@ -1,5 +1,4 @@
-(import (tuna) (test) (test-runner) (timers) (buffers) (document) (processes) (processes-test recorder) (processes-test setting) (processes-test agent-chat) (processes-test searcher)
-        (processes-test slow-unloader))
+(import (tuna) (test) (test-runner) (timers) (buffers) (document) (processes) (processes-test recorder) (processes-test setting) (processes-test agent-chat) (processes-test searcher))
 
 (define (violation thunk)
   (guard (c [(assertion-violation? c) (list (condition-who c) (condition-message c))])
@@ -61,66 +60,11 @@
   (let loop ([numbers numbers] [next 1])
     (or (null? numbers) (and (= (car numbers) next) (loop (cdr numbers) (+ next 1))))))
 
-(define (chat-process) (processes:find (car (processes-test/agent-chat:agent))))
+(define (chat-process) (processes-test/agent-chat:agent))
 
-(test "a process a module starts for itself stops when the module unloads, its undelivered output dropped and its on-exit skipped"
-  (let* ([r (processes-test/recorder:make)] [search (processes-test/searcher:search (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))])
-    (check-equal? (module-owner '(processes-test searcher)) (processes:owner search))
-    (test-runner:wait-until (lambda () (pair? (processes-test/recorder:events r))))
-    (unload-owner! (module-owner '(processes-test searcher)))
-    (test-runner:wait-until (lambda () (processes:status search)))
-    (timers:sleep 0.1)
-    (check-equal? '((output "first\n" 6)) (processes-test/recorder:events r))
-    (check-equal? -1 (processes:status search))
-    (check (not (memq search (processes:all))))))
 
-(test "output that arrives while a module that follows the process unloads is not handed to it, and nothing is reported"
-  (let ([ticker (processes:start-for-user "sh" '("-c" "while :; do echo tick; sleep 0.01; done"))]
-        [r (processes-test/recorder:make)] [reported '()])
-    (processes-test/slow-unloader:follow! ticker (processes-test/recorder:on-output r))
-    (test-runner:wait-until (lambda () (pair? (processes-test/recorder:events r))))
-    (let ([keep (lambda (next c) (set! reported (cons c reported)))])
-      (advice-add! report keep)
-      (unload-owner! (module-owner '(processes-test slow-unloader)))
-      (advice-remove! report keep))
-    (let ([handed (processes-test/recorder:events r)])
-      (timers:sleep 0.1)
-      (check-equal? handed (processes-test/recorder:events r)))
-    (check-equal? '() (map condition-message reported))
-    (processes:stop! ticker)))
-
-(test "the page's chat with Pi follows its user process again after its own reload, a reload of processes and processes turned off, losing no line"
-  (processes-test/agent-chat:chat)
-  (wait-for-lines-past 20)
-  (let ([agent (chat-process)])
-    (check-equal? #f (processes:owner agent))
-    (check-equal? (buffers:find "*pi*") (processes:buffer agent))
-    (reload-modules! '((processes-test agent-chat)))
-    (wait-for-lines-past (+ (last-line-number) 20))
-    (check (consecutive? (line-numbers)))
-    (reload-modules! '((processes)))
-    (check-equal? agent (chat-process))
-    (wait-for-lines-past (+ (last-line-number) 20))
-    (check (consecutive? (line-numbers)))
-    (let ([end (processes:output-end agent)])
-      (unload-owner! (module-owner '(processes)))
-      (check (not (member '(processes-test agent-chat) (loaded-modules))))
-      (load-module! '(processes))
-      (test-runner:wait-until (lambda () (> (processes:output-end agent) (+ end 200)))))
-    (load-module! '(processes-test agent-chat))
-    (wait-for-lines-past (+ (last-line-number) 20))
-    (check (consecutive? (line-numbers)))))
-
-(test "when the log no longer holds the offset the chat saved, the chat asks Pi for the messages so far"
-  (let ([agent (chat-process)])
-    (processes-test/setting:with processes:log-size 50
-      (lambda ()
-        (unload-owner! (module-owner '(processes-test agent-chat)))
-        (let ([end (processes:output-end agent)])
-          (test-runner:wait-until (lambda () (> (processes:output-end agent) (+ end 100)))))
-        (load-module! '(processes-test agent-chat))
-        (test-runner:wait-until (lambda () (member "answer {\"type\":\"get_messages\"}" (other-lines))))
-        (check (not (consecutive? (line-numbers))))))))
+(processes-test/agent-chat:chat)
+(wait-for-lines-past 20)
 
 (test "killing the chat's buffer stops its process, and the chat's on-exit forgets it"
   (let ([agent (chat-process)])
@@ -183,7 +127,7 @@
 
 (test "killing a process's buffer stops it without asking, and a process whose buffer was unset is not stopped"
   (let ([shell-buffer (buffers:make "*shell*" "")] [linked (processes:start-for-user "sleep" '("5"))] [r (processes-test/recorder:make)])
-    (processes:attach! linked 0 (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
+    (processes:attach! linked (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
     (processes:set-buffer! linked shell-buffer)
     (check-equal? shell-buffer (processes:buffer linked))
     (check (buffers:kill! shell-buffer))
@@ -197,18 +141,6 @@
       (check-equal? '((eof 0) (exit 0)) (processes-test/recorder:wait-for-exit r))
       (check-equal? '(processes:set-buffer! "not a buffer or #f")
         (violation (lambda () (processes:set-buffer! unlinked "*other*")))))))
-
-(test "while processes is off, killing a process's buffer does not stop it, and once loaded again the process runs on without a live buffer"
-  (let ([orphan-buffer (buffers:make "*orphan*" "")] [orphan (processes:start-for-user "sleep" '("30"))])
-    (processes:set-buffer! orphan orphan-buffer)
-    (unload-owner! (module-owner '(processes)))
-    (check (buffers:kill! orphan-buffer))
-    (load-module! '(processes))
-    (timers:sleep 0.2)
-    (check-equal? #f (processes:status orphan))
-    (check-equal? #f (processes:buffer orphan))
-    (check (memq orphan (processes:all)))
-    (processes:stop! orphan)))
 
 (test "status-text says how a program ended, from the exit status on-exit gets, in the words a run's footer and a terminal's line use"
   (let-values ([(status out err) (processes:run "sh" '("-c" "exit 3"))])

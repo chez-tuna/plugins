@@ -14,7 +14,7 @@
     [(vector? datum) (names-echo-area? (vector->list datum))]
     [else #f]))
 
-(test "the plugin removes its part when it unloads at exit, so the layout is saved without it and a restart shows one echo area"
+(test "the plugin removes its part at exit, so the layout is saved without it and a restart shows one echo area"
   (passes "restart/first.ss")
   (let ([saved (string-append home "/.local/share/tuna/saved/tuna/layout/saved-layout.ss")])
     (check (file-exists? saved))

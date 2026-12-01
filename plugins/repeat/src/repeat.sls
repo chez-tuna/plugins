@@ -66,7 +66,6 @@
 (define (%enter! client keymap)
   (let ([repetition (eq-hashtable-ref %repetitions client #f)])
     (when repetition ((cdr repetition))))
-  ;; The repetition is this plugin's, so its unload ends it.
   (eq-hashtable-set! %repetitions client
     (cons keymap
           (call-as-owner %self

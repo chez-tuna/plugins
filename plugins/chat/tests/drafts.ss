@@ -46,10 +46,9 @@
     (test-user:settle)
     (check-equal? '("unsent") (map cdr (drafts)))))
 
-(test "a reload of chat keeps the draft moving with its chat"
+(test "a draft moves with its chat to the chat's next session"
   (chat:show! other)
   (test-user:type! "kept")
-  (reload-modules! '((chat)))
   (chat-test/fake-talks:move! other "s-after")
   (test-user:settle)
   (check-equal? '(#f ("s-after" . "kept")) (list (assoc "s-new" (drafts)) (assoc "s-after" (drafts)))))

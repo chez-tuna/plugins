@@ -9,9 +9,9 @@
     (and (= 1 (length found)) (car found))))
 
 (test "the plugin advises keys:press! and layout:screen"
-  (let ([self (module-owner '(which-key))])
-    (check (memq self (owners keys:press!)))
-    (check (memq self (owners layout:screen)))))
+  (let ([self '(which-key)])
+    (check (member self (owners keys:press!)))
+    (check (member self (owners layout:screen)))))
 
 (test "the screen is the layout's and, while the popup shows, the popup after it, in one div.which-key-screen"
   (options:set! which-key:delay 0)
@@ -34,16 +34,3 @@
       (test-user:settle)
       (check-equal? 1 (- before (length (timers:live)))))))
 
-(test "unloading the plugin takes back its advice, its entry in web:client-removed and its timers, and its wrapper goes"
-  (test-user:press! "C-c w")
-  (let ([before (length (timers:live))] [entries (length (hooks:entries web:client-removed))] [self (module-owner '(which-key))])
-    (unload-owner! self)
-    (check-equal? '(1 1) (list (- before (length (timers:live))) (- entries (length (hooks:entries web:client-removed)))))
-    (check (not (memq self (owners layout:screen))))
-    (check (not (memq self (owners keys:press!)))))
-  (test-user:press! "z")
-  (check-equal? #f (wrapper (test-user:client)))
-  (check-equal? 1 (length (test-user:elements (test-user:screen) "layout-screen")))
-  (load-module! '(which-key))
-  (test-user:settle)
-  (check (wrapper (test-user:client))))

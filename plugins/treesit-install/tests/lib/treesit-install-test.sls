@@ -40,7 +40,6 @@
 
 (define (answer! v) (set! %answer v))
 
-
 (define (take-asked!) (let ([a %asked]) (set! %asked '()) a))
 
 (define (asked?) (pair? %asked))

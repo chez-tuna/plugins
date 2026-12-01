@@ -138,9 +138,8 @@
 (define (%highlight-input buffer problems)
   (let* ([language (languages:of (modes:major-mode buffer))]
          [grammar (%grammar-of language)])
-    ;; A job's problems outlive its buffer's language, as when the mode's
-    ;; plugin unloads, until the job stops at the end of the batch. They
-    ;; are the grammar's and its queries', which languages may share.
+    ;; A job's problems are the grammar's and its queries', which languages
+    ;; may share.
     (when (and grammar problems)
       (for-each
         (lambda (problem)
@@ -183,8 +182,8 @@
 ;; again a buffer whose highlighter raised, and report it at every scroll.
 (define (%drawn-ranges-changed view buffer) (%input-changed! buffer))
 
-;; A plugin that loads or reloads may declare a language, or change its
-;; query files, under buffers already open.
+;; A plugin that loads may declare a language, or change its query files,
+;; under buffers already open.
 (define (%module-loaded loaded name)
   (loaded name)
   (for-each %input-changed! (buffers:all)))

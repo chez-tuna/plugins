@@ -66,7 +66,7 @@
     (buffers:kill! plain)))
 
 (test "in the buffer of any run whose mode derives from compilation-errors:mode, kill-compilation stops that run"
-  (let ([grep (runs:start-for-user "*grep*" "echo going; sleep 30" (processes:options [directory "~/proj"]) compilation-errors:mode)])
+  (let ([grep (runs:start "*grep*" "echo going; sleep 30" (processes:options [directory "~/proj"]) compilation-errors:mode)])
     (going grep)
     (layout:switch-to-buffer grep)
     (run shell-commands:kill-compilation)

@@ -8,7 +8,7 @@
 (module %internals
   (client-record? code-client? connected-clients give-screen! call-page ask-and-wait start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
-   home-path? valid-name? on-main-thread? open-code-client! post-code-input! close-code-client! close-owner-clients!
+   home-path? valid-name? on-main-thread? open-code-client! post-code-input! close-code-client!
    wait-until-applied listening-url as-page-would suspend-for-client-input)
 
   (define main-thread (get-thread-id))
@@ -107,12 +107,8 @@
   (define removal-seconds 3600)
   (define heartbeat-seconds 15)
 
-  ;; From the first step of web's unload a request thread can no longer
-  ;; act as web; what it would have handed over is dropped, as the page
-  ;; is going away.
   (define (spawn-as-web procedure)
-    (guard (c [(and (unloaded? c) (eq? (unloaded-owner c) %self)) #f])
-      (call-as-owner %self (lambda () (spawn-task procedure)))))
+    (call-as-owner %self (lambda () (spawn-task procedure))))
 
   (define (post-as-web thunk)
     (spawn-as-web (lambda (restore) (thunk))))
@@ -145,8 +141,8 @@
                 (client-quit-cancelled-set! c t)
                 (cancel-task t 'quit)))))))
 
-  ;; LEFT runs under the lock. A stop and an unload's raise pass every
-  ;; handler, so a wind sees the task leave; its after thunk also runs
+  ;; LEFT runs under the lock. A stop passes every handler, so a wind sees
+  ;; the task leave; its after thunk also runs
   ;; each time the loop switches the paused task out, which is no
   ;; leaving. A hold! once the task has left takes nothing, since nothing
   ;; would release it.
@@ -450,18 +446,14 @@
 
   (define upload-failed (response 500 '(("content-type" . "text/plain")) "The upload's handler failed\n"))
 
-  ;; The server's copy of the table keeps an entry until the batch that
-  ;; unloads its module ends, so its owner may have begun to unload: the
-  ;; name then has no handler. Advice on report may touch editor state, so a
-  ;; handler's raise is reported on the main thread, as the handler's
-  ;; module's.
+  ;; Advice on report may touch editor state, so a handler's raise is
+  ;; reported on the main thread, as the handler's module's.
   (define (run-upload entry c body)
-    (guard (e [(and (unloaded? e) (eq? (unloaded-owner e) (caddr entry))) not-found])
-      (call-as-owner (caddr entry)
-        (lambda ()
-          (guard (e [#t (spawn-task (lambda (restore) (report e))) upload-failed])
-            ((cadr entry) c body)
-            no-content)))))
+    (call-as-owner (caddr entry)
+      (lambda ()
+        (guard (e [#t (spawn-task (lambda (restore) (report e))) upload-failed])
+          ((cadr entry) c body)
+          no-content))))
 
   (define (upload request)
     (let* ([parts (request-parts request "/upload/")]
@@ -535,8 +527,7 @@
   (define (call-code-page c procedure . arguments)
     (let ([owner (code-page-owner (client-code c))])
       (guard (e [(not (cancelled? e))
-                 (unless (and (unloaded? e) (eq? (unloaded-owner e) owner))
-                   (report e))
+                 (report e)
                  (when (with-lock (and (not (client-removed? c)) (begin (remove-client! c) #t)))
                    (post-as-web (lambda () (forget-client! c))))
                  #f])
@@ -690,12 +681,8 @@
             (sse-response stream)))))
 
   (define (owner-folder owner)
-    (let ([name (owner-name owner)])
-      (if (eq? (module-owner name) owner)
-          (let-values ([(source object found?)
-                        (default-library-search-handler 'web name (library-directories) (library-extensions))])
-            (and source (path-parent source)))
-          configuration-folder)))
+    (let ([source (module-file owner)])
+      (if source (path-parent source) configuration-folder)))
 
   (define (table-files table)
     (map (lambda (entry) (list (car entry) (cdr entry) (tables:owner table (car entry))))
@@ -1226,10 +1213,6 @@
     (when (with-lock (and (not (client-removed? c)) (begin (remove-client! c) #t)))
       (forget-client! c)))
 
-  (define (close-owner-clients! owner)
-    (for-each close-code-client!
-      (with-lock (filter (lambda (c) (eq? (code-page-owner (client-code c)) owner)) code-clients))))
-
   (define (listening-url)
     (and listening-port (format "http://127.0.0.1:~a/" listening-port)))
 
@@ -1354,11 +1337,6 @@
 
 (define (url) (listening-url))
 
-(advice-add! owner-unloading
-  (lambda (next owner)
-    (next owner)
-    (close-owner-clients! owner)))
-
 (advice-add! batch-ended
   (lambda (ended)
     (ended)
@@ -1367,4 +1345,4 @@
     (refresh-head-files!)
     (refresh-upload-handlers!)))
 
-(on-unload stop-server!)
+(on-exit stop-server!)

@@ -864,16 +864,6 @@
   (when (string? key) (clear-messages!))
   (press client key))
 
-(define (%unload)
-  (for-each
-    (lambda (p)
-      (end-prompt! p)
-      (cancel-task (prompt-task p)))
-    prompts)
-  (let ([v (bar-view)])
-    (when v (layout:delete-part! (layout:view-node v))))
-  (buffers:kill! buffer))
-
 (modes:set-major-mode mode buffer)
 (at-bottom buffer)
 (narrow-views! #f)
@@ -921,4 +911,3 @@
 (hooks:add! buffers:kill-queries %keep-buffer)
 (advice-add! echo-area:hidden? %hide-echo-area)
 (advice-add! keys:press! %clear-on-key)
-(on-unload %unload)

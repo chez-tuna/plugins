@@ -79,28 +79,6 @@
   (languages:define-language "twin-b" (mode twin))
   (check-equal? "twin-a" (languages:of twin)))
 
-(test "a configuration's form sets only the facts it names; the plugin's others stay, and unloading it restores the plugin's"
-  (let ([configuration (make-owner '(configuration))])
-    (call-as-owner configuration
-      (lambda () (languages:define-language "shellish" (file-names "shellish" "shellishx") (word-characters "$")) (void)))
-    (check-equal? '("shellish" "shellishx") (tables:ref languages:file-names "shellish" #f))
-    (check-equal? "$" (tables:ref languages:word-characters "shellish" #f))
-    (check (eq? languages-test/shellish:shellish (tables:ref languages:grammar "shellish" #f)))
-    (check-equal? shellish (tables:ref languages:mode "shellish" #f))
-    (unload-owner! configuration)
-    (check-equal? '("shellish" ".shellishrc") (tables:ref languages:file-names "shellish" #f))
-    (check-equal? #f (tables:ref languages:word-characters "shellish" #f))))
-
-(test "a language that borrows a grammar names it through its plugin, and a reload of that plugin reloads the borrower, so both name the grammar it defines"
-  (check (eq? languages-test/shellish:shellish (tables:ref languages:grammar "envish" #f)))
-  (reload-modules! '((languages-test shellish)))
-  (check (eq? languages-test/shellish:shellish (tables:ref languages:grammar "envish" #f)))
-  (check (eq? (tables:ref languages:grammar "shellish" #f) (tables:ref languages:grammar "envish" #f))))
-
-(test "unloading the declaring plugin takes its entries back"
-  (unload-owner! (module-owner '(languages-test envish)))
-  (check-equal? '(#f #f #f) (map (lambda (t) (tables:ref t "envish" #f)) (list languages:mode languages:file-names languages:grammar))))
-
 (test "each fact has a checked reader: the entry, else the empty value, raising for an entry of another shape, naming the language"
   (check-equal? '(("shellish" ".shellishrc") ("shellish") (#\( #\{) "_-" #f)
                 (list (languages:file-names-of "shellish") (languages:interpreters-of "shellish")
@@ -115,7 +93,7 @@
                 (list (languages:file-names-of "none") (languages:interpreters-of "none") (languages:line-comments-of "none")
                       (languages:block-comments-of "none") (languages:strings-of "none") (languages:brackets-of "none")
                       (languages:word-characters-of "none") (languages:symbol-characters-of "none") (languages:grammar-of "none")))
-  (let ([configuration (make-owner '(configuration))])
+  (let ([configuration '(configuration)])
     (call-as-owner configuration
       (lambda ()
         (for-each (lambda (t) (tables:set! t "broken" 'junk))
@@ -134,6 +112,5 @@
       '("the entry is not a list of file name patterns" "the entry is not a list of programs"
         "the entry is not a list of delimiters" "the entry is not a list of delimiters" "the entry is not a list of delimiters"
         "the entry is not a list of pairs of characters" "the entry is not a string" "the entry is not a string"
-        "the entry is not a grammar"))
-    (unload-owner! configuration))
+        "the entry is not a grammar")))
   (check-raises (buffers-test:raised? 'languages:strings-of "not a language") (languages:strings-of 'shellish)))

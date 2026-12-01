@@ -8,7 +8,6 @@
 (define (opened client)
   (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls! client))))
 
-
 (keys:bind! keys:global "C-c u" browse-url:open)
 
 (test "run by a key, browse-url:open asks URL: and opens the answer in a new tab of the browser whose key ran it, and no other"

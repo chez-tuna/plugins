@@ -1,7 +1,4 @@
 #!tuna
-;; Imports no plugin, so a test that reloads file-watch can use it while
-;; file-watch and its importers unload.
-
 (define %readlink (begin (load-shared-object #f) (foreign-procedure "readlink" (string u8* size_t) ssize_t)))
 
 (define %kcmp-file 0)

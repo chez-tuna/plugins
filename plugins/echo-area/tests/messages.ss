@@ -93,11 +93,7 @@
   (check-raises (echo-area-test:raised? 'echo-area:face "not a face or #f") (parameterize ([echo-area:face "red"]) #t))
   (check-raises (lambda (c) (assertion-violation? c)) (options:set! echo-area:log-max -1)))
 
-(test "a killed log made again by another module's code is silent after that module unloads, and so is one made by code acting for no module"
-  (buffers:kill! (buffers:find "*Messages*"))
-  (echo-area-test/poker:poke)
-  (unload-owner! (module-owner '(echo-area-test poker)))
-  (check-equal? (list "Poked\n" #t) (list (messages) (buffers:silent? (buffers:find "*Messages*"))))
+(test "a killed log made again by code acting for no module is silent"
   (buffers:kill! (buffers:find "*Messages*"))
   (let* ([late? #t] [late (lambda (ended) (ended) (when late? (set! late? #f) (echo-area:message! "Late")))])
     (advice-add! batch-ended late)

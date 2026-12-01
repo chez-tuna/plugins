@@ -66,14 +66,3 @@
   (check-equal? (map (lambda (b) (list modes-test/text:mode 70)) buffers)
                 (map (lambda (b) (list (modes:major-mode b) (local modes-test/fill:column b))) buffers)))
 
-(test "after the storm a reload of a mode's plugin gives its values back, and keys find the modes' keymaps"
-  (let ([b (car buffers)])
-    (buffers:with-buffer b (options:set-local! modes-test/fill:column 20))
-    (modes:set-major-mode modes-test/code:mode b)
-    (buffers:with-buffer b (options:set-local! modes-test/fill:mode #t))
-    (reload-modules! '((modes-test code)))
-    (check-equal? '(#t 79) (list (local modes-test/fill:mode b) (local modes-test/fill:column b)))
-    (views:set-buffer! (view) b)
-    (let ([found (views:call-with-view (view) (lambda () (keys:active-keymaps (test-user:client))))])
-      (check-equal? (list modes-test/fill:keymap modes-test/code:keymap prog:keymap)
-                    (filter (lambda (k) (memq k (list modes-test/fill:keymap modes-test/code:keymap prog:keymap))) found)))))

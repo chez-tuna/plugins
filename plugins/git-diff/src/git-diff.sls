@@ -84,7 +84,7 @@
 (buffers:define-kind %line)
 
 ;; A buffer's own values belong to this plugin whoever asks for the diff,
-;; so they outlive the module that asked.
+;; so the user's own local values beat them.
 (define (%set-local! . arguments)
   (call-as-owner %self (lambda () (apply options:set-local! arguments))))
 

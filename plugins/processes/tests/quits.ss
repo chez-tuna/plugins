@@ -55,7 +55,7 @@
       (let-values ([(follow holes) (following)])
         (let ([r (processes-test/recorder:make)]
               [user (processes:start-for-user "cat" '("/dev/zero") (processes:options [full-log (processes:full-log pause)]))])
-          (processes:attach! user 0 follow (processes-test/recorder:on-exit r))
+          (processes:attach! user follow (processes-test/recorder:on-exit r))
           (quits-for 2)
           (check-equal? 0 (holes))
           (check (advancing? user))

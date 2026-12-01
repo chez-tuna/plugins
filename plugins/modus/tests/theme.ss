@@ -71,6 +71,3 @@
 (test "a strip's edge cards, bordered in the strong border on the chrome, meet WCAG's 3:1 for graphics"
   (check-equal? '(5.22 4.45) (modus-test/modus-file:theme-contrast "border-strong" "chrome")))
 
-(test "turning the theme off takes its file back"
-  (unload-owner! (module-owner '(modus)))
-  (check-equal? #f (tables:ref web:stylesheets 'theme #f)))

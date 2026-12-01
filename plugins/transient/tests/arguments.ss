@@ -110,8 +110,3 @@
   (check-raises (lambda (c) (and (who-condition? c) (eq? 'transient:argument-value (condition-who c)) (string=? "not a string" (condition-message c))))
     (transient:argument-value '() 'strategy)))
 
-(test "when the plugin unloads while a valued switch's prompt waits, the command chosen quits, and the prompt goes"
-  (test-user:press! "C-c m - s")
-  (check-equal? '("Strategy: ") (minibuffer-test/screen:questions))
-  (check-equal? '(cancelled) (report-messages (lambda () (unload-owner! (module-owner '(transient))) (test-user:settle))))
-  (check-equal? '(#f #f) (list (transient-test:menu) (minibuffer:current-prompt))))

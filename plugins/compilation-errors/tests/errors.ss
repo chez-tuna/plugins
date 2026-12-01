@@ -94,7 +94,7 @@
   (check-equal? '((compilation-errors:goto-error "No error here")) (test-runner:shown-reports-during (lambda () (test-user:press! "RET")))))
 
 (test "a line cut between two pieces of output is read as one line"
-  (let ([b (runs:start-for-user "*pieces*" "printf 'a.c:'; sleep 0.3; printf '3:1: error: late\\n'" (processes:options [directory "~/proj"])
+  (let ([b (runs:start "*pieces*" "printf 'a.c:'; sleep 0.3; printf '3:1: error: late\\n'" (processes:options [directory "~/proj"])
              compilation-errors:mode)])
     (test-runner:wait-until (lambda () (runs:status b)))
     (layout:switch-to-buffer b)
@@ -172,15 +172,6 @@
   (check-raises assertion-violation? (compilation-errors:make-pattern 'x 1 2 #f 'error))
   (check-raises assertion-violation? (compilation-errors:make-pattern "x" 0 2 #f 'error))
   (check-raises assertion-violation? (compilation-errors:make-pattern "x" 1 2 #f 'fatal)))
-
-(test "a reload of compilation-errors keeps a build's errors"
-  (reload-modules! '((compilation-errors)))
-  (layout:select! bv)
-  (layout:switch-to-buffer build)
-  (views:set-point! bv 1)
-  (test-user:press! "M-n")
-  (check-equal? "a.c:2:9: error: c undeclared" (line-at bv))
-  (check-equal? '("error" "a.c") (assoc "error" (compilation-errors-test:faced bv))))
 
 (test "an error whose file does not exist says so, and the next M-g n goes past it"
   (let ([b (compilation-errors-test:build! "*gone*" '("a.c:2:1: error: one" "gone.c:2:1: error: two" "sub/b.c:3:1: error: three"))])

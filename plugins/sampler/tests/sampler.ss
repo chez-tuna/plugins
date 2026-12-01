@@ -37,9 +37,8 @@
   (fold-right (lambda (x kept) (if (member x kept) kept (cons x kept))) '() items))
 
 (define (with-owner name thunk)
-  (let ([o (make-owner name)])
-    (call-as-owner o thunk)
-    o))
+  (call-as-owner name thunk)
+  name)
 
 (test "a source nobody wants has no interval, reads nothing and holds no timer"
   (check-equal? #f (sampler:interval counter))
@@ -61,9 +60,9 @@
     (check (for-all (lambda (r) (flonum? (car r))) readings))
     (check-equal? (sampler:last-time counter) (car (car readings)))
     (check (for-all (lambda (s) (eq? (car s) counter)) sampled))
-    (unload-owner! viewer)
+    (call-as-owner viewer (lambda () (sampler:unwant counter)))
     (check-equal? #f (sampler:interval counter))
-    (check-equal? timers-before (length (timers:live)))))
+    (test-runner:wait-until (lambda () (= timers-before (length (timers:live)))))))
 
 (test "two owners share one job at the shorter interval, and each reading reaches on-sample once"
   (reset!)
@@ -76,14 +75,14 @@
     (check-equal? (+ starts-before 1) starts)
     (check (<= 3 (length readings) 4))
     (check (apply = (map cadr readings)))
-    (test "when the faster owner unloads, the interval lengthens with no new job; the last unload stops both"
-      (unload-owner! fast)
+    (test "when the faster owner takes its want back, the interval lengthens with no new job; the last one taken back stops both"
+      (call-as-owner fast (lambda () (sampler:unwant counter)))
       (check-equal? 5 (sampler:interval counter))
       (let ([count (length readings)])
         (timers:sleep 2)
         (check-equal? count (length readings)))
       (check-equal? (+ starts-before 1) starts)
-      (unload-owner! slow)
+      (call-as-owner slow (lambda () (sampler:unwant counter)))
       (check-equal? #f (sampler:interval counter))
       (check-equal? '() (sampler:wants counter)))))
 
@@ -92,7 +91,7 @@
   (set! delay 0.8)
   (let ([viewer (with-owner '(viewer slow-reads) (lambda () (sampler:want counter 0.25)))])
     (timers:sleep 3)
-    (unload-owner! viewer)
+    (call-as-owner viewer (lambda () (sampler:unwant counter)))
     (let ([times (reverse (map car readings))])
       (check (<= 2 (length times) 5))
       (check (let loop ([times times])
@@ -107,12 +106,12 @@
     (sampler:read-now! counter)
     (wait-for-readings 2)
     (check-equal? '(1 0) (map caddr readings))
-    (unload-owner! viewer))
+    (call-as-owner viewer (lambda () (sampler:unwant counter))))
   (check-raises assertion-violation? (sampler:read-now! counter)))
 
 (test "a want must be a finite positive number of seconds; half a second is one"
   (reset!)
-  (let ([o (make-owner '(viewer half))])
+  (let ([o '(viewer half)])
     (call-as-owner o
       (lambda ()
         (check-raises assertion-violation? (sampler:want counter 0))
@@ -121,13 +120,13 @@
         (check-raises assertion-violation? (sampler:want 'counter 1))
         (sampler:want counter 0.5)))
     (timers:sleep 1.3)
-    (unload-owner! o)
+    (call-as-owner o (lambda () (sampler:unwant counter)))
     (let ([times (map car readings)])
       (check (>= (length times) 3))
       (check-equal? (length times) (length (remove-duplicates times))))))
 
 (test "an owner with no want takes nothing back by unwant; wants lists each owner's"
-  (let ([o (make-owner '(viewer none))] [p (make-owner '(viewer some))])
+  (let ([o '(viewer none)] [p '(viewer some)])
     (call-as-owner p (lambda () (sampler:want counter 30)))
     (call-as-owner o (lambda () (sampler:unwant counter)))
     (check-equal? (list (cons p 30)) (sampler:wants counter))
@@ -135,8 +134,8 @@
     (check-equal? (list (cons p 20)) (sampler:wants counter))
     (call-as-owner p (lambda () (sampler:unwant counter)))
     (check-equal? '() (sampler:wants counter))
-    (unload-owner! o)
-    (unload-owner! p)))
+    (call-as-owner o (lambda () (sampler:unwant counter)))
+    (call-as-owner p (lambda () (sampler:unwant counter)))))
 
 (test "sources are offered, checked and shown by name"
   (check (sampler:source? counter))
@@ -146,12 +145,6 @@
   (check-equal? "#<source (test-file sampler sampler) counter>" (format "~s" counter)))
 
 (define idle sampler-test/idle:idle)
-
-(test "a source whose module unloads leaves the list of sources, and a want of it raises"
-  (check (memq idle (sampler:all)))
-  (unload-owner! (module-owner '(sampler-test idle)))
-  (check-equal? #f (memq idle (sampler:all)))
-  (check-raises assertion-violation? (sampler:want idle 1)))
 
 (load-module! '(sampler-test idle))
 

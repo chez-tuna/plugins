@@ -1,6 +1,4 @@
 #!tuna
-;; No import of acp, so a test that unloads acp keeps what it knows of the
-;; fake agents.
 (import (processes) (json) (timers) (test-runner))
 
 (define folder

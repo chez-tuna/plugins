@@ -42,6 +42,3 @@
   (check-equal? '() (test-runner:reports-during (lambda () (plugins:load-configuration!) (test-runner:wait-for-batch))))
   (check-equal? 2 (command-line-test:level)))
 
-(test "a reload of the plugin evaluates no argument again"
-  (check-equal? '() (test-runner:reports-during (lambda () (reload-modules! '((command-line))) (test-user:settle))))
-  (check-equal? 4 (length evaluated)))

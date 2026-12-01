@@ -38,14 +38,6 @@
     (modes:run-delayed-hooks b)
     (check-equal? '() (take-calls!))))
 
-(test "a buffer whose hooks wait is left out of the runs after a module loads"
-  (let ([waiting (buffers:make "waiting" "x")] [set (buffers:make "set" "x")])
-    (modes:set-major-mode-delaying-hooks modes-test/code:mode waiting)
-    (modes:set-major-mode modes-test/code:mode set)
-    (take-calls!)
-    (reload-modules! '((modes-test fill)))
-    (check-equal? (list (list 'hook set)) (filter (lambda (c) (memq (cadr c) (list waiting set))) (take-calls!)))
-    (check-equal? #t (modes:hooks-delayed? waiting))))
 
 (test "setting the mode as usual ends the wait"
   (let ([b (buffers:make "set later" "x")])

@@ -22,11 +22,11 @@
 (define-record-type (%set %make-set set?)
   (nongenerative)
   (sealed #t)
-  (fields name (mutable on-drop) symbols eqvs strings eqs weak-eqs equals (mutable sequence))
+  (fields name symbols eqvs strings eqs weak-eqs equals (mutable sequence))
   (protocol
     (lambda (new)
-      (lambda (name on-drop)
-        (new name on-drop (make-hashtable symbol-hash eq?) (make-eqv-hashtable)
+      (lambda (name)
+        (new name (make-hashtable symbol-hash eq?) (make-eqv-hashtable)
              (make-hashtable string-hash string=?) (make-eq-hashtable) (make-weak-eq-hashtable)
              (make-hashtable equal-hash equal?) 0)))))
 
@@ -77,8 +77,8 @@
     (unless (eqv? (get-thread-id) %main-thread)
       (assertion-violation who "only the main thread makes changes"))
     (let ([o (current-owner)])
-      (unless (and o (owner-live? o) (not (equal? (owner-name o) '(tuna))))
-        (assertion-violation who "this code acts for no live owner" o))
+      (unless (and o (not (equal? o '(tuna))))
+        (assertion-violation who "this code acts for no owner" o))
       o))
 
   ;; A change is made masked, so a cancel never leaves a set half changed.
@@ -94,14 +94,10 @@
                 (cons (%make-item o value removal? n)
                       (remp (lambda (i) (eq? (%item-owner i) o)) (%items s key))))))))))
 
-  ;; A removal hides the entries of owners ranked below it. Owners whose
-  ;; unload has begun count for nothing, whether or not their entries are
-  ;; dropped yet.
   (define (%in-effect items)
     (let loop ([items (reverse items)] [kept '()])
       (cond
         [(null? items) kept]
-        [(not (owner-live? (%item-owner (car items)))) (loop (cdr items) kept)]
         [(%item-removal? (car items)) kept]
         [else (loop (cdr items) (cons (car items) kept))]))))
 
@@ -109,15 +105,12 @@
 
 (define %sets (make-eq-hashtable))
 
-(define (make name on-drop)
+(define (make name)
   (unless (symbol? name) (assertion-violation 'owned:make "not a symbol" name))
-  (unless (procedure? on-drop) (assertion-violation 'owned:make "not a procedure" on-drop))
-  (let ([s (hashtable-ref %sets name #f)])
-    (if s
-        (begin (%set-on-drop-set! s on-drop) s)
-        (let ([s (%make-set name on-drop)])
-          (hashtable-set! %sets name s)
-          s))))
+  (or (hashtable-ref %sets name #f)
+      (let ([s (%make-set name)])
+        (hashtable-set! %sets name s)
+        s)))
 
 (define (add! s key value) (%put! 'owned:add! s key value #f))
 
@@ -151,36 +144,3 @@
       (list (%set-symbols s) (%set-eqvs s) (%set-strings s) (%set-eqs s) (%set-equals s)))
     (map (lambda (p) (%make-entry (%item-owner (car p)) (cdr p) (%item-value (car p))))
          (list-sort (lambda (a b) (%item<? (car a) (car b))) all))))
-
-;; After the owner's own clean-up, so its entries count until it is done
-;; with them; the set's maker learns what changed through on-drop.
-(define (%drop-owner! owner)
-  (let-values ([(names sets) (hashtable-entries %sets)])
-    (vector-for-each
-      (lambda (s)
-        (let ([changed? #f])
-          (for-each
-            (lambda (t)
-              (let-values ([(keys values) (hashtable-entries t)])
-                (vector-for-each
-                  (lambda (key items)
-                    (when (exists (lambda (i) (eq? (%item-owner i) owner)) items)
-                      (set! changed? #t)
-                      (%store! s key (remp (lambda (i) (eq? (%item-owner i) owner)) items))))
-                  keys values)))
-            (list (%set-symbols s) (%set-eqvs s) (%set-strings s) (%set-eqs s) (%set-weak-eqs s)
-                  (%set-equals s)))
-          (when changed?
-            (%call-reporting (%set-on-drop s)))))
-      sets)))
-
-;; One set's on-drop that raises must not keep the others from learning
-;; of the drop.
-(define (%call-reporting thunk)
-  (guard (c [(cancelled? c) (raise c)] [#t (report c)])
-    (thunk)))
-
-(advice-add! owner-unloading
-  (lambda (next owner)
-    (next owner)
-    (%drop-owner! owner)))

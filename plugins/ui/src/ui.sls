@@ -81,8 +81,6 @@
                 (let ([g (document:node-attribute t 'generation)])
                   (and (fixnum? g) g))))))
 
-  ;; A list met afresh, as after this module reloads, may hold rows a
-  ;; previous instance wrote, so its first generation is past theirs.
   (define (set-list-state! b node count draw heading choose)
     (let ([state (list-state b node)])
       (if state
@@ -650,8 +648,7 @@
             [else 'show]))))
 
   ;; A section with no record keeps a fold the view already has, as one
-  ;; views restores with a buffer it showed before, or one made before
-  ;; this module was reloaded.
+  ;; views restores with a buffer it showed before.
   (define (visibility view record section identity folds)
     (let ([table (visibilities-table record)])
       (or (hashtable-ref table identity #f)
@@ -1268,8 +1265,6 @@
 (define (%times verb n)
   (string-append verb " " (number->string n) (if (= n 1) " time" " times")))
 
-;; The count lives in the button's attributes, so it outlives a reload of
-;; this module as the buffer does.
 (commands:define-command (%count-push [button (pushed-button)])
   "Counts a push of a showcase button or link in its label."
   (let ([n (+ (document:node-attribute button 'n 0) 1)] [verb (document:node-attribute button 'verb)])
@@ -1448,8 +1443,3 @@
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
 (hooks:add! buffers:killed forget-buffer!)
-
-;; A list's rows are this module's, so a showcase made before a reload
-;; gets them again.
-(let ([b (%showcase-buffer)])
-  (when b (%fill-showcase! b)))

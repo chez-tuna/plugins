@@ -45,7 +45,7 @@
   (check-equal? #f (file-exists? (shell-commands-test:home-path "ran"))))
 
 (test "with a prefix argument every region is asked first whether it takes text, so in a buffer that refuses the programs never run"
-  (let ([ended-run (runs:start-for-user "*ended*" "echo some output")])
+  (let ([ended-run (runs:start "*ended*" "echo some output")])
     (shell-commands-test:ended ended-run)
     (check-equal? '((1 5)) (shell-commands-test:regions! ended-run '(1 5)))
     (check-equal? '((shell-commands:shell-command-on-region "*ended* is read-only"))

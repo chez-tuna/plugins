@@ -74,7 +74,7 @@
   "Maps a language, as languages:of gives a mode's, to the servers its buffers get: a list whose elements are each a server's name or a list of names, of which the first whose program is found serves.")
 
 (define (%exported-name id)
-  (let ([owner (owner-name (current-owner))])
+  (let ([owner (current-owner)])
     (if (member owner '((init) (repl)))
         id
         (string->symbol
@@ -2299,4 +2299,3 @@
 (hooks:add! files:after-save %did-save)
 (hooks:add! commands:before-command %clear-highlights!)
 (hooks:add! commands:after-command %after-command)
-(on-unload (lambda () (for-each (lambda (conn) (%conn-shutting-down?-set! conn #t)) %connections)))

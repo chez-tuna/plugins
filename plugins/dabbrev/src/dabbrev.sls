@@ -337,4 +337,3 @@
 (keys:bind! keys:global "M-/" expand)
 (keys:bind! keys:global "C-M-/" completion)
 (hooks:add! commands:after-command %forget-after)
-(on-unload %forget!)

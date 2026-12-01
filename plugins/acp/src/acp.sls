@@ -81,7 +81,7 @@
       [_ (syntax-violation 'acp:agent "expected (acp:agent title-expr command-expr [clause expr] ...)" x)])))
 
 (define (%exported-name id)
-  (let ([owner (owner-name (current-owner))])
+  (let ([owner (current-owner)])
     (if (member owner '((init) (repl)))
         id
         (string->symbol (format "~{~a~^/~}:~a" owner id)))))
@@ -564,8 +564,8 @@
     [notification (lambda (c method params) (%notified link method params))]
     [exit (lambda (c status) (%link-exited! link status))]))
 
-;; As acp, so an answer to a request a command sent is handled in a task of
-;; acp's, which its unload ends, not of (repl)'s, which outlives acp.
+;; As acp, so what an answer's handler changes is acp's, not that of the
+;; REPL, whose command sent the request.
 (define (%send-async! link method params on-result on-error)
   (call-as-owner %self
     (lambda () (jsonrpc:request-async (link-connection link) method params on-result on-error))))
@@ -1004,8 +1004,6 @@
 ;; The hold is released where the answer arrives, not as the task unwinds,
 ;; so a task stopped or cancelled while it waits still lets the program
 ;; stop once the listing is answered.
-(define %listings '())
-
 (define (saved-sessions agent-name directory)
   (%check-agent-name 'acp:saved-sessions agent-name)
   (%check-directory 'acp:saved-sessions directory)
@@ -1015,11 +1013,9 @@
            (suspend
              (lambda (resume)
                (define (tell! thunk)
-                 (set! %listings (remq refused! %listings))
                  (unless (eq? (task-state task) 'done) (resume thunk)))
                (define (refused! message)
                  (let ([c (%refusal 'acp:saved-sessions message)]) (tell! (lambda () (raise c)))))
-               (set! %listings (cons refused! %listings))
                (%when-ready! link
                  (lambda ()
                    (if (%link-running? link)
@@ -1179,16 +1175,6 @@
               (list (cons (config-option-id o) value))))
     (%save!)
     (%changed! s)))
-
-;; A task waiting on a session or a listing would wait for ever once acp
-;; is gone.
-(on-unload
-  (lambda ()
-    (%save!)
-    (for-each
-      (lambda (s) (%wake! s (let ([c (%refusal 'acp "acp was unloaded")]) (lambda () (raise c)))))
-      %sessions)
-    (for-each (lambda (refused!) (refused! "acp was unloaded")) %listings)))
 
 ;; The configuration's agents are set after this body runs, and so before
 ;; the task starts.

@@ -149,9 +149,3 @@
     (test-user:settle)
     (check-equal? '(#f 2) (list (isearch:current third) (isearch-test:point)))))
 
-(test "unloading isearch ends every search"
-  (isearch-test:show! "u" "foo\n")
-  (test-user:press! "C-s f o")
-  (unload-owner! (module-owner '(isearch)))
-  (test-user:settle)
-  (check-equal? #f (keys:prompt (test-user:client))))
