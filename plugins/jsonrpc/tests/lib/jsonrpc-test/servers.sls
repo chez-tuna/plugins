@@ -5,7 +5,7 @@
 
 ;; The stand-in server is a Chez script, not a test file, so it sits in
 ;; lib/; a test reaches its plugin's files in the install's copy.
-(define (%fake-server framing)
+(define (fake-server framing)
   (set! %records (+ %records 1))
   (let ([record (format "~a/record-~a" (getenv "HOME") %records)] [tuna (car (command-line))])
     (values
@@ -16,11 +16,15 @@
 (define start!
   (case-lambda
     [(name handlers)
-     (let-values ([(command record) (%fake-server (jsonrpc:framing content-length))])
+     (let-values ([(command record) (fake-server (jsonrpc:framing content-length))])
        (values (jsonrpc:start name command handlers) record))]
     [(name handlers framing)
-     (let-values ([(command record) (%fake-server framing)])
+     (let-values ([(command record) (fake-server framing)])
        (values (jsonrpc:start name command handlers (processes:options) framing) record))]))
+
+(define (start-for-user! name handlers)
+  (let-values ([(command record) (fake-server (jsonrpc:framing lines))])
+    (values (jsonrpc:start-for-user name command handlers) record)))
 
 (define start
   (case-lambda

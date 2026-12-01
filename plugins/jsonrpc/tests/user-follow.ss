@@ -1,0 +1,133 @@
+(import (tuna) (test) (test-runner) (options) (processes) (jsonrpc) (jsonrpc-test servers) (jsonrpc-test follower))
+
+(define (notification-line method)
+  (format "{\"jsonrpc\":\"2.0\",\"method\":\"~a\",\"params\":{\"n\":1}}" method))
+
+(define (count-of line lines) (length (filter (lambda (l) (string=? l line)) lines)))
+
+(define (starts? prefix line)
+  (and (>= (string-length line) (string-length prefix)) (string=? prefix (substring line 0 (string-length prefix)))))
+
+(define (notified) (map cadr (filter (lambda (event) (eq? (car event) 'notification)) (jsonrpc-test/follower:noted))))
+
+(define (reload-follower!) (reload-modules! '((jsonrpc-test follower))))
+
+(test "jsonrpc:output-end is the offset after the last message delivered, a line's end"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [process (jsonrpc:connection-process c)]
+         [line-length (+ (string-length (notification-line "A")) 1)])
+    (check-equal? 0 (jsonrpc:output-end c))
+    (check-equal? "sent" (jsonrpc:request c "notify" '(("methods" . #("A" "B" "C")))))
+    (check-equal? (list (cons "A" line-length) (cons "B" (* 2 line-length)) (cons "C" (* 3 line-length)))
+      (jsonrpc-test/follower:ends))
+    (check-equal? (processes:output-end process) (jsonrpc:output-end c))
+    (jsonrpc:stop! c)))
+
+(test "a follower reloaded follows from the offset it saved: the messages after it again, in order, then new ones; its requests' ids go on from the connection's; the events log shows each message once"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [record (cadr started)]
+         [answered #f])
+    (check-equal? "sent" (jsonrpc:request c "notify" '(("methods" . #("A" "B" "C")))))
+    (let ([after-b (cdr (assoc "B" (jsonrpc-test/follower:ends)))])
+      (reload-follower!)
+      (jsonrpc:request-async c "notify" '(("methods" . #("D" "E"))) (lambda (v) (set! answered v)) (lambda (e) (set! answered e)))
+      (jsonrpc-test/servers:wait-for-records record 2)
+      (check-equal? after-b (jsonrpc-test/follower:follow! c after-b))
+      (check-equal? after-b (jsonrpc:output-end c))
+      (test-runner:wait-until (lambda () answered))
+      (check-equal? "sent" answered)
+      (check-equal? '("C" "D" "E") (notified))
+      (check-equal? "sent" (jsonrpc:request c "notify" '(("methods" . #("F")))))
+      (check-equal? '("C" "D" "E" "F") (notified))
+      (check (starts? "{\"jsonrpc\":\"2.0\",\"id\":3," (list-ref (jsonrpc-test/servers:record-of record) 2)))
+      (let ([lines (jsonrpc-test/servers:log-lines c)])
+        (check-equal? '(1 1 1 1) (map (lambda (m) (count-of (string-append "<-- " (notification-line m)) lines)) '("C" "D" "E" "F")))
+        (check-equal? 1 (count-of "<-- {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"sent\"}" lines))))
+    (jsonrpc:stop! c)))
+
+(test "following from an offset the log no longer holds starts at the oldest kept, the first, cut line logged as stray"
+  (options:set! processes:log-size 1000)
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)]
+         [methods (map (lambda (n) (format "m~2,'0d" n)) (iota 60))])
+    (check-equal? "sent" (jsonrpc:request c "notify" (list (cons "methods" (list->vector methods)))))
+    (reload-follower!)
+    (let ([start (jsonrpc-test/follower:follow! c 0)])
+      (check (> start 0))
+      (check-equal? "sent" (jsonrpc:request c "notify" '(("methods" . #("next")))))
+      (let* ([again (notified)] [kept (list-tail methods (- 60 (- (length again) 1)))])
+        (check (< (length kept) 60))
+        (check-equal? (append kept '("next")) again))
+      (check (exists (lambda (line) (starts? "stray: " line)) (jsonrpc-test/servers:log-lines c)))
+      (check (not (exists (lambda (line) (starts? "not JSON: " line)) (jsonrpc-test/servers:log-lines c))))))
+  (options:unset! processes:log-size))
+
+(test "a module cannot follow a connection another module follows; follow! checks its arguments"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [own (jsonrpc-test/follower:start-own!)])
+    (check-equal? '("already followed by" ((jsonrpc-test follower)))
+      (guard (e [(assertion-violation? e) (list (condition-message e) (condition-irritants e))])
+        (jsonrpc:follow! c 0 (jsonrpc:handlers))))
+    (reload-follower!)
+    (check-equal? '(jsonrpc:follow! "past the output's end")
+      (guard (e [(assertion-violation? e) (list (condition-who e) (condition-message e))])
+        (jsonrpc-test/follower:follow! c 100000)))
+    (check-equal? '(jsonrpc:follow! "not a user connection")
+      (guard (e [(assertion-violation? e) (list (condition-who e) (condition-message e))])
+        (jsonrpc-test/follower:follow! own 0)))
+    (check-equal? '(jsonrpc:follow! "not an output offset")
+      (guard (e [(assertion-violation? e) (list (condition-who e) (condition-message e))])
+        (jsonrpc-test/follower:follow! c -1)))
+    (jsonrpc:stop! c)))
+
+(test "a program that ends while nobody follows gives its output, then its exit status, to the next follower; then jsonrpc:find no longer finds it"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [process (jsonrpc:connection-process c)])
+    (check-equal? "sent" (jsonrpc:request c "notify" '(("methods" . #("A")))))
+    (let ([from (jsonrpc:output-end c)])
+      (unload-owner! (module-owner '(jsonrpc-test follower)))
+      (jsonrpc:request-async c "exit" (list (cons "status" 3) (cons "texts" (vector (string-append (notification-line "last") "\n"))))
+        (lambda (v) (void)) (lambda (e) (void)))
+      (test-runner:wait-until (lambda () (processes:status process)))
+      (check (eq? c (jsonrpc:find (jsonrpc:connection-id c))))
+      (load-module! '(jsonrpc-test follower))
+      (jsonrpc-test/follower:follow! c from)
+      (test-runner:wait-until (lambda () (member '(exit 3) (jsonrpc-test/follower:noted))))
+      (check-equal? '((notification "last") (exit 3)) (jsonrpc-test/follower:noted))
+      (check-equal? #f (jsonrpc:find (jsonrpc:connection-id c))))))
+
+(test "an answer whose waiter is gone reaches the follower's orphan clause as a response of (json-rpc), with its result or its error"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [record (cadr started)])
+    (check-equal? '(json-rpc-error -32602 "bad params")
+      (jsonrpc-test/servers:raised (lambda () (jsonrpc:request c "fail" '(("code" . -32602) ("message" . "bad params"))))))
+    (let ([waiting (jsonrpc-test/follower:request-in-task c "wait" '())])
+      (jsonrpc-test/servers:wait-for-records record 2)
+      (reload-follower!)
+      (check-equal? '(stopped) (call-with-values (lambda () (join-task waiting)) (lambda (how detail) (list how)))))
+    (let ([released #f])
+      (jsonrpc:request-async c "release" '() (lambda (v) (set! released v)) (lambda (e) (set! released e)))
+      (jsonrpc-test/follower:follow! c 0)
+      (test-runner:wait-until (lambda () released))
+      (check-equal? "released" released))
+    (check-equal? '((orphan 1 (error -32602)) (orphan 2 (result (("released" . 2)))))
+      (jsonrpc-test/follower:noted))
+    (jsonrpc:stop! c)))
+
+(define (permission-asked?)
+  (member '(request "session/request_permission" "E") (jsonrpc-test/follower:noted)))
+
+(test "a request delivered again goes to the request clause again; its answer is sent, unless the clause returns jsonrpc:already-answered"
+  (let* ([started (jsonrpc-test/follower:start!)] [c (car started)] [record (cadr started)]
+         [before-e (jsonrpc:output-end c)]
+         [answers (lambda () (length (filter (lambda (line) (starts? "{\"jsonrpc\":\"2.0\",\"id\":\"server-1\"" line))
+                                             (jsonrpc-test/servers:record-of record))))])
+    (check-equal? '(("result" . "allow"))
+      (jsonrpc:request c "ask" '(("method" . "session/request_permission") ("params" ("key" . "E")))))
+    (check-equal? 1 (answers))
+    (reload-follower!)
+    (jsonrpc-test/follower:skip! "E")
+    (jsonrpc-test/follower:follow! c before-e)
+    (test-runner:wait-until permission-asked?)
+    (check-equal? '#(1) (jsonrpc:request c "echo" '#(1)))
+    (check-equal? 1 (answers))
+    (reload-follower!)
+    (jsonrpc-test/follower:follow! c before-e)
+    (test-runner:wait-until permission-asked?)
+    (jsonrpc-test/servers:wait-for-records record 4)
+    (check-equal? 2 (answers))
+    (jsonrpc:stop! c)))
