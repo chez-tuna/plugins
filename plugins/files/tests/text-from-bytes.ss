@@ -38,6 +38,21 @@
     (check-equal? '(#f #f) (list (text-format-bom? format) (text-format-crlf? format))))
   (check-raises assertion-violation? (files:text-format (buffers:make "plain" "x"))))
 
+(test "decode-bytes in a literal buffer's format reads each byte as one character, past document:from-utf8's limit, and encode-document gives the bytes back"
+  (files-test:write-bytes! "~/literal.bin" #vu8(0 1))
+  (let* ([literal (files:text-format (files:visit-literally "~/literal.bin"))]
+         [bytes (joined (string->utf8 "caf\xE9;\r\n") (make-bytevector 200000 #xFF))])
+    (let-values ([(doc format) (decode-bytes bytes literal)])
+      (check-equal? (list 200007 #t) (list (string-length (document:text doc)) (text-format-literal? format)))
+      (check-equal? (string #\c #\a #\f #\xC3 #\xA9 #\return #\newline) (document:text doc 1 8))
+      (check (bytevector=? bytes (encode-document doc format))))))
+
+(test "decode-bytes in a text format reads the mark and line ends of the bytes it is given, whatever the format's, so each version encodes back to its own bytes"
+  (let-values ([(doc crlf) (decode-bytes (string->utf8 "a\r\nb\r\n"))])
+    (let-values ([(doc format) (decode-bytes (string->utf8 "a\nb\n") crlf)])
+      (check-equal? '(#f #f "a\nb\n") (list (text-format-crlf? format) (text-format-literal? format) (document:text doc)))))
+  (check-raises assertion-violation? (decode-bytes #vu8(97) 'literal)))
+
 (define (document-of text) (let-values ([(doc format) (decode-bytes (string->utf8 text))]) doc))
 
 (test "line-hunks gives each changed run of lines as old start and end, new start and end, counted from 0"

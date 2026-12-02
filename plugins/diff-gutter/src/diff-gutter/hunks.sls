@@ -17,8 +17,8 @@
   (define (found-staged-lines h) (vector-ref h 8))
   (define (found-committed-lines h) (vector-ref h 9))
 
-  (define (decoded bytes)
-    (let-values ([(doc format) (decode-bytes bytes)]) doc))
+  (define (decoded bytes format)
+    (let-values ([(doc found) (decode-bytes bytes format)]) doc))
 
   (define (line-starts doc)
     (let* ([s (document:text doc)] [n (string-length s)])
@@ -76,9 +76,9 @@
   ;; text is a hunk: a change the staged text holds and the buffer has
   ;; undone differs from the staged text only, and is shown unstaged, so
   ;; nothing the next commit carries goes unmarked.
-  (define (find-hunks buffer committed staged)
-    (let* ([committed-doc (decoded (or committed (make-bytevector 0)))]
-           [staged-doc (and staged (decoded staged))]
+  (define (find-hunks buffer committed staged format)
+    (let* ([committed-doc (decoded (or committed (make-bytevector 0)) format)]
+           [staged-doc (and staged (decoded staged format))]
            [c-hunks (line-hunks committed-doc buffer)]
            [s-hunks (if staged-doc (line-hunks staged-doc buffer) c-hunks)]
            [x-hunks (if staged-doc (line-hunks committed-doc staged-doc) '())]
@@ -132,12 +132,12 @@
                [else (cons (list (old-side h) (old-end h) a b) acc)]))]))
       '() s-hunks))
 
-  ;; The text is written back in TARGET's own format, so the rest of it
-  ;; keeps its bytes; replacements are made from the last, so the lines of
-  ;; those before stay where they were.
-  (define (replaced-lines target source replacements)
-    (let-values ([(doc format) (decode-bytes target)])
-      (let ([source-doc (if (bytevector? source) (decoded source) source)]
+  ;; The text is written back in the format TARGET was decoded in, so the
+  ;; rest of it keeps its bytes; replacements are made from the last, so
+  ;; the lines of those before stay where they were.
+  (define (replaced-lines target source replacements format)
+    (let-values ([(doc found) (decode-bytes target format)])
+      (let ([source-doc (if (bytevector? source) (decoded source format) source)]
             [starts (line-starts doc)])
         (let ([source-starts (line-starts source-doc)])
           (encode-document
@@ -147,4 +147,4 @@
                                   (lines-slice source-doc source-starts (caddr r) (cadddr r))))
               doc
               (list-sort (lambda (a b) (fx> (car a) (car b))) replacements))
-            format))))))
+            found))))))

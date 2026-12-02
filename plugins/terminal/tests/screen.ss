@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (terminal) (terminal-test))
+(import (tuna) (test) (test-runner) (test-user) (options) (ask) (buffers) (document) (views) (files) (files disk) (terminal) (terminal-test))
 
 (define t (terminal-test:shell!))
 
@@ -74,6 +74,21 @@
   (check-equal? '(("browse-url" . "https://example.org")) (browsed))
   (test-user:click! (terminal-test:view) (+ (position-of "https://tuna") 1) "C-<mouse-1>")
   (check-equal? '(("browse-url" . "https://tuna.example/x")) (browsed)))
+
+(test "a click on a link to a binary file asks before the file is read, offering n and l, as files:visit does"
+  (let ([path (terminal-test:home-file "blob.bin")] [asked '()])
+    (call-with-port (open-file-output-port path (file-options no-fail)) (lambda (p) (put-bytevector p (make-bytevector 10000 0))))
+    (options:set! ask:multiple-choice-reader
+      (lambda (question options)
+        (set! asked (cons (cons question (map ask:option-key options)) asked))
+        (ask:option-value (find (lambda (o) (string=? "l" (ask:option-key o))) options))))
+    (terminal:send! t "clear; echo blob.bin:1\r")
+    (terminal-test:wait-for t "blob.bin:1\n$ ")
+    (test-user:click! (terminal-test:view) (+ (position-of "blob.bin:1\n$ ") 1))
+    (test-runner:wait-until (lambda () (files:buffer-visiting path)))
+    (check-equal? '(("File blob.bin is binary (9.8 KiB), really open? " "n" "l")) asked)
+    (check (text-format-literal? (files:text-format (files:buffer-visiting path))))
+    (terminal-test:show! t)))
 
 (test "while the program takes the mouse its screen carries the mouse keymap and names cells, and a click with Control still opens a link"
   (terminal:send! t "clear; printf '\\e[?1000h\\e]8;;https://example.org/m\\e\\\\mouse\\e]8;;\\e\\\\\\n\\e]2;mouse\\a'; read x; printf '\\e[?1000l'\r")

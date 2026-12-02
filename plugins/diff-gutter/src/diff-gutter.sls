@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (views) (files) (jobs) (hooks) (options) (tables) (commands) (keys) (modes) (ask) (faces) (haml)
-        (web) (diff-gutter hunks))
+        (web) (only (files disk) plain-text-format) (diff-gutter hunks))
 
 (define %self (current-owner))
 
@@ -78,11 +78,11 @@
 
 (jobs:define-worker (%finder input emit)
   (import (diff-gutter hunks))
-  (emit (find-hunks (vector-ref input 0) (vector-ref input 1) (vector-ref input 2))))
+  (emit (find-hunks (vector-ref input 0) (vector-ref input 1) (vector-ref input 2) (vector-ref input 3))))
 
 (jobs:define-worker (%stager input emit)
   (import (diff-gutter hunks))
-  (emit (replaced-lines (vector-ref input 0) (vector-ref input 1) (vector-ref input 2))))
+  (emit (replaced-lines (vector-ref input 0) (vector-ref input 1) (vector-ref input 2) (vector-ref input 3))))
 
 (define (%busy? st) (or (%state-job st) (%state-finding st)))
 
@@ -115,8 +115,15 @@
   (%state-opened-set! st '())
   (%draw-opened! b st))
 
+;; A base is decoded as the buffer was, so a buffer read literally
+;; compares and stages byte for byte.
+(define (%text-format-of b) (if (files:path b) (files:text-format b) plain-text-format))
+
 ;; One diff runs per buffer; an edit while it runs owes one more, so the
-;; marks follow the latest text and a burst of keys runs at most two.
+;; marks follow the latest text and a burst of keys runs at most two. A
+;; diff that fails, as for a base whose bytes are not text, drops the
+;; base, so no waiter waits for a diff that cannot end and no edit starts
+;; another; the job reports the failure.
 (define (%diff! b)
   (let ([st (%state-of b)])
     (when (and st (%state-base st))
@@ -127,14 +134,20 @@
             (%state-job-set! st
               (call-as-owner %self
                 (lambda ()
-                  (jobs:start %finder (vector (buffers:document b) (%base-committed base) (%base-staged base))
+                  (jobs:start %finder (vector (buffers:document b) (%base-committed base) (%base-staged base) (%text-format-of b))
                     (lambda (found)
                       (%state-job-set! st #f)
                       (when (and (buffers:live? b) (eq? st (%state-of b)))
                         (if (and (eq? base (%state-base st)) (fx= version (buffers:version b)) (not (%state-again? st)))
                             (%install! b st found version)
                             (%diff! b)))
-                      (%wake! b st)))))))))))
+                      (%wake! b st))
+                    (lambda (ended)
+                      (when ended
+                        (%state-job-set! st #f)
+                        (%state-base-set! st #f)
+                        (when (buffers:live? b) (%clear! b st))
+                        (%wake! b st))))))))))))
 
 (define (%find-base b)
   (exists (lambda (finder) (guard (c [(not (cancelled? c)) (report c) #f]) (finder b)))
@@ -383,7 +396,7 @@
 
 (define (%write-staged! b st source replacements)
   (let* ([base (%state-base st)]
-         [bytes (call-as-owner %self (lambda () (jobs:call %stager (vector (%base-staged base) source replacements))))])
+         [bytes (call-as-owner %self (lambda () (jobs:call %stager (vector (%base-staged base) source replacements (%text-format-of b)))))])
     ((%base-stage! base) bytes)
     (%find! b)))
 

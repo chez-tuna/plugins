@@ -121,13 +121,13 @@
 
 (jobs:define-worker (%mapper input emit)
   (import (files disk))
-  (emit (line-hunks (vector-ref input 1) (let-values ([(doc format) (decode-bytes (vector-ref input 0))]) doc))))
+  (emit (line-hunks (vector-ref input 1) (let-values ([(doc format) (decode-bytes (vector-ref input 0) (vector-ref input 2))]) doc))))
 
 (define (%call worker input) (call-as-owner %self (lambda () (jobs:call worker input))))
 
 (jobs:define-worker (%version-mapper input emit)
   (import (files disk))
-  (emit (let ([decoded (lambda (bytes) (let-values ([(doc format) (decode-bytes bytes)]) doc))])
+  (emit (let ([decoded (lambda (bytes) (let-values ([(doc format) (decode-bytes bytes (vector-ref input 2))]) doc))])
           (line-hunks (decoded (vector-ref input 0)) (decoded (vector-ref input 1))))))
 
 (define (%file-of b)
@@ -138,6 +138,11 @@
           (values repository #f (and repository (substring p (string-length (git:repository-root repository)) (string-length p))))))))
 
 (define (%repository-of b) (let-values ([(repository revision file) (%file-of b)]) repository))
+
+;; A version of the file is decoded as the buffer was, so lines of a
+;; buffer read literally map byte for byte.
+(define (%text-format-of b)
+  (if (buffers:with-buffer b (git-file:revision)) (buffers:with-buffer b (git-file:text-format)) (files:text-format b)))
 
 ;; Adjacent chunks of one commit are one, as Magit's
 ;; magit-blame--make-overlays joins them. A removal's chunk shows the
@@ -179,7 +184,7 @@
                                 (append (if (memq (%state-type st) '(removal reverse)) '("--reverse") '()) (%state-arguments st))
                                 (cond
                                   [(and revision (not (string=? revision "{index}"))) revision]
-                                  [else (%call %encoder (vector (buffers:document b) (if revision (buffers:with-buffer b (git-file:text-format)) (files:text-format b))))])))])
+                                  [else (%call %encoder (vector (buffers:document b) (%text-format-of b)))])))])
         (when (and blame (buffers:live? b) (eq? st (%state-of b)))
           (%state-chunks-set! st (%chunks b blame repository (eq? (%state-type st) 'removal)))
           (%state-done?-set! st #t)
@@ -268,13 +273,13 @@
 ;; Point's line is the chunk's line in the chunk's own commit, as Magit's
 ;; orig-line gives it, then the line of the previous version that
 ;; corresponds, by a line diff of the two, which Magit leaves to do.
-(define (%previous-line repository c line first)
+(define (%previous-line repository c line first format)
   (let* ([blamed (%chunk-blamed c)]
          [own (+ (git:blame-chunk-original-line blamed) (- line first))]
          [mine (git:working-text repository (%chunk-name c) (git:blame-chunk-path blamed))]
          [before (git:working-text repository (git:blame-chunk-previous-commit blamed) (git:blame-chunk-previous-path blamed))])
     (and mine before
-         (let-values ([(line inside?) (new-line (%call %version-mapper (vector mine before)) (- own 1))]) (+ line 1)))))
+         (let-values ([(line inside?) (new-line (%call %version-mapper (vector mine before format)) (- own 1))]) (+ line 1)))))
 
 ;; As Magit's magit-blame--pre-blame-assert and -setup: blaming again
 ;; with the same type blames the chunk's previous version.
@@ -290,7 +295,8 @@
            (let ([previous (and c (git:blame-chunk-previous-commit (%chunk-blamed c)))])
              (unless previous (error who "Chunk has no further history"))
              (let* ([line (and (not (%chunk-uncommitted? c)) (%previous-line repository c (document:line (buffers:document b) (views:point v))
-                                                                                 (document:line (buffers:document b) (buffers:anchor-position (%chunk-start c)))))]
+                                                                                 (document:line (buffers:document b) (buffers:anchor-position (%chunk-start c)))
+                                                                                 (%text-format-of b)))]
                     [blob (git-file:visit-blob repository previous (git:blame-chunk-previous-path (%chunk-blamed c)))])
                (when line
                  (let ([doc (buffers:document blob)])
@@ -492,7 +498,7 @@
                             (%line-state-committed-set! st (or committed (make-bytevector 0)))
                             (%line-state-blame-set! st (and committed (git:blame (%line-state-repository st) (%line-state-file st) '() "HEAD")))))
                         (let* ([version (buffers:version b)]
-                               [hunks (%call %mapper (vector (%line-state-committed st) (buffers:document b)))])
+                               [hunks (%call %mapper (vector (%line-state-committed st) (buffers:document b) (%text-format-of b)))])
                           (%line-state-hunks-set! st hunks)
                           (%line-state-version-set! st version)))
                       (if (and (%line-state-again? st) (buffers:live? b))

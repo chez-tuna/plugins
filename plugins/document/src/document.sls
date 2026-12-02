@@ -7,7 +7,8 @@
           document:node-attribute document:node-start document:node-end document:in-line?
           document:for-each-child document:grapheme-boundary?
           document:slice document:open-start document:open-end document:replace document:repeat
-          document:same-tokens? document:freeze)
+          document:same-tokens? document:freeze
+          document:make-not-text-condition document:not-text-condition?)
   (import (chezscheme))
 
   ;; A document is built of vectors, bytevectors, symbols and lists, never
@@ -782,13 +783,20 @@
       (for-each (lambda (d) (add-datum! b d nesting)) datums)
       (make-document (builder-tree b) 0 0 '())))
 
+  (define-condition-type &not-text &error document:make-not-text-condition document:not-text-condition?)
+
+  ;; Each byte that is not UTF-8 is a node of its own, about 170 bytes,
+  ;; so bytes with many of them, such as a program's, would take a hundred
+  ;; times their size; past this many the bytes are not text.
+  (define invalid-byte-limit 100000)
+
   (define (document:from-utf8 bv)
     (unless (bytevector? bv) (assertion-violation 'document:from-utf8 "not a bytevector" bv))
     (let ([b (make-builder)] [n (bytevector-length bv)])
       (define (flush! from to chars newlines astral)
         (when (fx< from to)
           (builder-add! b (subbytes bv from to) chars newlines astral)))
-      (let loop ([i 0] [from 0] [chars 0] [newlines 0] [astral 0])
+      (let loop ([i 0] [from 0] [chars 0] [newlines 0] [astral 0] [invalid 0])
         (if (fx= i n)
             (flush! from i chars newlines astral)
             (let ([x (bytevector-u8-ref bv i)])
@@ -796,18 +804,22 @@
                   (if (fx= (fx- i from) run-cut)
                       (begin
                         (flush! from i chars newlines astral)
-                        (loop (fx+ i 1) i 1 (if (fx= x 10) 1 0) 0))
-                      (loop (fx+ i 1) from (fx+ chars 1) (if (fx= x 10) (fx+ newlines 1) newlines) astral))
+                        (loop (fx+ i 1) i 1 (if (fx= x 10) 1 0) 0 invalid))
+                      (loop (fx+ i 1) from (fx+ chars 1) (if (fx= x 10) (fx+ newlines 1) newlines) astral invalid))
                   (let ([k (valid-length bv i n)])
                     (cond
                       [(fx= k 0)
+                       (when (fx= invalid invalid-byte-limit)
+                         (raise (condition (document:make-not-text-condition) (make-who-condition 'document:from-utf8)
+                                           (make-message-condition
+                                             (format "more than ~a bytes are not UTF-8, so the bytes are not text" invalid-byte-limit)))))
                        (flush! from i chars newlines astral)
                        (builder-add-token! b (vector 'atom 'document:raw-byte (list (cons 'byte x))))
-                       (loop (fx+ i 1) (fx+ i 1) 0 0 0)]
+                       (loop (fx+ i 1) (fx+ i 1) 0 0 0 (fx+ invalid 1))]
                       [(fx> (fx+ (fx- i from) k) run-cut)
                        (flush! from i chars newlines astral)
-                       (loop (fx+ i k) i 1 0 (if (fx= k 4) 1 0))]
-                      [else (loop (fx+ i k) from (fx+ chars 1) newlines (if (fx= k 4) (fx+ astral 1) astral))]))))))
+                       (loop (fx+ i k) i 1 0 (if (fx= k 4) 1 0) invalid)]
+                      [else (loop (fx+ i k) from (fx+ chars 1) newlines (if (fx= k 4) (fx+ astral 1) astral) invalid)]))))))
       (make-document (builder-tree b) 0 0 '())))
 
   (define (document:datums doc)

@@ -30,15 +30,22 @@
   (case-lambda
     [(name text committed staged) (visit! name text committed staged #t)]
     [(name text committed staged staging?)
-     (call-with-output-file (path name) (lambda (p) (put-string p text)) 'replace)
-     (hashtable-set! %fixtures (path name) (make-%fixture (and committed (string->utf8 committed)) (and staged (string->utf8 staged))
-                                                         staging? 0 0))
-     (let ([b (files:visit (path name))])
-       (layout:switch-to-buffer b)
-       (views:set-point! (layout:selected-view) 1)
-       (diff-gutter:current-hunks b)
-       (test-user:settle)
-       b)]))
+     (%visit! name (string->utf8 text) (and committed (string->utf8 committed)) (and staged (string->utf8 staged)) staging?
+              files:visit)]))
+
+;; As visit!, with bytes, the file read with OPEN.
+(define (visit-bytes! name bytes committed staged open)
+  (%visit! name bytes committed staged #t open))
+
+(define (%visit! name bytes committed staged staging? open)
+  (call-with-port (open-file-output-port (path name) (file-options no-fail)) (lambda (p) (put-bytevector p bytes)))
+  (hashtable-set! %fixtures (path name) (make-%fixture committed staged staging? 0 0))
+  (let ([b (open (path name))])
+    (layout:switch-to-buffer b)
+    (views:set-point! (layout:selected-view) 1)
+    (diff-gutter:current-hunks b)
+    (test-user:settle)
+    b))
 
 (define (%fixture-of b) (hashtable-ref %fixtures (files:path b) #f))
 

@@ -1,12 +1,14 @@
 (library (files disk)
-  (export true-folders-path writable? readable? make-folders read-file revert-file save-file fnv-basis
+  (export true-folders-path writable? readable? make-folders read-file read-file-literally revert-file revert-file-literally
+          save-file fnv-basis look-at-file look-size look-binary?
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
           check-rename rename-path copy-path delete-path trash-path make-new-folder
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           disk-fingerprint
-          decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?)
+          decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
+          text-format-literal?)
   (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths))
 
   ;; Each call that can wait on a slow or network file system lets other
@@ -81,6 +83,7 @@
                  [(i/o-file-does-not-exist-error? c) 'does-not-exist]
                  [(same-file? c) 'same-file]
                  [(inside-itself? c) 'inside-itself]
+                 [(document:not-text-condition? c) 'not-text]
                  [else #f])))]))
 
   (define (failure? v) (and (pair? v) (eq? (car v) 'failed)))
@@ -95,6 +98,7 @@
     (let ([filename (failure-filename f)])
       (cond
         [(failure-violation? f) (make-assertion-violation)]
+        [(eq? (failure-kind f) 'not-text) (document:make-not-text-condition)]
         [(not filename) (make-i/o-error)]
         [else
          (case (failure-kind f)
@@ -166,24 +170,37 @@
   (define (contents-write-protected? c) (vector-ref c 6))
 
   ;; A text format is plain data, so a job can take and return one.
-  (define (make-text-format bom crlf) (vector 'text-format bom crlf))
+  (define (make-text-format bom crlf literal) (vector 'text-format bom crlf literal))
   (define (text-format? v)
-    (and (vector? v) (fx= (vector-length v) 3) (eq? (vector-ref v 0) 'text-format)
-         (boolean? (vector-ref v 1)) (boolean? (vector-ref v 2))))
+    (and (vector? v) (fx= (vector-length v) 4) (eq? (vector-ref v 0) 'text-format)
+         (boolean? (vector-ref v 1)) (boolean? (vector-ref v 2)) (boolean? (vector-ref v 3))))
   (define (text-format-bom? f) (vector-ref f 1))
   (define (text-format-crlf? f) (vector-ref f 2))
-  (define plain-text-format (make-text-format #f #f))
+  (define (text-format-literal? f) (vector-ref f 3))
+  (define plain-text-format (make-text-format #f #f #f))
+  (define literal-text-format (make-text-format #f #f #t))
 
-  (define (decode-bytes bytes)
-    (unless (bytevector? bytes)
-      (assertion-violation 'decode-bytes "not a bytevector" bytes))
-    (let* ([bom (bom? bytes)]
-           [start (if bom 3 0)]
-           [crlf (crlf? bytes start)])
-      (values (text-document (text-bytes bytes start crlf)) (make-text-format bom crlf))))
+  ;; A text version's mark and line ends are read from its own bytes, not
+  ;; taken from FORMAT, since a version of a file may differ from the
+  ;; buffer's in them, and only bytes decoded as they were found encode
+  ;; back to the same bytes.
+  (define decode-bytes
+    (case-lambda
+      [(bytes) (decode-bytes bytes plain-text-format)]
+      [(bytes format)
+       (unless (bytevector? bytes)
+         (assertion-violation 'decode-bytes "not a bytevector" bytes))
+       (unless (text-format? format)
+         (assertion-violation 'decode-bytes "not a text format" format))
+       (if (text-format-literal? format)
+           (values (text-document (latin-1->utf8 bytes)) literal-text-format)
+           (let* ([bom (bom? bytes)]
+                  [start (if bom 3 0)]
+                  [crlf (crlf? bytes start)])
+             (values (text-document (text-bytes bytes start crlf)) (make-text-format bom crlf #f))))]))
 
-  (define (decode bytes write-protected)
-    (let-values ([(doc format) (decode-bytes bytes)])
+  (define (decode bytes format write-protected)
+    (let-values ([(doc format) (decode-bytes bytes format)])
       (make-contents doc
                      (bytevector-length bytes)
                      (fnv bytes 0 (bytevector-length bytes) fnv-basis)
@@ -192,13 +209,52 @@
                      #f
                      write-protected)))
 
-  (define (read-file path)
+  ;; Latin-1 gives every byte a character of its own, so any bytes read
+  ;; as one character each, and none becomes a node.
+  (define (latin-1->utf8 bytes)
+    (let* ([n (bytevector-length bytes)]
+           [high (let loop ([i 0] [k 0])
+                   (if (fx= i n) k (loop (fx+ i 1) (if (fx< (bytevector-u8-ref bytes i) #x80) k (fx+ k 1)))))]
+           [out (make-bytevector (fx+ n high))])
+      (let loop ([i 0] [j 0])
+        (if (fx= i n)
+            out
+            (let ([b (bytevector-u8-ref bytes i)])
+              (if (fx< b #x80)
+                  (begin (bytevector-u8-set! out j b) (loop (fx+ i 1) (fx+ j 1)))
+                  (begin
+                    (bytevector-u8-set! out j (fxior #xC0 (fxsrl b 6)))
+                    (bytevector-u8-set! out (fx+ j 1) (fxior #x80 (fxand b #x3F)))
+                    (loop (fx+ i 1) (fx+ j 2)))))))))
+
+  ;; Git's rule, buffer_is_binary in xdiff-interface.c.
+  (define prefix-length 8000)
+
+  (define (binary-prefix? prefix)
+    (let ([n (bytevector-length prefix)])
+      (let loop ([i 0]) (and (fx< i n) (or (fx= (bytevector-u8-ref prefix i) 0) (loop (fx+ i 1)))))))
+
+  (define (look-at-file path)
+    (and (file-regular? path) (readable? path)
+         (call-with-port (open-file-input-port path)
+           (lambda (port)
+             (let ([prefix (get-bytevector-n port prefix-length)])
+               (cons (file-length port) (and (bytevector? prefix) (binary-prefix? prefix))))))))
+
+  (define (look-size look) (car look))
+  (define (look-binary? look) (cdr look))
+
+  (define (read-file-as path format)
     (check-not-folder path)
     (if (file-exists? path)
-        (decode (read-bytes path) (not (writable? path)))
+        (decode (read-bytes path) format (not (writable? path)))
         (let ([folder (path-parent path)])
-          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis plain-text-format #t (not (file-directory? folder))
+          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis format #t (not (file-directory? folder))
                          (and (file-directory? folder) (not (writable? folder)))))))
+
+  (define (read-file path) (read-file-as path plain-text-format))
+
+  (define (read-file-literally path) (read-file-as path literal-text-format))
 
   (define (char-token doc i)
     (let loop ([p (document:position doc i (document:unit characters))])
@@ -313,13 +369,17 @@
                          (vector-ref b-bounds (hunk-new-start h)) (vector-ref b-bounds (hunk-new-end h))))
              (vector-diff a-ids b-ids fx=)))))
 
-  (define (revert-file path old)
+  (define (revert path old format)
     (check-not-folder path)
     (unless (file-exists? path)
       (raise (condition (make-i/o-file-does-not-exist-error path) (make-message-condition "no such file")
                         (make-irritants-condition (list path)))))
-    (let ([contents (decode (read-bytes path) (not (writable? path)))])
+    (let ([contents (decode (read-bytes path) format (not (writable? path)))])
       (cons contents (changed-hunks old (contents-document contents)))))
+
+  (define (revert-file path old) (revert path old plain-text-format))
+
+  (define (revert-file-literally path old) (revert path old literal-text-format))
 
   (define (encode-document doc format)
     (unless (document? doc)
@@ -329,6 +389,39 @@
     (encode doc format))
 
   (define (encode doc format)
+    (if (text-format-literal? format) (encode-literally doc) (encode-text doc format)))
+
+  ;; A raw byte comes as a chunk of its own, the one way a lone byte from
+  ;; #x80 up arrives; a character past U+00FF has no byte to be written as.
+  (define (encode-literally doc)
+    (let-values ([(out extract) (open-bytevector-output-port)])
+      (define (no-byte! bv i)
+        (let* ([b (bytevector-u8-ref bv i)]
+               [c (string-ref (utf8->string (bytevector-slice bv i (fx+ i (cond [(fx< b #xE0) 2] [(fx< b #xF0) 3] [else 4])))) 0)])
+          (raise (condition (make-i/o-encoding-error out c) (make-format-condition)
+                            (make-message-condition "~a is no byte, and a file read literally holds bytes only")
+                            (make-irritants-condition (list (string c)))))))
+      (document:for-each-utf8-chunk doc 0 (document:length doc)
+        (lambda (bv start end)
+          (if (and (fx= (fx- end start) 1) (fx>= (bytevector-u8-ref bv start) #x80))
+              (put-u8 out (bytevector-u8-ref bv start))
+              (let loop ([i start])
+                (when (fx< i end)
+                  (let ([b (bytevector-u8-ref bv i)])
+                    (cond
+                      [(fx< b #x80) (put-u8 out b) (loop (fx+ i 1))]
+                      [(fx<= b #xC3)
+                       (put-u8 out (fxior (fxsll (fxand b #x03) 6) (fxand (bytevector-u8-ref bv (fx+ i 1)) #x3F)))
+                       (loop (fx+ i 2))]
+                      [else (no-byte! bv i)])))))))
+      (extract)))
+
+  (define (bytevector-slice bv start end)
+    (let ([out (make-bytevector (fx- end start))])
+      (bytevector-copy! bv start out 0 (fx- end start))
+      out))
+
+  (define (encode-text doc format)
     (let-values ([(out extract) (open-bytevector-output-port)] [(crlf) (text-format-crlf? format)])
       (when (text-format-bom? format) (put-bytevector out #vu8(#xEF #xBB #xBF)))
       (document:for-each-utf8-chunk doc 0 (document:length doc)
@@ -484,16 +577,13 @@
   (define utime-omit (fx- (fxsll 1 30) 2))
 
   (define (set-modified! path seconds)
-    (let ([times (foreign-alloc 32)])
-      (dynamic-wind
-        void
-        (lambda ()
-          (foreign-set! 'integer-64 times 0 0)
-          (foreign-set! 'integer-64 times 8 utime-omit)
-          (foreign-set! 'integer-64 times 16 seconds)
-          (foreign-set! 'integer-64 times 24 0)
-          (call-with-c-string path (lambda (p) (c-utimensat at-fdcwd p times at-symlink-nofollow))))
-        (lambda () (foreign-free times)))))
+    (call-with-buffer 32
+      (lambda (times)
+        (foreign-set! 'integer-64 times 0 0)
+        (foreign-set! 'integer-64 times 8 utime-omit)
+        (foreign-set! 'integer-64 times 16 seconds)
+        (foreign-set! 'integer-64 times 24 0)
+        (call-with-c-string path (lambda (p) (c-utimensat at-fdcwd p times at-symlink-nofollow))))))
 
   (define copy-chunk 65536)
 

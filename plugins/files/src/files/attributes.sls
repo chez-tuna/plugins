@@ -54,20 +54,17 @@
 
   (define (read-link who path p)
     (let loop ([size 256])
-      (or (let ([buffer (foreign-alloc size)])
-            (dynamic-wind
-              void
-              (lambda ()
-                (let-values ([(n errno) (c-readlink p buffer size)])
-                  (cond
-                    [(fx< n 0) (raise-system-failure who path errno)]
-                    [(fx= n size) #f]
-                    [else
-                     (let ([bv (make-bytevector n)])
-                       (do ([i 0 (fx+ i 1)]) ((fx= i n))
-                         (bytevector-u8-set! bv i (foreign-ref 'unsigned-8 buffer i)))
-                       (utf8->string bv))])))
-              (lambda () (foreign-free buffer))))
+      (or (call-with-buffer size
+            (lambda (buffer)
+              (let-values ([(n errno) (c-readlink p buffer size)])
+                (cond
+                  [(fx< n 0) (raise-system-failure who path errno)]
+                  [(fx= n size) #f]
+                  [else
+                   (let ([bv (make-bytevector n)])
+                     (do ([i 0 (fx+ i 1)]) ((fx= i n))
+                       (bytevector-u8-set! bv i (foreign-ref 'unsigned-8 buffer i)))
+                     (utf8->string bv))]))))
           (loop (fx* size 2)))))
 
   (define (type-of mode)
@@ -91,30 +88,27 @@
       (assertion-violation 'read-file-attributes "not a string" path))
     (call-with-c-string path
       (lambda (p)
-        (let ([buffer (foreign-alloc stat-size)])
-          (dynamic-wind
-            void
-            (lambda ()
-              (let-values ([(result errno) (c-lstat p buffer)])
-                (unless (fx= result 0)
-                  (raise-system-failure 'read-file-attributes path errno)))
-              (let* ([mode (foreign-ref 'unsigned-32 buffer mode-offset)]
-                     [type (type-of mode)]
-                     [uid (foreign-ref 'unsigned-32 buffer uid-offset)]
-                     [gid (foreign-ref 'unsigned-32 buffer gid-offset)])
-                (vector->immutable-vector
-                  (vector tag type
-                          (foreign-ref 'integer-64 buffer size-offset)
-                          (foreign-ref 'integer-64 buffer blocks-offset)
-                          (foreign-ref 'integer-64 buffer mtime-offset)
-                          (fxand mode #o7777)
-                          (foreign-ref 'unsigned-64 buffer nlink-offset)
-                          uid gid
-                          (if names (cached (owner-names-users names) host-user-name uid) (host-user-name uid))
-                          (if names (cached (owner-names-groups names) host-group-name gid) (host-group-name gid))
-                          (and (eq? type (file-type link)) (read-link 'read-file-attributes path p))
-                          (foreign-ref 'integer-64 buffer mtime-nanoseconds-offset)))))
-            (lambda () (foreign-free buffer)))))))
+        (call-with-buffer stat-size
+          (lambda (buffer)
+            (let-values ([(result errno) (c-lstat p buffer)])
+              (unless (fx= result 0)
+                (raise-system-failure 'read-file-attributes path errno)))
+            (let* ([mode (foreign-ref 'unsigned-32 buffer mode-offset)]
+                   [type (type-of mode)]
+                   [uid (foreign-ref 'unsigned-32 buffer uid-offset)]
+                   [gid (foreign-ref 'unsigned-32 buffer gid-offset)])
+              (vector->immutable-vector
+                (vector tag type
+                        (foreign-ref 'integer-64 buffer size-offset)
+                        (foreign-ref 'integer-64 buffer blocks-offset)
+                        (foreign-ref 'integer-64 buffer mtime-offset)
+                        (fxand mode #o7777)
+                        (foreign-ref 'unsigned-64 buffer nlink-offset)
+                        uid gid
+                        (if names (cached (owner-names-users names) host-user-name uid) (host-user-name uid))
+                        (if names (cached (owner-names-groups names) host-group-name gid) (host-group-name gid))
+                        (and (eq? type (file-type link)) (read-link 'read-file-attributes path p))
+                        (foreign-ref 'integer-64 buffer mtime-nanoseconds-offset)))))))))
 
   (define (file-attributes? v)
     (and (vector? v) (fx= (vector-length v) 13) (eq? (vector-ref v 0) tag)))

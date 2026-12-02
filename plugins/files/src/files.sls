@@ -162,13 +162,26 @@
   "The name of a file's buffer when another file's buffer would share it: a procedure of the file's name and the names of the folders that tell it apart, outermost first and \"\" first when they reach the root, that returns a string."
   (lambda (style) (rename-groups!)))
 
-(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all string? v))))
+(options:define-option large-file-threshold 10000000 (lambda (v) (or (not v) (and (integer? v) (exact? v) (>= v 0))))
+  "The size in bytes past which files:visit asks before it reads a file whether to open it, not to, or to open it literally; #f never asks, as Emacs's large-file-warning-threshold.")
+
+;; A file opened literally is saved as (literal PATH), so a restart opens
+;; it as it was opened.
+(define (%saved-visit? v)
+  (or (string? v)
+      (and (list? v) (fx= (length v) 2) (eq? (car v) 'literal) (string? (cadr v)))))
+
+(define (%saved-visit-path v) (if (string? v) v (cadr v)))
+
+(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all %saved-visit? v))))
 
 (define-condition-type &canceled &error %make-canceled %canceled?)
 
 (define-condition-type %&folder &i/o-filename %make-folder %folder?)
 
 (define-condition-type %&visited-elsewhere &i/o-filename %make-visited-elsewhere %visited-elsewhere?)
+
+(define-condition-type %&confirmation-needed &i/o-filename %make-confirmation-needed %confirmation-needed?)
 
 (define (%raise-visited-elsewhere who path buffer)
   (raise (condition (%make-visited-elsewhere path) (make-who-condition who) (make-format-condition)
@@ -181,9 +194,21 @@
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (if (file-directory? path) 'folder (read-file path)))))
 
+(jobs:define-worker (%looker path emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (look-at-file path))))
+
+(jobs:define-worker (%literal-reader path emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (read-file-literally path))))
+
 (jobs:define-worker (%reverter input emit)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (revert-file (car input) (cdr input)))))
+
+(jobs:define-worker (%literal-reverter input emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (revert-file-literally (car input) (cdr input)))))
 
 (jobs:define-worker (%folder-maker folder emit)
   (import (files disk))
@@ -230,7 +255,7 @@
 (module %internals
   (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash entry-format
    entry-left-alone entry-left-alone-set! entry-missing
-   entry-live? visited-buffers buffer-at open-buffer! remember-read! take-read!
+   entry-live? literal-entry? visited-buffers buffer-at open-buffer! remember-read! take-read!
    move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
    open-pending! save-visits! mark-temporary! end-temporary! temporary-buffer?)
 
@@ -277,6 +302,8 @@
 
   (define (entry-live? e) (eq? (entry-of (entry-buffer e)) e))
 
+  (define (literal-entry? e) (text-format-literal? (entry-format e)))
+
   (define (visited-buffers) (reverse (map entry-buffer visited)))
 
   (define (buffer-at path)
@@ -299,8 +326,10 @@
 
   (define (temporary-buffer? b) (eq-hashtable-ref temporary b #f))
 
+  (define (saved-visit e) (if (literal-entry? e) (list 'literal (entry-path e)) (entry-path e)))
+
   (define (save-visits!)
-    (saved:set! %visits (append (map entry-path (reverse (remp (lambda (e) (temporary-buffer? (entry-buffer e))) visited)))
+    (saved:set! %visits (append (map saved-visit (reverse (remp (lambda (e) (temporary-buffer? (entry-buffer e))) visited)))
                                 pending)))
 
   (define (add-entry! e)
@@ -451,7 +480,7 @@
           (when (and read (contents-write-protected? read))
             (buffers:set-read-only! b #t))
           (add-entry! e)
-          (set! pending (filter (lambda (p) (not (string=? p path))) pending))
+          (set! pending (filter (lambda (v) (not (string=? (%saved-visit-path v) path))) pending))
           (save-visits!)
           b))))
 
@@ -702,12 +731,14 @@
           (when path (move-entry! (entry-buffer e) path))))
       (reverse visited)))
 
+  ;; A file read literally is written back byte for byte, as Emacs's
+  ;; find-file-literally adds no final newline.
   (define (save! who e)
     (let ([b (entry-buffer e)])
       (buffers:with-buffer b (before-save b))
-      (when (and (entry-live? e) (buffers:with-buffer b (trim-trailing-whitespace?)))
+      (when (and (entry-live? e) (not (literal-entry? e)) (buffers:with-buffer b (trim-trailing-whitespace?)))
         (trim-trailing-whitespace! b))
-      (when (and (entry-live? e) (buffers:with-buffer b (require-final-newline)))
+      (when (and (entry-live? e) (not (literal-entry? e)) (buffers:with-buffer b (require-final-newline)))
         (add-final-newline! b))
       (when (entry-live? e)
         (let ([version (buffers:version b)])
@@ -719,11 +750,12 @@
     (let ([e (entry-of buffer)])
       (when e (forget-entry! e))))
 
-  (define (open-pending! visit)
-    (for-each (lambda (path)
-                (guard (c [(not (cancelled? c)) (report c)])
-                  (visit path))
-                (set! pending (remq path pending)))
+  (define (open-pending! reopen)
+    (for-each (lambda (v)
+                (guard (c [(%confirmation-needed? c) (ask:message (condition-message c))]
+                          [(not (cancelled? c)) (report c)])
+                  (reopen v))
+                (set! pending (remq v pending)))
               pending)))
 
 (import %internals)
@@ -771,42 +803,160 @@
                   [(memq b left) (ask:message (format "~a changed on disk; unsaved edits kept" (buffers:name b)))]))))))
     (%completed b)))
 
+(define (%look who path) (run-job who %looker path (lambda (look) (void)) #f))
+
+;; As Emacs's file-size-human-readable-iec, which its question about a
+;; large file uses.
+(define (%size-text bytes)
+  (let loop ([size (inexact bytes)] [units '("B" "KiB" "MiB" "GiB" "TiB" "PiB")])
+    (if (and (>= size 1024.) (pair? (cdr units)))
+        (loop (/ size 1024.) (cdr units))
+        (let ([fraction (- size (floor size))])
+          (if (and (< size 10.) (>= fraction .05) (< fraction .95))
+              (format "~,1f ~a" size (car units))
+              (format "~a ~a" (exact (round size)) (car units)))))))
+
+(define (%described path kind size)
+  (if size
+      (format "File ~a is ~a (~a)" (path-last path) kind (%size-text size))
+      (format "File ~a is ~a" (path-last path) kind)))
+
+;; Reading a few KiB of binary as text costs little.
+(define %binary-floor 4096)
+
+(define (%binary-look? look) (and (look-binary? look) (> (look-size look) %binary-floor)))
+
+(define (%large-look? look)
+  (let ([limit (large-file-threshold)])
+    (and limit (> (look-size look) limit))))
+
+;; A binary file is not offered y: its bytes read as text are what
+;; costs, a node for each byte that is not UTF-8.
+(define (%ask-large who path size)
+  (case (ask:multiple-choice (string-append (%described path "large" size) ", really open? ")
+          (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no) (ask:option "l" "literally" 'literally)))
+    [(yes) 'text]
+    [(literally) 'literally]
+    [else (%cancel who)]))
+
+(define (%ask-binary who path size)
+  (case (ask:multiple-choice (string-append (%described path "binary" size) ", really open? ")
+          (list (ask:option "n" "no" 'no) (ask:option "l" "literally" 'literally)))
+    [(literally) 'literally]
+    [else (%cancel who)]))
+
+(define (%refuse-unasked who path kind size)
+  (raise (condition (%make-confirmation-needed path) (make-who-condition who)
+                    (make-message-condition (string-append (%described path kind size) ", so it is not opened without asking")))))
+
+;; The bytes, once read, can prove not to be text past what the look at
+;; the file's start could tell.
+(define (%visit-as-text path not-text)
+  (guard (c [(%folder? c) (%visit-folder path c)])
+    (let-values ([(doc length hash) (guard (c [(document:not-text-condition? c) (values #f #f #f)])
+                                      (read-document path))])
+      (if (not doc)
+          (not-text)
+          (let ([read (take-read!)])
+            (cond
+              [(buffer-at path) => %completed]
+              [else
+               (let ([b (open-buffer! path doc length hash read)])
+                 (when read (%tell-read path read))
+                 (buffers:with-buffer b (after-visit b))
+                 b)]))))))
+
+(define (%tell-read path read)
+  (cond
+    [(contents-missing? read)
+     (ask:message (cond
+                    [(contents-folder-missing? read)
+                     (format "(New file; folder ~a does not exist)" (abbreviated-path (path-parent path)))]
+                    [(contents-write-protected? read) "File not found and directory write-protected"]
+                    [else "(New file)"]))]
+    [(contents-write-protected? read)
+     (ask:message "Note: file is write protected")]))
+
+;; A literal buffer runs no files:after-visit entry, as Emacs's
+;; find-file-literally runs no find-file-hook, so no mode or other
+;; per-character work starts on bytes that are not text.
+(define (%visit-literally who path)
+  (let ([read (run-job who %literal-reader path (lambda (read) (void)) #f)])
+    (cond
+      [(buffer-at path) => %completed]
+      [else
+       (let ([b (open-buffer! path (contents-document read) (contents-length read) (contents-hash read) read)])
+         (%tell-read path read)
+         b)])))
+
+;; As Emacs's find-file-literally, which opens any file so, to see a
+;; byte-order mark or the CRs of CR LF line ends.
+(define (visit-literally path)
+  (check-path 'files:visit-literally path)
+  (let ([path (true-path path)])
+    (cond
+      [(buffer-at path) => %revisited]
+      [else (%visit-literally 'files:visit-literally path)])))
+
 (define (visit path)
   (check-path 'files:visit path)
   (let ([path (true-path path)])
     (cond
       [(buffer-at path) => %revisited]
       [else
-       (guard (c [(%folder? c) (%visit-folder path c)])
-         (let-values ([(doc length hash) (read-document path)])
-           (let ([read (take-read!)])
-             (cond
-               [(buffer-at path) => %completed]
-               [else
-                (let ([b (open-buffer! path doc length hash read)])
-                  (cond
-                    [(and read (contents-missing? read))
-                     (ask:message (cond
-                                    [(contents-folder-missing? read)
-                                     (format "(New file; folder ~a does not exist)" (abbreviated-path (path-parent path)))]
-                                    [(contents-write-protected? read) "File not found and directory write-protected"]
-                                    [else "(New file)"]))]
-                    [(and read (contents-write-protected? read))
-                     (ask:message "Note: file is write protected")])
-                  (buffers:with-buffer b (after-visit b))
-                  b)]))))])))
+       (let ([look (%look 'files:visit path)])
+         (define (literally) (%visit-literally 'files:visit path))
+         (case (cond
+                 [(not look) 'text]
+                 [(%binary-look? look) (%ask-binary 'files:visit path (look-size look))]
+                 [(%large-look? look) (%ask-large 'files:visit path (look-size look))]
+                 [else 'text])
+           [(literally) (literally)]
+           [else
+            (%visit-as-text path
+              (lambda ()
+                (%ask-binary 'files:visit path (and look (look-size look)))
+                (literally)))]))])))
 
+;; A restart opens each file as it was opened, without asking, since
+;; neither text read as text nor bytes read literally cost much. As
+;; Emacs's desktop does, a file gone since is skipped, where a literal
+;; visit would make a new file of it.
+(define (%reopen saved-visit)
+  (let ([path (%saved-visit-path saved-visit)])
+    (cond
+      [(buffer-at path) => %revisited]
+      [(and (not (string? saved-visit)) (not (file-exists? path)))
+       (ask:message (format "File ~a no longer exists, so it is not opened" (abbreviated-path path)))]
+      [(string? saved-visit)
+       (let ([look (%look 'files:visit path)])
+         (when (and look (%binary-look? look))
+           (%refuse-unasked 'files:visit path "binary" (look-size look)))
+         (%visit-as-text path (lambda () (%refuse-unasked 'files:visit path "binary" (and look (look-size look))))))]
+      [else (%visit-literally 'files:visit path)])))
+
+;; A temporary visit serves a preview or a search through many files,
+;; where a question would interrupt, so it opens only what files:visit
+;; opens without asking.
 (define (visit-temporarily path)
   (check-path 'files:visit-temporarily path)
   (let ([path (true-path path)])
     (or (buffer-at path)
-        (let-values ([(doc length hash) (read-document path)])
-          (let ([read (take-read!)])
-            (or (buffer-at path)
-                (let ([b (open-buffer! path doc length hash read)])
-                  (mark-temporary! b)
-                  (buffers:with-buffer b (after-temporary-visit b))
-                  b)))))))
+        (let ([look (%look 'files:visit-temporarily path)])
+          (when look
+            (cond
+              [(%binary-look? look) (%refuse-unasked 'files:visit-temporarily path "binary" (look-size look))]
+              [(%large-look? look) (%refuse-unasked 'files:visit-temporarily path "large" (look-size look))]))
+          (let-values ([(doc length hash)
+                        (guard (c [(document:not-text-condition? c)
+                                   (%refuse-unasked 'files:visit-temporarily path "binary" (and look (look-size look)))])
+                          (read-document path))])
+            (let ([read (take-read!)])
+              (or (buffer-at path)
+                  (let ([b (open-buffer! path doc length hash read)])
+                    (mark-temporary! b)
+                    (buffers:with-buffer b (after-temporary-visit b))
+                    b))))))))
 
 (define (temporary? buffer)
   (check-buffer 'files:temporary? buffer)
@@ -1006,6 +1156,8 @@
                        hunk))
               (reverse hunks))))
 
+(define (%reverter-of e) (if (literal-entry? e) %literal-reverter %reverter))
+
 ;; Typing goes on while a job reads the file, so the new text goes in only
 ;; if the buffer still has the text it was read against.
 (define (%reload-unmodified! buffer checked)
@@ -1017,8 +1169,8 @@
           [(buffers:modified? buffer) (entry-left-alone-set! e checked) 'left]
           [else
            (let* ([version (buffers:version buffer)]
-                  [read (guard (c [(i/o-error? c) #f])
-                          (run-job 'files:revert-changed-buffers %reverter (cons (entry-path e) (buffers:document buffer))
+                  [read (guard (c [(or (i/o-error? c) (document:not-text-condition? c)) #f])
+                          (run-job 'files:revert-changed-buffers (%reverter-of e) (cons (entry-path e) (buffers:document buffer))
                             (lambda (read) (void)) e))]
                   [fingerprint (and read (list (contents-length (car read)) (contents-hash (car read))))])
              (cond
@@ -1076,7 +1228,7 @@
         (let retry ([tries 0])
           (let* ([version (buffers:version buffer)]
                  [old (buffers:document buffer)]
-                 [read (run-job 'files:revert-from-file %reverter (cons (entry-path e) old) (lambda (read) (void)) e)])
+                 [read (run-job 'files:revert-from-file (%reverter-of e) (cons (entry-path e) old) (lambda (read) (void)) e)])
             (cond
               [(not (entry-live? e)) (void)]
               [(and (not (= version (buffers:version buffer))) (fx< tries 2)) (retry (fx+ tries 1))]
@@ -1129,6 +1281,9 @@
   (check-main-thread 'files:restart-tuna)
   (when (%may-end? "restart")
     (restart)))
+
+(define (confirmation-needed-condition? v)
+  (%confirmation-needed? v))
 
 (define (fingerprint buffer)
   (let ([e (file-entry 'files:fingerprint buffer)])
@@ -1284,5 +1439,5 @@
 (keys:bind! keys:global "C-x C-c" save-buffers-kill-tuna)
 (keys:bind! keys:global "C-x x g" buffers:revert-buffer)
 (on-exit save-visits!)
-(spawn-task (lambda (restore) (open-pending! visit)))
+(spawn-task (lambda (restore) (open-pending! %reopen)))
 (spawn-task (lambda (restore) (%forget-unreadable! (recent-files))))

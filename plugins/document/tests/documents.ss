@@ -95,6 +95,13 @@
     (check-equal? 13 (document:offset raw 11 (document:unit bytes)))
     (check-equal? "h\xFFFC;\xFFFC;i" (document:text raw 0 4))))
 
+(test "from-utf8 takes up to 100,000 bytes that are not UTF-8; past that the bytes are not text, and it raises document:not-text-condition? before building more"
+  (let ([kept (document:from-utf8 (make-bytevector 100000 #xFF))])
+    (check-equal? 100000 (document:length kept)))
+  (check-raises (lambda (c) (and (document:not-text-condition? c) ((raised? 'document:from-utf8 "more than 100000 bytes are not UTF-8, so the bytes are not text" '()) c)))
+    (document:from-utf8 (make-bytevector 100001 #xFF)))
+  (check-equal? 3000000 (document:length (document:from-utf8 (make-bytevector 3000000 (char->integer #\a))))))
+
 (test "UTF-8 chunks give an atom U+FFFC and a raw byte its byte, nothing for openings and closings, and a range cuts runs"
   (let ([small (document:from-datum '(p () "aé" #(document:raw-byte ((byte . 255))) #(img ())))])
     (check-equal? #vu8(97 195 169 255 239 191 188) (utf8 small 0 (document:length small)))
