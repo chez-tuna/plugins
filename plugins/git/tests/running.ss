@@ -217,3 +217,32 @@
       (lambda ()
         (git:run repo '("status"))
         (git:run repo '("status") #f (processes:options [query-on-exit #t]))))))
+
+(test "git:start-line runs a line with the shell it is given, in a folder of the repository, logged with its line and its folder relative to the root"
+  (git-test/repositories:run! "repo" "mkdir" "-p" "src")
+  (let* ([ended '()]
+         [command (git:start-line repo "pwd; echo \"$GIT_PAGER $GIT_TERMINAL_PROMPT $EXTRA\"" (git-test/repositories:path "repo/src") '("/bin/sh" "-c")
+                                  (lambda (c) (set! ended (cons c ended)))
+                                  (processes:options [environment '(("EXTRA" . "extra"))]))])
+    (test-runner:wait-until (lambda () (git:command-exit command)))
+    (check-equal? (list 0 '() "pwd; echo \"$GIT_PAGER $GIT_TERMINAL_PROMPT $EXTRA\"" "src/" (list command))
+                  (list (git:command-exit command) (git:command-arguments command) (git:command-line command) (git:command-folder command) ended))
+    (check-equal? (string-append (git-test/repositories:path "repo/src") "\ncat 0 extra\n") (git:command-output command))
+    (check (memq command (git:commands repo)))))
+
+(test "git:start-line at the root has the folder \"\"; a git command has no line; a folder outside the repository raises"
+  (let ([command (git:start-line repo "true" (git-test/repositories:path "repo") '("/bin/sh" "-c") (lambda (c) (void)))])
+    (test-runner:wait-until (lambda () (git:command-exit command)))
+    (check-equal? '("" "true") (list (git:command-folder command) (git:command-line command))))
+  (check-equal? '(#f "") (let ([c (car (git:commands repo))]) (list (git:command-line c) (git:command-folder c))))
+  (check-equal? (string-append (git-test/repositories:path "") " is not inside the repository")
+    (guard (c [(error? c) (condition-message c)])
+      (git:start-line repo "true" (git-test/repositories:path "") '("/bin/sh" "-c") (lambda (c) (void))))))
+
+(test "git:try-query returns git's exit and its standard output alone, raising for neither a failure nor a refusal, and is not logged"
+  (let ([logged (length (git:commands repo))])
+    (let-values ([(exit out) (git:try-query repo '("rev-parse" "HEAD" "nothing"))])
+      (check-equal? (list 128 (string-append (utf8->string (git:query repo '("rev-parse" "HEAD"))) "nothing\n")) (list exit (utf8->string out))))
+    (let-values ([(exit out) (git:try-query repo '("hash-object" "--stdin") (bytevector 120 10))])
+      (check-equal? '(0 "587be6b4c3f93f93c489c0111bba5596147a26cb\n") (list exit (utf8->string out))))
+    (check-equal? logged (length (git:commands repo)))))

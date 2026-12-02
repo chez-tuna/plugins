@@ -47,6 +47,13 @@
     (test-user:press! "RET")
     (check-equal? (file-picker-test/tree:path "src/rel.txt") (minibuffer-test/reading:result r))))
 
+(test "ask:file-name with a file name fills it in after the folder, as read-file-name's initial input, and RET takes it"
+  (let ([r (minibuffer-test/reading:start! (lambda () (ask:file-name "Apply patch: " "~/src/" "text.txt")))])
+    (check-equal? "~/src/text.txt" (minibuffer-test/reading:input))
+    (choices)
+    (test-user:press! "RET")
+    (check-equal? "/src/text.txt" (answer r))))
+
 (test "C-x C-f asks through ask:file-name, so a reader set in place of file-picker's answers it"
   (check (eq? file-picker:read-file-name (ask:file-name-reader)))
   (let ([asked '()])

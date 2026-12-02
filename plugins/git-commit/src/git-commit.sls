@@ -379,7 +379,9 @@
   (git-mode:current-repository)
   (transient:show! menu))
 
-(define %message-names '("COMMIT_EDITMSG" "MERGE_MSG" "TAG_EDITMSG" "SQUASH_MSG" "EDIT_DESCRIPTION"))
+(define %message-names
+  '("COMMIT_EDITMSG" "MERGE_MSG" "TAG_EDITMSG" "SQUASH_MSG" "EDIT_DESCRIPTION" "NOTES_EDITMSG" "PULLREQ_EDITMSG"
+    "MERGEREQ_EDITMSG" "BRANCH_DESCRIPTION"))
 
 (define (%message-file? path)
   (and (string? path)

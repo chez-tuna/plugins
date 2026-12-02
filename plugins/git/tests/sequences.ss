@@ -146,3 +146,16 @@
   (git! "repo" "config" "init.defaultBranch" "gone")
   (check-equal? "main" (git:main-branch repo))
   (git! "repo" "config" "--unset" "init.defaultBranch"))
+
+(test "a stopped git am: the patches from the one it stopped at to the last, each with the commit its From line names and its subject, the applied ones done"
+  (git! "repo" "format-patch" "-q" "-o" "../am" "main~5..clean")
+  (git! "repo" "format-patch" "-q" "--start-number=2" "-o" "../am" "main~5..other")
+  (fails! "am" "../am/0001-Clean.patch" "../am/0002-Other.patch")
+  (let ([s (git:sequence-state repo)])
+    (check-equal? 'am (git:sequence-kind s))
+    (check-equal? (list (list "pick" #f (line "rev-parse" "other") "[PATCH] Other" #f)) (map step (git:sequence-todo s)))
+    (check-equal? (list (list "pick" #f (line "rev-parse" "clean") "[PATCH] Clean" #f)) (map step (git:sequence-done s)))
+    (check-equal? (line "rev-parse" "other") (git:sequence-stopped s))
+    (check-equal? (line "rev-parse" "ORIG_HEAD") (git:sequence-orig-head s)))
+  (git! "repo" "am" "--abort")
+  (check-equal? #f (git:sequence-state repo)))

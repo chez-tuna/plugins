@@ -310,7 +310,8 @@
   (let ([b (git-mode:buffer repository "git-stash" mode %refresh-stash!)])
     (buffers:with-buffer b
       (call-as-owner %self
-        (lambda () (options:set-local! %stash-of stash git-mode:side %side-in-stash diff-sections:source (%stash-source b)))))
+        (lambda () (options:set-local! %stash-of stash git-mode:side %side-in-stash diff-sections:source (%stash-source b)
+                                     git-diff:patch-spec (git-diff:range-spec (string-append stash "^.." stash))))))
     (git-mode:refresh-buffer b)
     b))
 

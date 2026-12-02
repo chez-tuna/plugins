@@ -32,7 +32,7 @@
 (define-record-type (%command %make-command %command?)
   (sealed #t)
   (fields repository arguments (mutable exit) (mutable parts) (mutable out-parts) (mutable canceled?)
-          (mutable process) (mutable stopped?)))
+          (mutable process) (mutable stopped?) line folder))
 
 ;; Each repository's commands run one at a time, in the order called,
 ;; since git's index admits one writer.
@@ -121,6 +121,7 @@
 
 (module %internals
   (check-repository check-arguments check-paths check-start-options repository-vector call-git logged-command start-command
+   launch-command!
    failure-condition summary-of output-of bytes-join split-bytes lines text with-slash
    status-of untracked-of commit-format commit-of commits-of refs-of words starts-with? first-commit? paths-input stop-command!
    state-of log-of call-git-with log-failed!)
@@ -284,8 +285,12 @@
   ;; A command keeps standard output apart from standard error, which
   ;; joins the log only, so git:run returns what git printed alone.
   (define (start-command repository arguments input extra-environment query? wrapper on-end)
-    (let ([command (%make-command repository arguments #f '() '() #f #f #f)]
-          [root (vector-ref repository 1)])
+    (launch-command! (%make-command repository arguments #f '() '() #f #f #f #f "")
+                     (lambda () (cons (program) (append (global-arguments) arguments)))
+                     (vector-ref repository 1) input extra-environment query? wrapper on-end))
+
+  (define (launch-command! command program-line folder input extra-environment query? wrapper on-end)
+    (let ([repository (%command-repository command)])
       (enqueue! command
         (lambda ()
           (let ([state (state-of repository)])
@@ -295,11 +300,12 @@
                        [log-errors (lambda (bytes end) (note-output! command bytes #f))]
                        [process
                         (guard (c [(not (cancelled? c)) (end! state command c on-end) #f])
-                          (processes:start (program) (append (global-arguments) arguments)
-                            (if wrapper (wrapper log-output) log-output)
-                            (lambda (status) (end! state command status on-end))
-                            (processes:options [directory root] [environment (environment-with extra-environment)] [query-on-exit query?])
-                            (if wrapper (wrapper log-errors) log-errors)))])
+                          (let ([line (program-line)])
+                            (processes:start (car line) (cdr line)
+                              (if wrapper (wrapper log-output) log-output)
+                              (lambda (status) (end! state command status on-end))
+                              (processes:options [directory folder] [environment (environment-with extra-environment)] [query-on-exit query?])
+                              (if wrapper (wrapper log-errors) log-errors))))])
                   (when process
                     (%command-process-set! command process)
                     (updated command)
@@ -482,8 +488,20 @@
      (let-values ([(status out err) (call-git (vector-ref repository 1) arguments input)])
        (if (eqv? status 0)
            out
-           (let ([command (%make-command repository arguments status (list err out) (list out) #f #f #f)])
+           (let ([command (%make-command repository arguments status (list err out) (list out) #f #f #f #f "")])
              (raise (failure-condition command)))))]))
+
+;; For a command whose output counts whatever its exit, as Magit's
+;; magit-git-insert reads it.
+(define try-query
+  (case-lambda
+    [(repository arguments) (try-query repository arguments #f)]
+    [(repository arguments input)
+     (check-repository 'git:try-query repository)
+     (check-arguments 'git:try-query arguments)
+     (%check-input 'git:try-query input)
+     (let-values ([(status out err) (call-git (vector-ref repository 1) arguments input)])
+       (values status out))]))
 
 (define (%ignore-command command) (void))
 
@@ -517,14 +535,39 @@
                     (or (not options) (processes:options-query-on-exit options))
                     wrapper on-end)]))
 
+(define start-line
+  (case-lambda
+    [(repository line folder shell on-end) (start-line repository line folder shell on-end #f #f)]
+    [(repository line folder shell on-end options) (start-line repository line folder shell on-end options #f)]
+    [(repository line folder shell on-end options wrapper)
+     (check-repository 'git:start-line repository)
+     (unless (string? line)
+       (assertion-violation 'git:start-line "not a string" line))
+     (unless (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder 0) #\/))
+       (assertion-violation 'git:start-line "not an absolute path" folder))
+     (unless (and (list? shell) (pair? shell) (for-all string? shell))
+       (assertion-violation 'git:start-line "not a program and its switches" shell))
+     (unless (procedure? on-end)
+       (assertion-violation 'git:start-line "not a procedure" on-end))
+     (check-start-options 'git:start-line options wrapper)
+     (let ([root (vector-ref repository 1)] [folder (with-slash folder)])
+       (unless (starts-with? folder root)
+         (error 'git:start-line (string-append folder " is not inside the repository")))
+       (launch-command! (%make-command repository '() #f '() '() #f #f #f line (substring folder (string-length root) (string-length folder)))
+                        (lambda () (append shell (list line)))
+                        folder #f
+                        (append (or (and options (processes:options-environment options)) '()) '(("GIT_PAGER" . "cat")))
+                        (or (not options) (processes:options-query-on-exit options))
+                        wrapper on-end))]))
+
 (define (init folder)
   (unless (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder 0) #\/))
     (assertion-violation 'git:init "not an absolute path" folder))
   (let-values ([(status out err) (call-git "/" (list "init" "--" folder) #f)])
     (let ([repository (find-repository folder)])
       (unless (and (eqv? status 0) repository)
-        (raise (failure-condition (%make-command (repository-vector (with-slash folder) "") '("init") status (list err out) (list out) #f #f #f))))
-      (let ([command (%make-command repository '("init") status (list err out) (list out) #f #f #f)])
+        (raise (failure-condition (%make-command (repository-vector (with-slash folder) "") '("init") status (list err out) (list out) #f #f #f #f ""))))
+      (let ([command (%make-command repository '("init") status (list err out) (list out) #f #f #f #f "")])
         (let ([state (state-of repository)])
           (%state-log-set! state (append (%state-log state) (list command))))
         (command-updated repository command)
@@ -544,6 +587,16 @@
   (unless (command? command)
     (assertion-violation 'git:command-arguments "not a command" command))
   (%command-arguments command))
+
+(define (command-line command)
+  (unless (command? command)
+    (assertion-violation 'git:command-line "not a command" command))
+  (%command-line command))
+
+(define (command-folder command)
+  (unless (command? command)
+    (assertion-violation 'git:command-folder "not a command" command))
+  (%command-folder command))
 
 (define (command-exit command)
   (unless (command? command)
@@ -1088,6 +1141,10 @@
 
 (define (tag-details-message details) ((%checked 'git:tag-details-message tag-details? "not a tag's details" %tag-details-message) details))
 
+(define (notes-refs repository)
+  (check-repository 'git:notes-refs repository)
+  (output-lines (query repository '("for-each-ref" "--format=%(refname)" "refs/notes"))))
+
 ;; Read from the HEAD file, so a menu can be drawn for the current
 ;; branch at once, without a git run a key typed meanwhile would overtake.
 (define (head-branch repository)
@@ -1113,7 +1170,7 @@
     (case status
       [(0) #t]
       [(1) #f]
-      [else (raise (failure-condition (%make-command repository (list "merge-base" "--is-ancestor" branch target) status (list err out) (list out) #f #f #f)))])))
+      [else (raise (failure-condition (%make-command repository (list "merge-base" "--is-ancestor" branch target) status (list err out) (list out) #f #f #f #f "")))])))
 
 (define (config-all repository key)
   (check-repository 'git:config-all repository)
@@ -1268,7 +1325,7 @@
   (let-values ([(status out err) (call-git-with (vector-ref repository 1) globals arguments input)])
     (if (eqv? status 0)
         out
-        (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f))))))
+        (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f #f ""))))))
 
 ;; git's apply shadows Scheme's here.
 (define (%lines-input names)
@@ -1539,7 +1596,7 @@
       [(let-values ([(status out err) (call-git (vector-ref repository 1) (list "cat-file" "-e" name) #f)])
          (not (eqv? status 0)))
        #f]
-      [else (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f)))])))
+      [else (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f #f "")))])))
 
 (define (blob repository revision path)
   (%check-object 'git:blob repository revision path)
@@ -1906,8 +1963,7 @@
          [rewritten (let ([b (%file-bytes (string-append folder "/rewritten"))])
                       (if b (map (lambda (l) (let ([w (words l)]) (if (pair? w) (car w) ""))) (lines b)) '()))]
          [stop (%file-line repository "rebase-apply/original-commit")]
-         [patches (list-sort string<? (filter (lambda (f) (and (fx= (string-length f) 4) (for-all char-numeric? (string->list f))))
-                                             (guard (c [(i/o-error? c) '()]) (directory-list folder))))])
+         [patches (%patch-files folder)])
     (fold-right
       (lambda (patch acc)
         (let* ([first (let ([b (%file-bytes (string-append folder "/" patch))]) (and b (let ([ls (lines b)]) (and (pair? ls) (car ls)))))]
@@ -1918,6 +1974,33 @@
               acc)))
       '()
       (if (pair? patches) (cdr patches) '()))))
+
+(define (%patch-files folder)
+  (list-sort string<? (filter (lambda (f) (and (fx= (string-length f) 4) (for-all char-numeric? (string->list f))))
+                              (guard (c [(i/o-error? c) '()]) (directory-list folder)))))
+
+;; A patch git am applies is a mail, whose first line names the commit
+;; it was made from; its subject is read from its first 4096 bytes, as
+;; Magit reads it.
+(define (%am-step folder patch)
+  (let* ([b (or (%file-bytes (string-append folder "/" patch)) #vu8())]
+         [head (if (fx> (bytevector-length b) 4096) (let ([h (make-bytevector 4096)]) (bytevector-copy! b 0 h 0 4096) h) b)]
+         [ls (lines head)]
+         [w (if (pair? ls) (words (car ls)) '())]
+         [subject (find (lambda (l) (starts-with? l "Subject: ")) ls)])
+    (%make-todo-line "pick" #f (and (fx> (length w) 1) (cadr w))
+                     (cond [subject (substring subject 9 (string-length subject))] [(pair? ls) (car ls)] [else ""])
+                     #f #f)))
+
+(define (%am-sequence repository)
+  (let* ([folder (%git-file repository "rebase-apply")]
+         [next (or (string->number (or (%file-line repository "rebase-apply/next") "")) 1)]
+         [patches (%patch-files folder)]
+         [numbered (map (lambda (p) (cons (string->number p) p)) patches)]
+         [steps (lambda (keep?) (map (lambda (n) (%am-step folder (cdr n))) (filter (lambda (n) (keep? (car n))) numbered)))]
+         [todo (steps (lambda (n) (>= n next)))])
+    (%make-sequence (operation am) '() #f #f (and (pair? todo) (todo-line-target (car todo)))
+                    todo (steps (lambda (n) (< n next))) (%file-line repository "ORIG_HEAD"))))
 
 (define (sequence-state repository)
   (check-repository 'git:sequence-state repository)
@@ -1932,8 +2015,7 @@
       [(exists? "rebase-apply/onto")
        (%make-sequence (operation rebase-apply) '() (line "rebase-apply/head-name") (line "rebase-apply/onto") (line "rebase-apply/original-commit")
                        (%apply-todo repository) '() (line "rebase-apply/orig-head"))]
-      [(exists? "rebase-apply/applying")
-       (%make-sequence (operation am) '() #f #f (line "rebase-apply/original-commit") '() '() (line "ORIG_HEAD"))]
+      [(exists? "rebase-apply/applying") (%am-sequence repository)]
       [(exists? "MERGE_HEAD")
        (%make-sequence (operation merge) (let ([b (%file-bytes (%git-file repository "MERGE_HEAD"))]) (if b (lines b) '()))
                        #f #f #f '() '() (line "ORIG_HEAD"))]
@@ -1974,7 +2056,7 @@
   ;; the tree, the conflicted files written with markers.
   (let-values ([(status out err) (call-git (vector-ref repository 1) (list "merge-tree" "--write-tree" "--no-messages" "HEAD" revision) #f)])
     (unless (memv status '(0 1))
-      (raise (failure-condition (%make-command repository (list "merge-tree" "--write-tree" "HEAD" revision) status (list err out) (list out) #f #f #f))))
+      (raise (failure-condition (%make-command repository (list "merge-tree" "--write-tree" "HEAD" revision) status (list err out) (list out) #f #f #f #f ""))))
     (%line-of out)))
 
 (define (reset-worktree repository revision)

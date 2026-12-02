@@ -1,7 +1,7 @@
 #!tuna
-(import (git) (diff) (diff-sections) (processes) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands)
-        (transient) (files) (browse-url) (web) (haml) (ask) (status-line) (program-requests) (askpass) (hooks) (options)
-        (tables))
+(import (git) (diff) (diff-sections) (processes) (runs) (with-editor) (ui) (buffers) (document) (views) (layout) (modes) (keys)
+        (commands) (transient) (files) (browse-url) (web) (haml) (ask) (status-line) (program-requests) (askpass) (hooks)
+        (options) (tables) (saved))
 
 (define %self (current-owner))
 
@@ -385,18 +385,33 @@
 (define (%requests-options environment)
   (processes:options [environment (append environment (program-requests:environment) (askpass:environment))]))
 
+(define (%check-start who on-end environment)
+  (unless (procedure? on-end)
+    (assertion-violation who "not a procedure" on-end))
+  (unless (processes:environment? environment)
+    (assertion-violation who "not an environment" environment)))
+
+(define (%start-in-background starter on-end environment)
+  (let* ([requests (program-requests:output-wrapper)]
+         [command (starter (%requests-ended requests on-end) (%requests-options environment) requests)])
+    (eq-hashtable-set! %background command #t)
+    command))
+
 (define start
   (case-lambda
     [(repository arguments on-end) (start repository arguments on-end '())]
     [(repository arguments on-end environment)
-     (unless (procedure? on-end)
-       (assertion-violation 'git-mode:start "not a procedure" on-end))
-     (unless (processes:environment? environment)
-       (assertion-violation 'git-mode:start "not an environment" environment))
-     (let* ([requests (program-requests:output-wrapper)]
-            [command (git:start repository arguments (%requests-ended requests on-end) (%requests-options environment) requests)])
-       (eq-hashtable-set! %background command #t)
-       command)]))
+     (%check-start 'git-mode:start on-end environment)
+     (%start-in-background (lambda (on-end options wrapper) (git:start repository arguments on-end options wrapper))
+                           on-end environment)]))
+
+(define start-line
+  (case-lambda
+    [(repository line folder shell on-end) (start-line repository line folder shell on-end '())]
+    [(repository line folder shell on-end environment)
+     (%check-start 'git-mode:start-line on-end environment)
+     (%start-in-background (lambda (on-end options wrapper) (git:start-line repository line folder shell on-end options wrapper))
+                           on-end environment)]))
 
 (define (run repository arguments)
   (let ([requests (program-requests:output-wrapper)])
@@ -499,14 +514,18 @@
         (eq-hashtable-set! %command-ids command %next-command-id)
         %next-command-id)))
 
+(define (%joined words)
+  (fold-left (lambda (acc w) (if (string=? acc "") w (string-append acc " " w))) "" words))
+
 (define (%heading command)
-  (let ([exit (git:command-exit command)])
+  (let ([exit (git:command-exit command)] [line (git:command-line command)] [folder (git:command-folder command)])
     (string-append
       (let ([s (if exit (number->string exit) "")])
         (string-append (make-string (fxmax 0 (fx- 3 (string-length s))) #\space) s))
-      " git … "
-      (let loop ([args (git:command-arguments command)] [acc ""])
-        (if (null? args) acc (loop (cdr args) (string-append acc (if (string=? acc "") "" " ") (car args))))))))
+      " "
+      (if line
+          (string-append (if (string=? folder "") "" (string-append folder " ")) line)
+          (string-append "git … " (%joined (git:command-arguments command)))))))
 
 (define (%log-sections repository)
          (map (lambda (command)
@@ -618,6 +637,22 @@
         (let* ([branch (git:status-branch (git:status repository))]
                [remote (and branch (git:config repository (string-append "branch." branch ".remote")))])
           (and remote (member remote remotes) remote)))))
+
+(define (%notes-ref-name ref)
+  (if (and (fx> (string-length ref) 11) (string=? (substring ref 0 11) "refs/notes/")) (substring ref 11 (string-length ref)) ref))
+
+;; As Magit's magit-notes-read-ref; git-notes and git-patches both ask
+;; it.
+(define (read-notes-ref prompt)
+  (unless (string? prompt)
+    (assertion-violation 'git-mode:read-notes-ref "not a string" prompt))
+  (let* ([repository (current-repository)] [names (map %notes-ref-name (git:notes-refs repository))]
+         [set (git:config repository "core.notesRef")] [default (and set (%notes-ref-name set))]
+         [names (if default (cons default (remove default names)) names)])
+    (when (null? names)
+      (error 'git-mode:read-notes-ref "Nothing selected"))
+    (let ([name (ask:choice (question prompt default) (map (lambda (n) (cons n n)) names))])
+      (if (and (fx>= (string-length name) 5) (string=? (substring name 0 5) "refs/")) name (string-append "refs/notes/" name)))))
 
 (define (read-remote prompt)
   (unless (string? prompt)
@@ -991,11 +1026,58 @@
 
 (define (show-running view)
   (let* ([b (views:buffer view)] [r (and b (%git-buffer? b) (%repository-of b))] [c (and r (git:running r))])
-    (and c
-         (let loop ([args (git:command-arguments c)] [acc "git"])
-           (if (null? args) (string-append acc "…") (loop (cdr args) (string-append acc " " (car args))))))))
+    (and c (string-append (or (git:command-line c) (%joined (cons "git" (git:command-arguments c)))) "…"))))
 
 (status-line:define-segment running (show show-running))
+
+;;; Command lines the user types
+
+(saved:define-saved command-history '() (lambda (v) (and (list? v) (for-all string? v))))
+
+(options:define-option command-folder-in-question? #t boolean?
+  "Whether the question of git-mode:run-command and its siblings names the folder the line runs in; with #f it is Async shell command: .")
+
+(transient:define-menu run-menu "Running a git or shell command line the user types." (title "Run"))
+
+(define (%line-folder root?)
+  (let ([repository (current-repository)])
+    (if root? (%root repository) (or (files:directory) (%root repository)))))
+
+(define (%read-command-line folder initial)
+  (ask:line-with-history
+    (if (command-folder-in-question?) (string-append "Async shell command in " (files:abbreviated-path folder) ": ") "Async shell command: ")
+    initial command-history))
+
+;; With git's editor, as Magit's magit--shell-command, so a commit the
+;; line starts opens its message in Tuna.
+(define (%run-line! line folder)
+  (unless (string? line)
+    (assertion-violation 'git-mode:run-command "not a string" line))
+  (start-line (current-repository) line folder (runs:shell) (lambda (command) (void)) (with-editor:environment "GIT_EDITOR"))
+  (show-commands))
+
+(commands:define-command (run-command [line (%read-command-line (%line-folder (commands:prefix-argument)) "git ")]
+                                      [root? (commands:prefix-argument)])
+  "Runs LINE, git and its arguments as typed, in the user's shell in the current buffer's folder, or with C-u in the repository's root, and shows the command log."
+  (%run-line! line (%line-folder root?)))
+
+(commands:define-command (run-command-in-root [line (%read-command-line (%line-folder #t) "git ")])
+  "Runs LINE, git and its arguments as typed, in the user's shell in the repository's root, and shows the command log."
+  (%run-line! line (%line-folder #t)))
+
+(commands:define-command (run-shell-command [line (%read-command-line (%line-folder (commands:prefix-argument)) #f)]
+                                            [root? (commands:prefix-argument)])
+  "Runs LINE in the user's shell in the current buffer's folder, or with C-u in the repository's root, and shows the command log."
+  (%run-line! line (%line-folder root?)))
+
+(commands:define-command (run-shell-command-in-root [line (%read-command-line (%line-folder #t) #f)])
+  "Runs LINE in the user's shell in the repository's root, and shows the command log."
+  (%run-line! line (%line-folder #t)))
+
+(commands:define-command (show-run-menu)
+  "Shows the menu of commands that run a typed line."
+  (current-repository)
+  (transient:show! run-menu))
 
 ;;; Shared by Git buffers and menus
 
@@ -1549,8 +1631,11 @@
 (keys:bind! file-section-keys "C-j" visit-worktree-file)
 (keys:bind! file-section-keys "C-RET" visit-worktree-file)
 (for-each (lambda (key) (keys:bind! keymap key keys:undefined))
-          '("d" "D" "m" "r" "v" "V" "x" "X" "A" "a" "i" "K" "R" "w" "W" "Z" "!" "+"
+          '("d" "D" "m" "r" "v" "V" "x" "X" "A" "a" "i" "K" "R" "w" "W" "Z" "+"
             "C-w" "M-w" "j" "J"))
+(keys:bind! keymap "!" show-run-menu)
+(keys:bind! keymap ":" run-command)
+(keys:bind! keymap "Q" run-command)
 (keys:bind! commands-keymap "k" stop-command)
 (keys:bind! commands-keymap "g" keys:undefined)
 (keys:bind! keys:global "C-x M-g" dispatch)
@@ -1560,6 +1645,15 @@
   (transient:command "TAB" "Toggle section at point" ui:section-toggle)
   (transient:command "RET" "Visit thing at point" visit-thing))
 (transient:set-group-depth! dispatch-menu "Essential commands" 100)
+(transient:add! dispatch-menu #f
+  (transient:command "Q" "Command" run-command)
+  (transient:command "!" "Run" show-run-menu))
+(transient:add! run-menu "Run git subcommand"
+  (transient:command "!" "in repository root" run-command-in-root)
+  (transient:command "p" "in working directory" run-command))
+(transient:add! run-menu "Run shell command"
+  (transient:command "s" "in repository root" run-shell-command-in-root)
+  (transient:command "S" "in working directory" run-shell-command))
 (tables:set! status-line:segments running (status-line:left 60))
 (hooks:add! git:command-updated %command-updated)
 (hooks:add! git:command-ended %command-ended)

@@ -1318,6 +1318,64 @@
                     (append rows (%done-rows repository (git:sequence-stopped s) onto orig))))
         '())))
 
+(define (%patch-number n)
+  (let ([s (number->string n)]) (string-append (make-string (fxmax 0 (fx- 4 (string-length s))) #\0) s)))
+
+;; Two git runs however many patches git am has left, as one run per
+;; patch made each refresh slow.
+(define (%commit-summaries repository revisions)
+  (let* ([input (string->utf8 (apply string-append (map (lambda (r) (string-append r "^{commit}\n")) revisions)))]
+         [names (map (lambda (line) (let ([w (%words line)]) (and (fx= (length w) 1) (car w))))
+                     (git:output-lines (git:query repository '("cat-file" "--batch-check=%(objectname)") input)))]
+         [found (filter values names)]
+         [summaries (make-hashtable string-hash string=?)])
+    (unless (null? found)
+      (for-each (lambda (line)
+                  (let ([fields (%split-nul line)])
+                    (when (fx= (length fields) 3) (hashtable-set! summaries (car fields) fields))))
+                (git:output-lines (git:query repository (append '("log" "--no-walk=unsorted" "--format=%H%x00%h%x00%s") found)))))
+    (map (lambda (revision name) (cons revision (and name (hashtable-ref summaries name #f)))) revisions names)))
+
+(define (%split-nul s)
+  (let loop ([i 0] [start 0] [acc '()])
+    (cond
+      [(fx= i (string-length s)) (reverse (cons (substring s start i) acc))]
+      [(char=? (string-ref s i) #\nul) (loop (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc))]
+      [else (loop (fx+ i 1) start acc)])))
+
+(ui:define-section-kind patch-section)
+
+(commands:define-command (visit-patch)
+  "Visits the patch file of the row at point in Applying patches."
+  (let ([path (git-mode:value-at-point '(patch))])
+    (unless path
+      (error 'git-sequence:visit-patch "There is no thing at point that could be visited"))
+    (layout:switch-to-buffer (files:visit path))))
+
+;; As Magit's magit-insert-am-sequence.
+(define (%am-section repository status)
+  (let ([s (%state repository)])
+    (if (and s (eq? (git:sequence-kind s) (git:operation am)))
+        (let* ([first (+ (length (git:sequence-done s)) 1)]
+               [todo (git:sequence-todo s)]
+               [summaries (%commit-summaries repository (filter values (map git:todo-line-target todo)))]
+               [rows (let loop ([todo todo] [n first] [acc '()])
+                       (if (null? todo)
+                           acc
+                           (let* ([l (car todo)] [stop? (= n first)]
+                                  [action (if stop? "stop" "pick")] [face (if stop? "git-sequence.stop" "git-sequence.pick")]
+                                  [summary (let ([target (git:todo-line-target l)]) (and target (cdr (assoc target summaries))))])
+                             (loop (cdr todo) (+ n 1)
+                                   (cons (if summary
+                                             (%row action face (car summary) (cadr summary) (caddr summary))
+                                             (patch-section `((type . patch)
+                                                              (value . ,(string-append (git:repository-git-folder repository) "rebase-apply/" (%patch-number n))))
+                                               (list (%face face action) " " (%face "git-status.hash" (%patch-number n)) " "
+                                                     (or (git:todo-line-trailer l) ""))))
+                                         acc)))))])
+          (%section 'rebase-sequence "Applying patches" (append rows (%done-rows repository #f "ORIG_HEAD" #f))))
+        '())))
+
 (define (%sequencer-section repository status)
   (let ([s (%state repository)])
     (if (and s (memq (git:sequence-kind s) (list (git:operation cherry-pick) (git:operation revert))))
@@ -1330,7 +1388,7 @@
                     (append rows (%done-rows repository (git:sequence-stopped s) (git:sequence-onto s) #f))))
         '())))
 
-;; As Magit's magit-sequencer-process-sentinel: once a rebase, cherry-pick
+;; As Magit's magit-sequencer-process-sentinel: once a rebase, am, cherry-pick
 ;; or revert command ends and the status buffer shows the new state, point
 ;; goes to HEAD's row in its section. git:command-ended runs before the
 ;; refresh, whose task git-mode spawns from its own entry, so the end is
@@ -1339,7 +1397,7 @@
 
 (define (%sequence-command? arguments)
   (let ([arguments (let skip ([a arguments]) (if (and (pair? a) (equal? (car a) "-c") (pair? (cdr a))) (skip (cddr a)) a))])
-    (and (pair? arguments) (member (car arguments) '("rebase" "cherry-pick" "revert"))
+    (and (pair? arguments) (member (car arguments) '("rebase" "am" "cherry-pick" "revert"))
          (not (member "--abort" arguments)))))
 
 (define (%command-ended repository command)
@@ -1534,6 +1592,8 @@
 (hooks:add! auto-mode:choosers %choose-todo-mode -20)
 (hooks:add! git-status:sections %merge-section -40)
 (hooks:add! git-status:sections %rebase-section -30)
+(hooks:add! git-status:sections %am-section -20)
+(keys:remap! patch-section-keys git-mode:visit-thing visit-patch)
 (hooks:add! git-status:sections %sequencer-section -10)
 (hooks:add! git:command-ended %command-ended)
 (hooks:add! git-mode:after-refresh %after-refresh)

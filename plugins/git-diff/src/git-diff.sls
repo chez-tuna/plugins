@@ -62,9 +62,13 @@
   (lambda (v) (and (memq v '(local all mixed)) #t))
   "Which branches the merged and contained rows list, a value of git:branch-scope.")
 
+(options:define-option patch-spec #f (lambda (v) (or (not v) (spec? v)))
+  "The spec of the change a buffer of a mode derived from git-diff:mode shows when its own value is no spec, such as a stash's, set locally; git-patches saves it as a patch.")
+
 (hooks:define-hook sections "Called with a diff buffer's spec; each entry returns a list of section datums shown after the diffstat.")
 
-(hooks:define-hook revision-sections "Called with a commit buffer's revision; each entry returns a list of section datums.")
+(hooks:define-hook revision-sections
+  "Called in a commit buffer with the repository and the commit's git-diff:commit-reads, by depth; each entry returns a list of section datums. The buffer's own parts are entries: its tag at 10, headers 20, message 30, diffstat 50 and files 60.")
 
 (tables:define-table dwim-targets
   "Section types, as keys, of procedures of a section and a view that show its diff and return true, or return #f.")
@@ -121,6 +125,21 @@
 
 (define (%spec-arguments repository spec)
   (append (%spec-revisions repository spec) (if (null? (%spec-files spec)) '() (cons "--" (%spec-files spec)))))
+
+;; From the first parent, so a merge's diff is a patch git apply takes,
+;; which git show's combined diff is not.
+(define (spec-arguments repository spec)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-diff:spec-arguments "not a repository" repository))
+  (unless (spec? spec)
+    (assertion-violation 'git-diff:spec-arguments "not a spec" spec))
+  (if (eq? (%spec-kind spec) 'commit)
+      (let* ([commit (%spec-range spec)]
+             [parent (or (git:resolve-commit repository (string-append commit "^"))
+                         (let ([s (utf8->string (git:query repository '("hash-object" "-t" "tree" "/dev/null")))])
+                           (substring s 0 (fxmax 0 (fx- (string-length s) 1)))))])
+        (append (list parent commit) (if (null? (%spec-files spec)) '() (cons "--" (%spec-files spec)))))
+      (%spec-arguments repository spec)))
 
 (define (buffer-spec b)
   (unless (buffers:buffer? b)
@@ -584,26 +603,82 @@
 
 (transient:define-menu jump-menu "Jumping within a commit buffer." (title "Jump to"))
 
+(define-record-type (%commit-reads %make-commit-reads commit-reads?)
+  (sealed #t)
+  (fields name tag details files ref-facts related))
+
+(define (%commit-reads-field who accessor)
+  (lambda (reads)
+    (unless (commit-reads? reads)
+      (assertion-violation who "not a commit's reads" reads))
+    (accessor reads)))
+
+(define commit-reads-name (%commit-reads-field 'git-diff:commit-reads-name %commit-reads-name))
+(define commit-reads-tag (%commit-reads-field 'git-diff:commit-reads-tag %commit-reads-tag))
+(define commit-reads-details (%commit-reads-field 'git-diff:commit-reads-details %commit-reads-details))
+(define commit-reads-files (%commit-reads-field 'git-diff:commit-reads-files %commit-reads-files))
+(define commit-reads-ref-facts (%commit-reads-field 'git-diff:commit-reads-ref-facts %commit-reads-ref-facts))
+(define commit-reads-related (%commit-reads-field 'git-diff:commit-reads-related %commit-reads-related))
+
+(define (%read-commit repository name tag arguments files facts)
+  (%make-commit-reads name tag (git:commit-details repository name) (git:show repository name arguments files) facts #f))
+
+(define (read-commit repository revision arguments files)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-diff:read-commit "not a repository" repository))
+  (unless (string? revision)
+    (assertion-violation 'git-diff:read-commit "not a string" revision))
+  (%check-arguments 'git-diff:read-commit arguments)
+  (%check-arguments 'git-diff:read-commit files)
+  (%read-commit repository (%commit-name repository revision) (and (git:tag-details repository revision) revision)
+                arguments files (git:ref-facts repository)))
+
+(define (%with-related reads related)
+  (%make-commit-reads (%commit-reads-name reads) (%commit-reads-tag reads) (%commit-reads-details reads) (%commit-reads-files reads)
+                      (%commit-reads-ref-facts reads) related))
+
+(define (%check-entry-arguments who repository reads)
+  (unless (git:repository? repository)
+    (assertion-violation who "not a repository" repository))
+  (unless (commit-reads? reads)
+    (assertion-violation who "not a commit's reads" reads)))
+
+(define (revision-tag-section repository reads)
+  (%check-entry-arguments 'git-diff:revision-tag-section repository reads)
+  (%tag-section repository (%commit-reads-tag reads)))
+
+(define (revision-headers-section repository reads)
+  (%check-entry-arguments 'git-diff:revision-headers-section repository reads)
+  (list (%headers-section (%commit-reads-details reads) (%commit-reads-related reads) (%commit-reads-ref-facts reads))
+        (%line '() "\n")))
+
+(define (revision-message-section repository reads)
+  (%check-entry-arguments 'git-diff:revision-message-section repository reads)
+  (list (%message-section (%commit-reads-details reads)) (%line '() "\n")))
+
+(define (revision-diffstat-section repository reads)
+  (%check-entry-arguments 'git-diff:revision-diffstat-section repository reads)
+  (%diffstat (%commit-reads-files reads) (%commit-reads-name reads)))
+
+(define (revision-files-section repository reads)
+  (%check-entry-arguments 'git-diff:revision-files-section repository reads)
+  (%file-sections (%commit-reads-files reads) (%commit-reads-name reads)))
+
+;; The related refs take a git run each, so the buffer shows first and
+;; only its headers section is drawn again with them.
 (define (%refresh-revision! b)
   (buffers:with-buffer b
-    (let* ([repository (git-mode:repository)] [revision (%spec-range (git-mode:value))] [limit (%spec-files (git-mode:value))]
-           [arguments (git:diff-arguments)]
-           [details (git:commit-details repository revision)] [files (git:show repository revision arguments limit)]
-           [facts (git-mode:buffer-ref-facts b)]
-           [root (document:token (buffers:document b) 0)]
-           [contents (lambda (related)
-                       (append (%tag-section repository (%spec-tag (git-mode:value)))
-                               (list (%headers-section details related facts) (%line '() "\n") (%message-section details) (%line '() "\n"))
-                               (%diffstat files revision)
-                               (%file-sections files revision)
-                               (apply append (map (lambda (entry) (entry revision)) (hooks:entries revision-sections)))
-                               (git-mode:history-links b)))])
-      (let ([first (contents #f)])
-        (%set-local! git-mode:files limit)
-        (buffers:reconcile! b root first))
-      (when (exists (lambda (r) (memq r '(merged contained follows precedes))) (related-refs))
-        (let ([related (git:related-refs repository revision (related-branches))])
-          (buffers:reconcile! b (document:token (buffers:document b) 0) (contents related))))))
+    (let* ([repository (git-mode:repository)] [spec (git-mode:value)]
+           [reads (%read-commit repository (%spec-range spec) (%spec-tag spec) (git:diff-arguments) (%spec-files spec)
+                                (git-mode:buffer-ref-facts b))])
+      (%set-local! git-mode:files (%spec-files spec))
+      (buffers:reconcile! b (document:token (buffers:document b) 0)
+        (append (apply append (map (lambda (entry) (entry repository reads)) (hooks:entries revision-sections)))
+                (git-mode:history-links b)))
+      (let ([headers (ui:find-section b '((headers . #f)))])
+        (when (and headers (exists (lambda (r) (memq r '(merged contained follows precedes))) (related-refs)))
+          (let ([related (%with-related reads (git:related-refs repository (%spec-range spec) (related-branches)))])
+            (buffers:reconcile! b headers (cddr (car (revision-headers-section repository related)))))))))
   (diff-sections:refine! b))
 
 (define (%label text) (%styled '((face . "git-diff.header-label")) text))
@@ -835,6 +910,11 @@
 (keys:remap! git-mode:tag-section-keys git-mode:visit-thing visit-commit)
 (keys:remap! git-mode:change-list-section-keys git-mode:visit-thing visit-list)
 (keys:remap! git-mode:range-list-section-keys git-mode:visit-thing visit-list)
+(hooks:add! revision-sections revision-tag-section 10)
+(hooks:add! revision-sections revision-headers-section 20)
+(hooks:add! revision-sections revision-message-section 30)
+(hooks:add! revision-sections revision-diffstat-section 50)
+(hooks:add! revision-sections revision-files-section 60)
 (tables:set! dwim-targets 'unstaged %list-diff)
 (tables:set! dwim-targets 'staged %list-diff)
 (tables:set! dwim-targets 'unpushed %list-diff)

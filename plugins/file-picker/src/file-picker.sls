@@ -93,17 +93,20 @@
 
 (define read-file-name
   (case-lambda
-    [(question) (read-file-name question (files:directory) file-name-history)]
-    [(question directory) (read-file-name question directory file-name-history)]
-    [(question directory h)
+    [(question) (read-file-name question (files:directory) #f file-name-history)]
+    [(question directory) (read-file-name question directory #f file-name-history)]
+    [(question directory initial) (read-file-name question directory initial file-name-history)]
+    [(question directory initial h)
      (unless (string? directory)
        (assertion-violation 'file-picker:read-file-name "not a string" directory))
+     (unless (or (not initial) (string? initial))
+       (assertion-violation 'file-picker:read-file-name "neither a string nor #f" initial))
      (let ([dir (%with-slash (files:expanded-path directory))])
        (let ([name (minibuffer:call-with-setup
                      (lambda (p)
                        (eq-hashtable-set! %file-name-prompts p dir)
                        (minibuffer:add-keymap! p keymap)
-                       (minibuffer:set-input! p (files:abbreviated-path dir)))
+                       (minibuffer:set-input! p (string-append (files:abbreviated-path dir) (or initial ""))))
                      (lambda ()
                        (completion:read-or-input question
                          (list (completion:source

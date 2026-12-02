@@ -8,10 +8,10 @@
 (define (git-buffer-names)
   (map buffers:name (filter (lambda (b) (modes:derived? (modes:major-mode b) git-mode:mode)) (buffers:all))))
 
-(test "?, h and C-c C-c show the dispatch menu as Magit's: each Git menu and I, then Applying changes, then Essential commands"
+(test "?, h and C-c C-c show the dispatch menu as Magit's: each Git menu, Q and !, then Applying changes, then Essential commands"
   (git-status-test:press! "?")
   (check-equal? '("Transient and dwim commands"
-                  (("d" "Diff") ("l" "Log") ("L" "Log (change)") ("Y" "Cherries") ("I" "Init") ("c" "Commit") ("b" "Branch") ("y" "Show Refs")
+                  (("Q" "Command") ("!" "Run") ("d" "Diff") ("l" "Log") ("L" "Log (change)") ("Y" "Cherries") ("I" "Init") ("c" "Commit") ("b" "Branch") ("y" "Show Refs")
                    ("f" "Fetch") ("F" "Pull") ("P" "Push") ("M" "Remote"))
                   ("Applying changes" ("s" "Stage") ("u" "Unstage") ("k" "Discard") ("S" "Stage all") ("U" "Unstage all"))
                   ("Essential commands" ("g" "Refresh current buffer") ("q" "Bury current buffer") ("TAB" "Toggle section at point")

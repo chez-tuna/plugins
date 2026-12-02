@@ -290,3 +290,17 @@
     (test-user:type! "x")
     (test-user:press! "RET")
     (check-equal? "abxc" (minibuffer-test/reading:result r))))
+
+(saved:define-saved %lines '() (lambda (v) (and (list? v) (for-all string? v))))
+
+(test "ask:line-with-history reads in the minibuffer: the input starts as the text given, M-p offers that history, and the answer joins it"
+  (saved:set! %lines '("git log"))
+  (let ([r (minibuffer-test/reading:start! (lambda () (ask:line-with-history "Run: " "git " %lines)))])
+    (check-equal? "git " (minibuffer-test/reading:input))
+    (test-user:press! "M-p")
+    (check-equal? "git log" (minibuffer-test/reading:input))
+    (test-user:press! "M-n")
+    (test-user:type! "status")
+    (test-user:press! "RET")
+    (check-equal? "git status" (minibuffer-test/reading:result r))
+    (check-equal? '("git status" "git log") (%lines))))

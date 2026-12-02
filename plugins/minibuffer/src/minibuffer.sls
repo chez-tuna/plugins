@@ -530,6 +530,9 @@
 
 (define (%ask-line question default) (read question history default))
 
+(define (%ask-line-with-history question initial h)
+  (call-with-setup (lambda (p) (when initial (set-input! p initial))) (lambda () (read question h #f))))
+
 (define (%read-parsed question parse h default)
   (let loop ([complaint #f])
     (let-values ([(taken? value) (parse (call-with-setup
@@ -889,6 +892,7 @@
 (tables:set! commands:command-modes answer-no (list y-or-n-mode))
 (hooks:add! keys:find-keymaps %prompt-keymaps 40)
 (options:set! ask:line-reader %ask-line)
+(options:set! ask:line-with-history-reader %ask-line-with-history)
 (options:set! ask:number-reader read-number)
 (options:set! ask:yes-or-no-reader ask-yes-or-no)
 (options:set! ask:y-or-n-reader ask-y-or-n)

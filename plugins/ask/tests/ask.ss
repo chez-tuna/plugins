@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (buffers) (commands) (ask))
+(import (tuna) (test) (options) (saved) (buffers) (commands) (ask))
 
 (define (raised? who message)
   (lambda (c)
@@ -121,3 +121,20 @@
     (ask:multiple-choice "Q? " (list (ask:option "d" "one" 1) (ask:option "d" "two" 2))))
   (check-raises (raised? 'ask:multiple-choice "not a non-empty list of ask:option values") (ask:multiple-choice "Q? " '()))
   (check-raises (raised? 'ask:password "not a string") (ask:password 'pw)))
+
+(saved:define-saved %answers '() (lambda (v) (and (list? v) (for-all string? v))))
+
+(test "a line with a history: its reader gets the question, the text the answer starts as or #f, and the saved data of earlier answers; anything else raises"
+  (check-raises (raised? 'ask:line-with-history-reader "no reader is loaded") (ask:line-with-history "Run: " "git " %answers))
+  (options:with ([ask:line-with-history-reader (lambda (question initial history) (list question initial (eq? history %answers)))])
+    (check-equal? '("Run: " "git " #t) (ask:line-with-history "Run: " "git " %answers))
+    (check-equal? '("Run: " #f #t) (ask:line-with-history "Run: " #f %answers))
+    (check-raises (raised? 'ask:line-with-history "neither a string nor #f") (ask:line-with-history "Run: " 'git %answers))
+    (check-raises (raised? 'ask:line-with-history "not saved data") (ask:line-with-history "Run: " "git " '("a")))))
+
+(test "a file name's reader gets the folder and the name to fill in when they are given, and nothing else is a name"
+  (options:with ([ask:file-name-reader (case-lambda [(question) (list question)] [(question folder) (list question folder)]
+                                                    [(question folder initial) (list question folder initial)])])
+    (check-equal? '("Apply patch: " "/src/" "fix.patch") (ask:file-name "Apply patch: " "/src/" "fix.patch"))
+    (check-equal? '("Apply patch: " "/src/" #f) (ask:file-name "Apply patch: " "/src/" #f))
+    (check-raises (raised? 'ask:file-name "neither a string nor #f") (ask:file-name "Apply patch: " "/src/" 'fix))))

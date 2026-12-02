@@ -152,3 +152,10 @@
     (check-equal? '(modes:fundamental #t) (list (modes:major-mode t) (buffers:with-buffer t (git-commit:mode)))))
   (git-test/repositories:write-file! "repo/TAG_EDITMSG" "not git's\n")
   (check-equal? #f (buffers:with-buffer (files:visit (git-status-test:path "repo/TAG_EDITMSG")) (git-commit:mode))))
+
+(test "a note's, a pull request's, a merge request's and a branch description's message files are message files too"
+  (for-each
+    (lambda (name)
+      (git-test/repositories:write-file! (string-append "repo/.git/" name) "text\n")
+      (check-equal? (list name #t) (list name (buffers:with-buffer (files:visit (git-status-test:path (string-append "repo/.git/" name))) (git-commit:mode)))))
+    '("NOTES_EDITMSG" "PULLREQ_EDITMSG" "MERGEREQ_EDITMSG" "BRANCH_DESCRIPTION")))

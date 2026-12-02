@@ -84,3 +84,9 @@
   (git-test/repositories:conflict! "conflicted")
   (check-equal? '(("f.txt" . conflict))
                 (git:file-states (git:find-repository (git-test/repositories:path "conflicted")) '("f.txt"))))
+
+(test "git:notes-refs gives the refs under refs/notes/, '() for none"
+  (check-equal? '() (git:notes-refs repo))
+  (git! "repo" "notes" "add" "-m" "A note" "HEAD")
+  (git! "repo" "notes" "--ref=review" "add" "-m" "Looked" "HEAD")
+  (check-equal? '("refs/notes/commits" "refs/notes/review") (git:notes-refs repo)))

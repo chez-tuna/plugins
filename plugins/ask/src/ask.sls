@@ -1,14 +1,17 @@
 #!tuna
-(import (options))
+(import (options) (saved))
 
 (define (%no-reader who)
   (lambda (question . folder) (error who "no reader is loaded")))
 
 (options:define-option file-name-reader (%no-reader 'ask:file-name-reader) procedure?
-  "A procedure of a question, and optionally the folder to start in, that reads a file name and returns it, as Emacs's read-file-name-function.")
+  "A procedure of a question, and optionally the folder to start in and then a file name to fill in after it or #f, that reads a file name and returns it, as Emacs's read-file-name-function.")
 
 (options:define-option line-reader (%no-reader 'ask:line-reader) procedure?
   "A procedure of a question and a default or #f that reads a line of text and returns it, as Emacs's read-string.")
+
+(options:define-option line-with-history-reader (%no-reader 'ask:line-with-history-reader) procedure?
+  "A procedure of a question, the text the answer starts as or #f, and saved data holding earlier answers, newest first, that reads a line of text, offering those answers, adds it to them, and returns it, as Emacs's read-string with initial input and a history.")
 
 (options:define-option choice-reader (%no-reader 'ask:choice-reader) procedure?
   "A procedure of a question and a list of choices, each a pair of a label and a value or a vector of a label, a value and an annotation, that returns the value of the choice picked, as Emacs's completing-read with a required match.")
@@ -50,7 +53,14 @@
      (%check-question 'ask:file-name question)
      (unless (string? folder)
        (assertion-violation 'ask:file-name "not a string" folder))
-     ((file-name-reader) question folder)]))
+     ((file-name-reader) question folder)]
+    [(question folder initial)
+     (%check-question 'ask:file-name question)
+     (unless (string? folder)
+       (assertion-violation 'ask:file-name "not a string" folder))
+     (unless (or (not initial) (string? initial))
+       (assertion-violation 'ask:file-name "neither a string nor #f" initial))
+     ((file-name-reader) question folder initial)]))
 
 (define (%check-default who default)
   (unless (or (not default) (string? default))
@@ -63,6 +73,14 @@
      (%check-question 'ask:line question)
      (%check-default 'ask:line default)
      ((line-reader) question default)]))
+
+(define (line-with-history question initial history)
+  (%check-question 'ask:line-with-history question)
+  (unless (or (not initial) (string? initial))
+    (assertion-violation 'ask:line-with-history "neither a string nor #f" initial))
+  (unless (saved:saved? history)
+    (assertion-violation 'ask:line-with-history "not saved data" history))
+  ((line-with-history-reader) question initial history))
 
 (define (%choice? c)
   (or (and (pair? c) (string? (car c)))

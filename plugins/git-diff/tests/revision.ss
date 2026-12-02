@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (hooks) (keys) (buffers) (document) (views) (layout) (layout-split) (editing) (ui) (git) (git-mode)
+(import (tuna) (test) (test-user) (options) (hooks) (keys) (buffers) (document) (views) (layout) (layout-split) (editing) (ui) (diff) (git) (git-mode)
         (git-status) (git-diff) (transient-test) (git-status-test) (git-test repositories))
 
 (define repo (git-status-test:fresh! "repo"))
@@ -68,12 +68,53 @@
   (check-equal? '() (append (starting-with "Parent:") (starting-with "Contained:") (starting-with "Merged:")))
   (options:unset! git-diff:revision-headers git-diff:related-refs))
 
-(test "an entry of git-diff:revision-sections adds its sections after the diff"
-  (let ([entry (lambda (revision) (list (ui:section '((type . note) (value . #f)) (string-append "Note on " revision))))])
-    (hooks:add! git-diff:revision-sections entry)
+(define (line-index prefix) (let loop ([ls (visible)] [i 0]) (cond [(null? ls) #f] [(git-status-test:contains? (car ls) prefix) i] [else (loop (cdr ls) (+ i 1))])))
+
+(test "the commit buffer's parts are entries of git-diff:revision-sections, by depth: tag 10, headers 20, message 30, diffstat 50, files 60"
+  (hooks:remove! git-diff:revision-sections git-diff:revision-message-section)
+  (show! second)
+  (check-equal? #f (line-index "Second commit"))
+  (hooks:add! git-diff:revision-sections git-diff:revision-message-section 30)
+  (show! second)
+  (check (< (line-index "Author:") (line-index "Second commit") (line-index "1 file changed") (line-index "modified   a.py"))))
+
+(test "an entry of git-diff:revision-sections shows at its depth: at 40 between the message and the diffstat, at 70 after the files"
+  (let ([between (lambda (repository reads) (list (ui:section '((type . note) (value . #f)) (string-append "Between on " (git-diff:commit-reads-name reads)))))]
+        [after (lambda (repository reads) (list (ui:section '((type . note) (value . #f)) (string-append "After on " (git-diff:commit-reads-name reads)))))])
+    (hooks:add! git-diff:revision-sections between 40)
+    (hooks:add! git-diff:revision-sections after 70)
     (show! second)
+    (hooks:remove! git-diff:revision-sections between)
+    (hooks:remove! git-diff:revision-sections after)
+    (check (< (line-index "Second commit") (line-index "Between on ") (line-index "1 file changed")))
+    (check (< (line-index "modified   a.py") (line-index "After on ")))))
+
+(test "an entry of git-diff:revision-sections is called once per refresh, with the repository and the commit's reads, the related refs not yet read"
+  (let* ([calls '()]
+         [entry (lambda (repository reads)
+                  (set! calls (cons (list (eq? repository repo) (git-diff:commit-reads-name reads) (git-diff:commit-reads-related reads)) calls))
+                  '())])
+    (show! second)
+    (hooks:add! git-diff:revision-sections entry 45)
+    (git-mode:refresh-buffer (views:buffer (git-status-test:view)))
+    (git-status-test:settle!)
     (hooks:remove! git-diff:revision-sections entry)
-    (check (pair? (starting-with "Note on ")))))
+    (check-equal? (list (list #t second #f)) calls)
+    (check (pair? (starting-with "Contained:")))))
+
+(test "the parts are procedures of the repository and a commit's reads, which git-diff:read-commit reads outside any commit buffer"
+  (let ([reads (git-diff:read-commit repo second '() '())])
+    (check-equal? (list second #f "Second commit" '("a.py") #f)
+                  (list (git-diff:commit-reads-name reads) (git-diff:commit-reads-tag reads) (git:details-message (git-diff:commit-reads-details reads))
+                        (map diff:file-path (git-diff:commit-reads-files reads)) (git-diff:commit-reads-related reads)))
+    (check-equal? '(2 2 1 1) (map (lambda (part) (length (part repo reads)))
+                                  (list git-diff:revision-headers-section git-diff:revision-message-section
+                                        git-diff:revision-diffstat-section git-diff:revision-files-section)))
+    (check-equal? '() (git-diff:revision-tag-section repo reads)))
+  (git! "repo" "tag" "-a" "-m" "Tagged" "v1" second)
+  (check-equal? "v1" (git-diff:commit-reads-tag (git-diff:read-commit repo "v1" '() '())))
+  (check-equal? 1 (length (git-diff:revision-tag-section repo (git-diff:read-commit repo "v1" '() '()))))
+  (git! "repo" "tag" "-d" "v1"))
 
 (test "j in a commit buffer away from a file shows the jump menu: headers, message, diffstat, diff"
   (show! second)
