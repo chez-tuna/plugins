@@ -169,6 +169,9 @@
 
   (define (follow-place) (make-place 'follow #f 0.0 0 #f))
 
+  (define (place-as kind pl)
+    (make-place kind (place-spot pl) (place-fraction pl) (place-column pl) (place-line pl)))
+
   ;; Counted as the spacers are, so the run and the spacers agree.
   (define-record-type wanted
     (sealed #t)
@@ -585,8 +588,8 @@
     (view-record-edge-set! v align)
     (place-all! v (make-place align (make-spot (view-record-buffer v) p #f) 0.0 0 #f rows)))
 
-  (define (same-position? a b)
-    (and (eq? (place-kind a) 'position) (eq? (place-kind b) 'position)
+  (define (same-place? a b)
+    (and (eq? (place-kind a) (place-kind b)) (place-spot a) (place-spot b)
          (eqv? (spot-position (place-spot a)) (spot-position (place-spot b)))
          (= (place-fraction a) (place-fraction b)) (eqv? (place-column a) (place-column b))
          (eqv? (and (place-line a) (spot-position (place-line a))) (and (place-line b) (spot-position (place-line b))))))
@@ -595,7 +598,7 @@
   ;; there and C is sent nothing; a position the view already has places
   ;; no one, as when C reports again where its C-v went.
   (define (set-view-scroll! v c own)
-    (unless (same-position? own (view-record-place v))
+    (unless (same-place? own (view-record-place v))
       (call-with-cancellation-masked
         (lambda (restore)
           (view-record-place-set! v own)
@@ -603,12 +606,23 @@
           (set! dirty? #t)))))
 
   ;; C's page already follows point.
-  (define (follow-from! v c)
-    (call-with-cancellation-masked
-      (lambda (restore)
-        (view-record-place-set! v (follow-place))
-        (for-each-client-view (lambda (other cs) (unless (eq? other c) (send-placement! cs (follow-place)))) v)
-        (set! dirty? #t))))
+  (define (follow-from! v c f)
+    (let ([pl (if (facts-top f) (facts-place 'follow f) (follow-place))])
+      (call-with-cancellation-masked
+        (lambda (restore)
+          (view-record-place-set! v pl)
+          (for-each-client-view (lambda (other cs) (unless (eq? other c) (send-placement! cs pl))) v)
+          (set! dirty? #t)))))
+
+  ;; Every page follows point by itself, so where the leading page's top
+  ;; line went is sent to none; it is kept for a page that starts showing
+  ;; the view later, after a reload, on another device or at a restart.
+  (define (keep-top! v f)
+    (when (facts-top f)
+      (let ([pl (facts-place 'follow f)])
+        (unless (same-place? pl (view-record-place v))
+          (view-record-place-set! v pl)
+          (set! dirty? #t)))))
 
   ;; What a page reported of one buffer says nothing of another, not
   ;; even how many of its items fill the view, but each client keeps
@@ -712,6 +726,7 @@
 
   (define movers (make-weak-eq-hashtable))
   (define left-points (make-weak-eq-hashtable))
+  (define left-places (make-weak-eq-hashtable))
   (define waiting-points (make-hashtable string-hash string=?))
 
   (define (internal-buffer? b) (buffers:internal-name? (buffers:name b)))
@@ -765,10 +780,21 @@
                      (buffers:anchor-position a)))]
              [else #f]))))
 
+  ;; As Emacs's last_window_start, a buffer keeps the top line of the
+  ;; view its last point came from, so a view that never showed it shows
+  ;; it there.
+  (define (last-place-of b)
+    (let* ([v (eq-hashtable-ref movers b #f)]
+           [pl (if (and v (not (view-record-dropped? v)) (eq? (view-record-buffer v) b))
+                   (view-record-place v)
+                   (eq-hashtable-ref left-places b #f))])
+      (and pl (memq (place-kind pl) '(position follow)) (place-spot pl) pl)))
+
   (define (set-last-point-of! b p)
     (eq-hashtable-delete! movers b)
     (hashtable-delete! waiting-points (buffers:name b))
     (eq-hashtable-set! left-points b (buffers:anchor b p))
+    (eq-hashtable-delete! left-places b)
     (set! history-dirty? #t))
 
   (define (note-left! v b)
@@ -776,6 +802,7 @@
             (or (not m) (eq? m v) (view-record-dropped? m) (not (eq? (view-record-buffer m) b))))
       (eq-hashtable-delete! movers b)
       (eq-hashtable-set! left-points b (buffers:anchor b (point-of (car (view-record-cursors v)))))
+      (eq-hashtable-set! left-places b (view-record-place v))
       (set! history-dirty? #t)))
 
   ;; A kept state's anchors stay with the history, so the view takes
@@ -802,13 +829,15 @@
       (let ([pl (kept-place k)])
         (place-all! v (map-place pl (lambda (s) (fresh s #f)))))))
 
-  (define (show-at-point! v b p)
+  (define (show-at-point! v b p pl)
     (show-buffer! v b)
     (let ([n (buffer-length b)])
       (call-with-cancellation-masked
         (lambda (restore)
           (cursor-record-point-set! (car (view-record-cursors v)) (point-spot b (stop-within b 0 n (fxmin p n))))
-          (view-record-moved?-set! v #t)))))
+          (view-record-moved?-set! v #t)))
+      (when pl
+        (place-all! v (map-place pl (lambda (s) (make-spot b (spot-position s) #f)))))))
 
   (define (leave! v)
     (let ([b (view-record-buffer v)])
@@ -823,7 +852,7 @@
       (when k (view-record-previous-set! v (remq k (view-record-previous v))))
       (cond
         [k (show-kept! v b k)]
-        [p (show-at-point! v b p)]
+        [p (show-at-point! v b p (last-place-of b))]
         [else (show-buffer! v b)])
       (eq-hashtable-set! movers b v)
       (set! history-dirty? #t)
@@ -878,19 +907,27 @@
     (view-record-next-set! v (remp (lambda (x) (if (string? x) (and b (string=? x (buffers:name b))) (eq? x b))) (view-record-next v)))
     (set! history-dirty? #t))
 
-  ;; A preview changes no buffer's last point, so it keeps the entries it
-  ;; touches and puts them back when it ends.
+  ;; A preview changes no buffer's last point or top line, so it keeps
+  ;; the entries it touches and puts them back when it ends.
+  (define-record-type last-entries
+    (sealed #t)
+    (fields buffer mover point place))
+
   (define (keep-last-point! before b)
-    (when (and b (not (assq b (vector-ref before 4))))
+    (when (and b (not (find-first (lambda (e) (eq? (last-entries-buffer e) b)) (vector-ref before 4))))
       (vector-set! before 4
-        (cons (list b (eq-hashtable-ref movers b #f) (eq-hashtable-ref left-points b #f)) (vector-ref before 4)))))
+        (cons (make-last-entries b (eq-hashtable-ref movers b #f) (eq-hashtable-ref left-points b #f)
+                                 (eq-hashtable-ref left-places b #f))
+              (vector-ref before 4)))))
 
   (define (put-back-last-points! before)
+    (define (put-back! table b x) (if x (eq-hashtable-set! table b x) (eq-hashtable-delete! table b)))
     (for-each
       (lambda (e)
-        (let ([b (car e)] [mover (cadr e)] [left (caddr e)])
-          (if mover (eq-hashtable-set! movers b mover) (eq-hashtable-delete! movers b))
-          (if left (eq-hashtable-set! left-points b left) (eq-hashtable-delete! left-points b))))
+        (let ([b (last-entries-buffer e)])
+          (put-back! movers b (last-entries-mover e))
+          (put-back! left-points b (last-entries-point e))
+          (put-back! left-places b (last-entries-place e))))
       (vector-ref before 4)))
 
   (define (preview-in! v b)
@@ -1543,18 +1580,30 @@
 
   ;; Following point lasts on a page until its hand scrolls the view or
   ;; another placement comes, so a client already following needs none.
+  ;; As Emacs keeps a window's start while point stays in view, following
+  ;; starts from the top line the view has.
   (define (follow-point! v)
     (call-with-cancellation-masked
       (lambda (restore)
         (view-record-moved?-set! v #f)
         (unless (eq? (place-kind (view-record-place v)) 'follow)
-          (view-record-place-set! v (follow-place))
+          (view-record-place-set! v (following-place v))
           (set! dirty? #t))
         (for-each-client-view
           (lambda (c cs)
             (unless (eq? (place-kind (client-view-placement cs)) 'follow)
-              (send-placement! cs (follow-place))))
+              (send-placement! cs (view-record-place v))))
           v))))
+
+  ;; A position is where every page was sent last, as a buffer shown
+  ;; again puts one back; else the leading page's report tells where it
+  ;; shows the view.
+  (define (following-place v)
+    (let ([pl (view-record-place v)] [f (leading-facts v)])
+      (cond
+        [(eq? (place-kind pl) 'position) (place-as 'follow pl)]
+        [(and f (facts-top f)) (facts-place 'follow f)]
+        [else (follow-place)])))
 
   (define (follows-point? v) (eq? (place-kind (view-record-place v)) 'follow))
 
@@ -1717,7 +1766,7 @@
            (when (measured-settled? r)
              (view-record-leader-set! v c)
              (if (and (tail) (facts-at-end? f))
-                 (begin (view-record-edge-set! v 'bottom) (follow-from! v c))
+                 (begin (view-record-edge-set! v 'bottom) (follow-from! v c f))
                  (begin (view-record-edge-set! v 'top)
                         (set-view-scroll! v c (facts-place 'position f))))
              (when (or commanded? (hand-scroll-moves-point))
@@ -1726,9 +1775,10 @@
         [(and first? (memq kind '(position top center bottom)) (not (facts-point-visible? f)))
          (move-point-into-view! v b f)]
         [(and (measured-lost? r) (not (facts-point-visible? f))) (send-placement! cs (follow-place))]
-        [(and (eq? kind 'follow) (follows-point? v) (not (eq? (facts-edge f) (view-record-edge v))))
-         (view-record-edge-set! v (facts-edge f))
-         (follow-from! v c)])))
+        [(and (eq? kind 'follow) (follows-point? v))
+         (if (eq? (facts-edge f) (view-record-edge v))
+             (keep-top! v f)
+             (begin (view-record-edge-set! v (facts-edge f)) (follow-from! v c f)))])))
 
   ;; The commanding client's page scrolls by its own view height less the
   ;; overlap, as Emacs's C-v does, and answers with the report of where
@@ -2302,18 +2352,17 @@
   ;; element made anew, as a tab switch makes one, is placed there.
   (define (hand-or-own cs)
     (let ([pl (client-view-placement cs)])
-      (if (eq? (place-kind pl) 'hand)
-          (make-place 'position (place-spot pl) (place-fraction pl) (place-column pl) (place-line pl))
-          pl)))
+      (if (eq? (place-kind pl) 'hand) (place-as 'position pl) pl)))
 
   ;; Following point is relative to what a page shows, so a view element
-  ;; made anew first takes what its page last showed, or the shared
-  ;; position, as its base.
+  ;; made anew first takes what its page last showed, or the view's top
+  ;; line, as its base.
   (define (base-place v cs)
-    (let ([f (client-view-facts cs)])
-      (if (and f (facts-top f))
-          (facts-place 'position f)
-          (let ([shared (view-record-place v)]) (and (eq? (place-kind shared) 'position) shared)))))
+    (let ([f (client-view-facts cs)] [shared (view-record-place v)])
+      (cond
+        [(and f (facts-top f)) (facts-place 'position f)]
+        [(and (memq (place-kind shared) '(position follow)) (place-spot shared)) (place-as 'position shared)]
+        [else #f])))
 
   (define (place-marker v cs)
     (let ([pl (hand-or-own cs)])
@@ -3403,9 +3452,10 @@
   (define (range? r) (and (pair? r) (position? (car r)) (position? (cdr r))))
 
   (define (saved-place? p)
-    (or (eq? p 'follow)
-        (and (list? p) (fx= (length p) 4) (position? (car p)) (flonum? (cadr p)) (position? (caddr p))
-             (or (not (cadddr p)) (position? (cadddr p))))))
+    (define (position-datum? p)
+      (and (list? p) (fx= (length p) 4) (position? (car p)) (flonum? (cadr p)) (position? (caddr p))
+           (or (not (cadddr p)) (position? (cadddr p)))))
+    (or (eq? p 'follow) (position-datum? p) (and (pair? p) (eq? (car p) 'follow) (position-datum? (cdr p)))))
 
   (define (entry? e)
     (and (list? e) (fx= (length e) 7)
@@ -3424,18 +3474,22 @@
 
   ;; A view's place and a kept one are saved as the shared position is
   ;; kept, in text: an item's position, a fraction of it, a column and
-  ;; the position of the line it is counted on.
+  ;; the position of the line it is counted on. A following view's top
+  ;; line comes after follow, which alone means no page has reported one.
   ;; A fraction finer than 1/10,000 moves no item under 10,000 px by a
   ;; pixel, and a flonum's every digit would only lengthen the saved file.
   (define (place-datum pl)
-    (if (place-spot pl)
-        (let ([round (lambda (x) (fl/ (flround (fl* x 10000.0)) 10000.0))])
-          (list (spot-position (place-spot pl)) (round (place-fraction pl)) (place-column pl)
-                (and (place-line pl) (spot-position (place-line pl)))))
-        'follow))
+    (let ([at (and (place-spot pl)
+                   (let ([round (lambda (x) (fl/ (flround (fl* x 10000.0)) 10000.0))])
+                     (list (spot-position (place-spot pl)) (round (place-fraction pl)) (place-column pl)
+                           (and (place-line pl) (spot-position (place-line pl))))))])
+      (if (eq? (place-kind pl) 'follow) (if at (cons 'follow at) 'follow) at)))
 
   (define (datum-place d)
-    (if (eq? d 'follow) (follow-place) (apply make-place 'position d)))
+    (cond
+      [(eq? d 'follow) (follow-place)]
+      [(eq? (car d) 'follow) (apply make-place d)]
+      [else (apply make-place 'position d)]))
 
   (define (entry-of v)
     (list (view-record-id v) (view-record-name v)
@@ -3608,6 +3662,7 @@
     (for-each (lambda (v) (forget-in-history! v buffer)) views)
     (eq-hashtable-delete! movers buffer)
     (eq-hashtable-delete! left-points buffer)
+    (eq-hashtable-delete! left-places buffer)
     (hashtable-delete! waiting-points (buffers:name buffer)))
 
   (define (after-batch ended)

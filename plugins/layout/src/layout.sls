@@ -1495,14 +1495,15 @@
   ;; An interior is kept as the layout's document, which no edit
   ;; changes, with its range and the names of the buffers its views
   ;; showed, so a command records it without making its datum; and with
-  ;; each view's point, which Emacs's window configurations keep too but
-  ;; whose moves are no change.
+  ;; each view's point and the view selected in it, which Emacs's window
+  ;; configurations keep too but whose changes alone are no change.
   (define-record-type interior
     (sealed #t)
-    (fields doc start end atoms names points))
+    (fields doc start end atoms names points selected))
 
-  (define (interior-of doc start end atoms buffers points)
-    (make-interior doc start end atoms (map (lambda (b) (and b (buffers:name b))) buffers) points))
+  (define (interior-of doc start end atoms buffers points selected)
+    (make-interior doc start end atoms (map (lambda (b) (and b (buffers:name b))) buffers) points
+                   (and (exists (lambda (a) (eqv? (atom-id a) selected)) atoms) selected)))
 
   (define (by-view i field) (map (lambda (a x) (cons (atom-id a) x)) (interior-atoms i) (field i)))
 
@@ -1514,7 +1515,7 @@
   (define (current-interior ix region)
     (let* ([part (car (kids-of ix region))] [atoms (atoms-in ix part)])
       (interior-of (index-doc ix) (document:node-start part) (document:node-end part)
-                   atoms (map atom-buffer atoms) (map atom-point atoms))))
+                   atoms (map atom-buffer atoms) (map atom-point atoms) (selected-id))))
 
   ;; The regions, and the views in them, change only with the layout's
   ;; document, which most commands leave as it was, so a command reuses
@@ -1526,7 +1527,7 @@
 
   (define-record-type before
     (sealed #t)
-    (fields scope buffers points))
+    (fields scope buffers points selected))
 
   ;; A command that reads waits while the keys typed at its prompt run
   ;; commands of their own, each in a task of its own, so what a command
@@ -1560,10 +1561,10 @@
           (hashtable-set! scopes (document:node-start region) sc)
           sc)))
 
-  (define (before-of sc)
+  (define (before-of sc selected)
     (and (scope-history sc)
          (let ([views (map view-of (scope-atoms sc))])
-           (make-before sc (map views:buffer views) (map views:point views)))))
+           (make-before sc (map views:buffer views) (map views:point views) selected))))
 
   (define (regions-in ix)
     (let walk ([n (root-node)])
@@ -1585,9 +1586,9 @@
       (when (and (> (history-limit) 0) (not (at-prompt? sx (index-atom sx id))))
         (let ([own (and a (enclosing-region ix a))])
           (hashtable-set! runs (current-task)
-            (make-run (and own (before-of (scope-of ix own)))
+            (make-run (and own (before-of (scope-of ix own) id))
                       (filter values
-                        (map (lambda (r) (and (not (and own (same-node? r own))) (before-of (scope-of ix r))))
+                        (map (lambda (r) (and (not (and own (same-node? r own))) (before-of (scope-of ix r) id)))
                              (regions-in ix)))
                       '()))))))
 
@@ -1621,7 +1622,7 @@
       (and (or edited? (not (for-all (lambda (a buffer) (eq? (atom-buffer a) buffer)) atoms (before-buffers b))))
            (let ([region (history-region! ix (scope-history sc))])
              (and region
-                  (let ([was (interior-of (scope-doc sc) (scope-start sc) (scope-end sc) atoms (before-buffers b) (before-points b))]
+                  (let ([was (interior-of (scope-doc sc) (scope-start sc) (scope-end sc) atoms (before-buffers b) (before-points b) (before-selected b))]
                         [now (scope-of ix region)])
                     (and (or (and edited?
                                   (or (not (fx= (fx- (scope-end now) (scope-start now)) (fx- (scope-end sc) (scope-start sc))))
@@ -1704,7 +1705,8 @@
         (error who "no window history here"))
       (when (null? entries)
         (error who (if back? "no more back history in this region" "no more forward history in this region")))
-      (let ([now (current-interior ix region)] [part (car (kids-of ix region))] [selected (selected-id)] [entry (car entries)])
+      (let ([now (current-interior ix region)] [part (car (kids-of ix region))] [selected (selected-id)] [entry (car entries)]
+            [recorded #f])
         (dynamic-wind
           (lambda ()
             (let ([made '()] [restored? #f])
@@ -1720,13 +1722,19 @@
                         (begin (history-forward-set! h (cdr entries)) (history-back-set! h (cons now (history-back h)))))
                     (show-recorded! d (append (map (lambda (m) (cons (views:id (cdr m)) (let ([p (assv (car m) points)]) (and p (cdr p)))))
                                                    made)
-                                              points))))
+                                              points))
+                    (set! recorded (let* ([id (interior-selected entry)] [m (and id (assv id made))])
+                                     (if m (views:id (cdr m)) id)))))
                 (lambda () (unless restored? (for-each (lambda (m) (views:drop! (cdr m))) made))))))
           void void)
-        (let ([ix (current-index)])
-          (unless (index-atom ix selected)
-            (let* ([region (history-region! ix h)] [a (and region (most-recent-atom ix (atoms-in ix region) view-order))])
-              (when (and a (not (locked-in? ix a))) (select-id! (atom-id a)))))))))
+        (let* ([ix (current-index)] [r (and recorded (index-atom ix recorded))])
+          ;; A selection outside the region, in a sidebar or the echo
+          ;; area, is no part of what the step restores, so it stays.
+          (cond
+            [(and r (interior-selected now) (not (locked-in? ix r))) (select-id! recorded)]
+            [(not (index-atom ix selected))
+             (let* ([region (history-region! ix h)] [a (and region (most-recent-atom ix (atoms-in ix region) view-order))])
+               (when (and a (not (locked-in? ix a))) (select-id! (atom-id a))))])))))
 
   ;; From a region that keeps no history, such as a sidebar's, the step
   ;; is in the region of the view used last of those the user would go
@@ -2166,6 +2174,13 @@
        (assertion-violation 'layout:display-buffer "not a procedure" action))
      (check-main-thread 'layout:display-buffer)
      (let ([before (%views-and-buffers)] [zoom-before (current-zoom)] [overriding (%overriding)])
+       ;; When only a view the zoom hides shows the buffer, a second view
+       ;; of it would end the zoom anyway, as a view added to the zoomed
+       ;; region does, so the zoom ends first and the display reuses that
+       ;; view, as tmux selects a pane it hides.
+       (when (and (not (reuse-view b))
+                  (exists (lambda (a) (and (eq? (views:buffer (view-of a)) b) (not (zoom-shows? (atom-id a))))) (index-atoms)))
+         (set-zoom! #f))
        (%note-display!
          (or (and overriding (unbox overriding) (not (buffers:internal-name? (buffers:name b)))
                   (let ([action (unbox overriding)])

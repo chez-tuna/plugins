@@ -11,6 +11,10 @@
   (passes "restart/views-first.ss" (home "views"))
   (passes "restart/views-second.ss" (home "views")))
 
+(test "a view that followed point comes back after a restart at the top line it showed"
+  (passes "restart/follow-first.ss" (home "follow"))
+  (passes "restart/follow-second.ss" (home "follow")))
+
 (test "only views that atoms name by number are saved, so drawing atoms adds no view at a restart"
   (passes "restart/atoms.ss" (home "atoms"))
   (passes "restart/atoms.ss" (home "atoms"))

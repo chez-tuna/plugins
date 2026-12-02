@@ -5,7 +5,7 @@
     (check-equal? 0 status)
     (check-equal? "" errors)))
 
-(test "a strip and a float desktop come back after a restart with the selected view; popups and their selections do not"
+(test "a strip and a float desktop come back after a restart with the selected view, the strip placed at its focused column; popups and their selections do not"
   (let ([home (string-append (getenv "HOME") "/restarted")])
     (passes "restart/first.ss" home)
     (passes "restart/second.ss" home)))

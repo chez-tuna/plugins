@@ -281,3 +281,18 @@
               (check-equal? (list #t outer) (list (views:previewing? b) (views:buffer b)))))))
       (views:end-preview! b)
       (check (eq? b-buffer (views:buffer b))))))
+
+(test "a display while zoomed ends the zoom first, so the hidden view already showing the buffer shows it"
+  (let* ([vs (start! "a" "b")] [b (views:buffer (cadr vs))])
+    (commands:run layout:zoom)
+    (check (eq? (layout:display-buffer b) (cadr vs)))
+    (check-equal? #f (layout:zoomed-view))
+    (check-equal? (map (lambda (v) (cons (views:id v) (name-of v))) vs) (shown))))
+
+(test "a display of the buffer the zoomed view shows keeps the zoom, though a hidden view shows it too"
+  (let* ([vs (start! "a" "b")] [a (car vs)] [f (views:buffer a)])
+    (views:set-buffer! (cadr vs) f)
+    (commands:run layout:zoom)
+    (check (eq? (layout:display-buffer f) a))
+    (check (eq? a (layout:zoomed-view)))
+    (check-equal? (list (cons (views:id a) (name-of a))) (shown))))

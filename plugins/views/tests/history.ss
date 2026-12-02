@@ -188,3 +188,52 @@
     (views:set-buffer! u d)
     (check-equal? '(new position 151) (views-test/page:placement desktop u))
     (check-equal? "0.25" (test-user:element-attribute (views-test/page:view-element desktop u) "data-place-fraction"))))
+
+(define (line-of v p) (views-test/text:line-of v p))
+
+(define (line-start v n) (views-test/text:line-start v n))
+
+;; The leading page follows point by itself and reports where its top
+;; line went, with no hand on it.
+(define (follow-to! page v line top)
+  (views:set-point! v (line-start v line))
+  (views-test/page:report! page v top 0 #f (cons "hand" #f)))
+
+(test "a view following point keeps the top line its leading page reports, which a page opened later starts from"
+  (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)])
+    (views-test/page:report! desktop u 1 0 #f)
+    (follow-to! desktop u 75 61)
+    (check-equal? 61 (line-of u (views:top u #f)))
+    (check-equal? '(new follow 61) (views-test/page:placement (views-test/page:open 400) u))))
+
+(test "a buffer shown again comes back at the top line its view followed point to, and keeps it while point moves inside the view"
+  (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)])
+    (views-test/page:report! desktop u 1 0 #f)
+    (follow-to! desktop u 75 61)
+    (views:set-buffer! u (make-buffer "a" "a\n"))
+    (views:set-buffer! u d)
+    (check-equal? '(new follow 61) (views-test/page:placement desktop u))
+    (views:set-point! u (line-start u 70))
+    (check-equal? '(same follow 61) (views-test/page:placement desktop u))
+    (check-equal? 61 (line-of u (views:top u #f)))))
+
+(test "a view that never showed a buffer shows it at the top line of the view its last point came from, as Emacs's last_window_start"
+  (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)] [w (views:make (make-buffer "a" "a\n"))])
+    (views-test/page:report! desktop u 1 0 #f)
+    (follow-to! desktop u 75 61)
+    (views:set-buffer! w d)
+    (check-equal? '(75 61) (list (line-of w (views:point w)) (line-of w (views:top w #f))))
+    (check-equal? '(new follow 61) (views-test/page:placement desktop w))
+    (views:drop! w)
+    (follow-to! desktop u 120 100)
+    (views:set-buffer! u (make-buffer "a" "a\n"))
+    (let ([x (views:make (make-buffer "a" "a\n"))])
+      (views:set-buffer! x d)
+      (check-equal? '(120 100) (list (line-of x (views:point x)) (line-of x (views:top x #f)))))))
+
+(test "copy-state! gives the copy the top line the view follows point from, so a page opened later shows the copy there too"
+  (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)] [w (views:make d)])
+    (views-test/page:report! desktop u 1 0 #f)
+    (follow-to! desktop u 75 61)
+    (views:copy-state! u w)
+    (check-equal? '(new follow 61) (views-test/page:placement (views-test/page:open 400) w))))

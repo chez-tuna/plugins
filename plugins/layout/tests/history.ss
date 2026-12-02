@@ -209,3 +209,17 @@
       (check-equal? (layout-test/parts:screen-outline (list 'layout-split:container (car after) "two")) (outline))
       (check-equal? after (list (name-of g) (views:point g))))))
 
+(test "a step selects the view that was selected when the step was recorded, as Emacs's set-window-configuration does"
+  (start!)
+  (let ([selected (lambda () (views:id (layout:selected-view)))] [pi-id (views:id pi)])
+    (layout:select! pi)
+    (test-user:press! "C-x 0")
+    (check-equal? (views:id notes) (selected))
+    (back!)
+    (check-equal? pi-id (selected))
+    (test-user:press! "C-x 3")
+    (layout:select! notes)
+    (back!)
+    (check-equal? pi-id (selected))
+    (forward!)
+    (check-equal? (views:id notes) (selected))))

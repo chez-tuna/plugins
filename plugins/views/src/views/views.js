@@ -14,8 +14,8 @@ function newState() {
   return {
     placed: null, hand: false, moving: false, scrolling: false, drag: null, handMoved: 0,
     held: null, wasAtEnd: false, edge: "top", edgeReported: null, pointShown: false,
-    sent: null, owed: false, last: null, ask: null, named: null,
-    reportedCells: null, reportedLeft: 0, currentCells: null, map: null, lines: null, input: "mouse",
+    sent: null, owed: false, last: null, ask: null, named: null, showing: null,
+    reportedCells: null, reportedLeft: 0, reportedTop: 0, currentCells: null, map: null, lines: null, input: "mouse",
   };
 }
 
@@ -369,7 +369,9 @@ function afterChange(view, st, fresh) {
   } else if (fresh || placement !== st.placed) {
     // A placement the first screen's script carried out is carried out
     // again, since a web font may have loaded since and moved the text.
-    const placed = placeView(view, fresh);
+    // Where the view was scrolled in another buffer says nothing of this
+    // one, so following point there starts from the base it is sent.
+    const placed = placeView(view, fresh || view.getAttribute("data-showing") !== st.showing);
     placeRows(view);
     st.placed = placement;
     st.pointShown = false;
@@ -385,6 +387,7 @@ function afterChange(view, st, fresh) {
       else keepAt(view, view.getAttribute("data-place-edge") ?? "top");
     }
   }
+  st.showing = view.getAttribute("data-showing");
   if (st.drag !== null) dragTo(view, st);
   const reported = number(view, "data-reported");
   if (st.sent !== null && reported === st.sent) st.sent = null;
@@ -983,9 +986,13 @@ function decideReport(view, st, settled) {
   // each line shows, which Tuna reads from the report, moves with it;
   // the hand's slide is reported at rest.
   const slid = !st.moving && sideways(view) && Math.abs(view.scrollLeft - st.reportedLeft) >= 0.5;
-  if (!(st.owed || short || gapNear || resized || turned || settled || lost || slid)) return;
+  // Tuna keeps the top line following point brings the leading view to,
+  // for the pages that show the view after it.
+  const followed = lead && following(view, st) && Math.abs(view.scrollTop - st.reportedTop) >= 0.5;
+  if (!(st.owed || short || gapNear || resized || turned || settled || lost || slid || followed)) return;
   st.reportedCells = fit;
   st.reportedLeft = view.scrollLeft;
+  st.reportedTop = view.scrollTop;
   // The page asks anew only with the hand, a size or a placement.
   const reask = Boolean(st.owed) || resized || settled || st.moving;
   const report = { ...measure(view, st, settled || st.owed === "settled", reask), lost };
