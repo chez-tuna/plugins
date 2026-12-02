@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
-        (files) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
+        (files) (projects) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
         (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers))
 
 (define %self (current-owner))
@@ -1119,8 +1119,9 @@
 
 (define start
   (case-lambda
-    [(command) (start command #f)]
-    [(command options)
+    [(command) (start command #f #f)]
+    [(command options) (start command options #f)]
+    [(command options name)
      (unless (or (not command) (processes:command-line? command))
        (assertion-violation 'terminal:start "not a list of strings free of NUL characters, or #f" command))
      (unless (or (not options) (processes:options? options))
@@ -1128,26 +1129,61 @@
      (when (and options
                 (or (processes:options-terminal options) (processes:options-separate-stderr options)))
        (assertion-violation 'terminal:start "options other than a directory, an environment and query-on-exit" options))
+     (unless (or (not name) (string? name))
+       (assertion-violation 'terminal:start "not a string or #f" name))
      (let ([directory (files:expanded-path (or (and options (processes:options-directory options)) (files:directory)))]
            [changes (or (and options (processes:options-environment options)) '())]
            [query? (or (not options) (processes:options-query-on-exit options))])
        (%begin! command directory changes query?
-         (if command (string-append "*" (%program-name command) "*") "*terminal*")
+         (or name (if command (string-append "*" (%program-name command) "*") "*terminal*"))
          (web:current-client)))]))
 
+(define (%shell? b)
+  (let ([t (%of b)]) (and t (not (%terminal-command t)))))
 
-(define %last-selected #f)
+;; A new emulator starts blank, so what the ended shell showed is kept
+;; in the scrollback.
+(define (%restart-shell! t)
+  (let ([b (%terminal-buffer t)] [client (web:current-client)])
+    (%screen-to-scrollback! t)
+    (%close-natives! t)
+    (let* ([size (%start-size client)]
+           [new (%make-terminal b #f (ghostty:make-terminal (car size) (cdr size)) #f (%terminal-directory t)
+                  'semi-char client)])
+      (%terminal-scrollback-count-set! new (%terminal-scrollback-count t))
+      (%register! new)
+      (%start-program! new #f '() #t)
+      (%refresh! new (%following-views new))
+      (%save-entries!))))
+
+(define (%shell-to-show listed base directory prefix)
+  (define (start-shell name) (start #f (processes:options [directory directory]) name))
+  (cond
+    [(not prefix) (or (find %shell? listed) (start-shell base))]
+    [(integer? prefix)
+     (let ([name (if (= prefix 1) base (format "~a<~a>" base prefix))])
+       (or (find (lambda (b) (and (%shell? b) (string=? (buffers:name b) name))) listed)
+           (start-shell name)))]
+    [else (start-shell (buffers:free-name base))]))
+
+(define (%show-shell! b)
+  (let ([t (%of b)])
+    (when (and t (%terminal-status t))
+      (%restart-shell! t)))
+  (layout:switch-to-buffer b)
+  (let ([t (%of b)] [v (layout:selected-view)])
+    (when t
+      (eq-hashtable-set! (%terminal-seen-views t) v #t)
+      (%follow! t (list v)))))
 
 (commands:define-command (open [prefix (commands:prefix-argument)])
-  "Shows the terminal selected last, starting one when there is none; with a prefix argument, starts a new one."
-  (let ([b (or (and (not prefix) %last-selected (%of %last-selected) %last-selected)
-               (and (not prefix) (let ([ts (%all)]) (and (pair? ts) (%terminal-buffer (car ts)))))
-               (start #f))])
-    (layout:switch-to-buffer b)
-    (let ([t (%of b)] [v (layout:selected-view)])
-      (when t
-        (eq-hashtable-set! (%terminal-seen-views t) v #t)
-        (%follow! t (list v))))))
+  "Shows the shell used last, starting *terminal* in the current buffer's folder when there is none. With C-u or -, starts a new shell; with a number N, shows the shell named *terminal*<N>, or *terminal* for 1, started when there is none. A shell whose program has ended gets a new one in its buffer."
+  (%show-shell! (%shell-to-show (buffers:all) "*terminal*" (files:directory) prefix)))
+
+(commands:define-command (open-in-project [prefix (commands:prefix-argument)])
+  "As terminal:open, among the shells whose folder is in the current project, asking for the project when there is none: a new shell starts in the project's root, named *terminal: NAME* after the project."
+  (let ([p (projects:find-or-ask (files:directory))])
+    (%show-shell! (%shell-to-show (projects:buffers p) (format "*terminal: ~a*" (projects:name p)) (projects:root p) prefix))))
 
 (define (terminal? v) (and (%of v) #t))
 
@@ -1617,9 +1653,6 @@
       (views:showing (%terminal-buffer t)))))
 
 (define (%after-batch)
-  (let ([selected (layout:selected-view)])
-    (when (and selected (%of (views:buffer selected)))
-      (set! %last-selected (views:buffer selected))))
   (for-each
     (lambda (t)
       (%meet-new-views! t)
@@ -1679,6 +1712,14 @@
          (guard (c [(ghostty:ghostty-error? c) (report c) #f])
            (cons (ghostty:snapshot->terminal (car kept)) (cdr kept))))))
 
+(define (%screen-to-scrollback! t)
+  (let ([b (%terminal-buffer t)]
+        [rows (filter (lambda (r) (not (string=? (%row-text r) ""))) (vector->list (%terminal-rows t)))])
+    (%terminal-rows-set! t (vector))
+    (let ([screen (%screen-node b)])
+      (buffers:splice! b (fx+ (document:node-start screen) 1) (fx- (document:node-end screen) 1) (document:from-datum "")))
+    (%append-scrollback! t rows)))
+
 (define (%revive-shell! entry)
   (let ([restored (%restored-emulator (%entry-id entry))])
     (let ([b (%make-buffer (buffers:free-name (%entry-name entry)))])
@@ -1687,12 +1728,8 @@
         (when old
           (let ([ghost (%make-terminal b #f old #f directory 'semi-char #f)])
             (%fill-from-emulator! ghost)
-            (let ([rows (filter (lambda (r) (not (string=? (%row-text r) ""))) (vector->list (%terminal-rows ghost)))])
-              (%terminal-rows-set! ghost (vector))
-              (let ([screen (%screen-node b)])
-                (buffers:splice! b (fx+ (document:node-start screen) 1) (fx- (document:node-end screen) 1) (document:from-datum "")))
-              (%append-scrollback! ghost rows)
-              (%note! ghost "[The shell ended.]"))
+            (%screen-to-scrollback! ghost)
+            (%note! ghost "[The shell ended.]")
             (%close-natives! ghost)))
         (screens:delete-screen! (%screen-file (%entry-id entry)))
         (let ([t (%make-terminal b #f (ghostty:make-terminal 80 24) #f directory 'semi-char #f)])

@@ -87,6 +87,16 @@
   (test-user:press! "RET")
   (check-equal? (list "fresh" "|") (list (shown-name) (test-user:text))))
 
+(test "an input that names no buffer makes the buffer buffer-picker:new-buffer gives for the name"
+  (only! "notes")
+  (options:set! buffer-picker:new-buffer (lambda (name) (buffers:make (string-append name " made") "made\n")))
+  (test-user:press! "C-x b")
+  (test-user:type! "fresh")
+  (completion-test/picking:choices)
+  (test-user:press! "RET")
+  (options:unset! buffer-picker:new-buffer)
+  (check-equal? "fresh made" (shown-name)))
+
 (test "C-x b lists the buffers used most recently first, those a view shows after them and the current one last, so RET returns to the one left last"
   (only! "one" "two" "three")
   (for-each (lambda (name) (layout:switch-to-buffer (buffers:find name))) '("one" "three" "two"))

@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (files) (undo) (undo-log disk) (ask) (hooks) (options) (scopes) (saved))
+(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved))
 
 (define %self (current-owner))
 
@@ -170,7 +170,11 @@
           (hashtable-values logs)))))
 
   (define (read-records file)
-    (suspend (lambda (resume) (send! (list (vector 'read file resume))))))
+    (suspend
+      (lambda (resume)
+        (send! (list (vector 'run (lambda () (answer-read! file resume))
+                             (lambda () (resume (lambda () (values #f #f))))
+                             (list file)))))))
 
   (define (split-records records)
     (let loop ([rs records] [kept '()] [saves '()])
@@ -195,7 +199,7 @@
   ;; never renamed over an earlier one. A log of another version is kept
   ;; whatever it holds: this version cannot read its unsaved edits.
   (define (set-aside! path file records saves)
-    (define (aside! message) (send! (list (vector 'aside file message path))))
+    (define (aside! message) (send! (list (vector 'run (lambda () (set-aside-now! file message path)) #f (list file)))))
     (cond
       [(other-version? records)
        (aside! "the log of edits to ~a is from another version of Tuna, so it is set aside as ~a")]
@@ -422,7 +426,8 @@
               (let ([new (files:renamed-path path from to)])
                 (when new (eq-hashtable-set! unreadable-logs b new))))
             buffers paths))
-        (send! (list (vector 'move (log-name from) (log-name to)))))))
+        (let ([from (log-name from)] [to (log-name to)])
+          (send! (list (vector 'run (lambda () (move-logs! from to)) #f #t)))))))
 
   (define (compact! file)
     (let ([entry (find (lambda (entry) (equal? (entry-file entry) file)) (vector->list (hashtable-values logs)))])
@@ -435,158 +440,36 @@
           (format "~a/.local/share/tuna/undo-log/~a" (getenv "HOME")
                   (+ (* (time-second t) 1000000000) (time-nanosecond t)))))))
 
-  ;; The logs have a thread of their own, not jobs: a file's reads and
-  ;; appends must keep their order.
-  (define writer-mutex (make-mutex))
-  (define writer-work (make-condition))
-  (define writer-idle (make-condition))
-  (define writer-queue '())
-  (define writer-busy? #f)
-  (define writer-stopping? #f)
+  (define writer #f)
 
-  (define (answer-reads! items)
-    (for-each
-      (lambda (item)
-        (when (eq? (vector-ref item 0) 'read)
-          ((vector-ref item 2) (lambda () (values #f #f)))))
-      items))
-
-  (define (send! items)
-    (unless (without-cancels
-              (lambda ()
-                (with-mutex writer-mutex
-                  (and (not writer-stopping?)
-                       (begin
-                         (set! writer-queue (append (reverse items) writer-queue))
-                         (condition-signal writer-work)
-                         #t)))))
-      (answer-reads! items)))
-
-  (define (take-work!)
-    (with-mutex writer-mutex
-      (let loop ()
-        (cond
-          [(pair? writer-queue)
-           (let ([items (reverse writer-queue)])
-             (set! writer-queue '())
-             (set! writer-busy? #t)
-             items)]
-          [else
-           (set! writer-busy? #f)
-           (condition-broadcast writer-idle)
-           (and (not writer-stopping?)
-                (begin (condition-wait writer-work writer-mutex) (loop)))]))))
-
-  ;; A log is written again from its history, which drops the records that
-  ;; no longer count, once it has grown past twice its size when last
-  ;; read or written whole: each byte is then written about twice at most.
-  ;; The 64 KB more spares small logs the fixed cost of three flushes.
-  (define sizes (make-hashtable string-hash string=?))
+  (define (send! items) (undo-log/writer:send! writer items))
 
   (define (report-later c) (spawn-task (lambda (restore) (report c))))
 
   (define (attempt thunk)
     (guard (c [#t (report-later c)]) (thunk)))
 
-  (define (note-size! file n)
-    (hashtable-set! sizes file (cons n n)))
-
-  (define (append-records! file records)
-    (let ([bytes (records->bytes records)])
-      (unless (hashtable-contains? sizes file)
-        (note-size! file (log-size file)))
-      (append-log! file bytes)
-      (let* ([entry (hashtable-ref sizes file #f)] [size (+ (cdr entry) (bytevector-length bytes))])
-        (if (> size (+ (* 2 (car entry)) 65536))
-            (begin
-              (note-size! file size)
-              (spawn-task (lambda (restore) (compact! file))))
-            (set-cdr! entry size)))))
-
-  (define (replace-records! file records)
-    (let ([bytes (records->bytes records)])
-      (replace-log! file bytes)
-      (note-size! file (bytevector-length bytes))))
-
   (define (answer-read! file resume)
     (let-values ([(records torn?)
                   (guard (c [#t (report-later c) (values #f #f)])
-                    (let-values ([(records torn?) (read-log file)])
-                      (note-size! file (log-size file))
-                      (values records torn?)))])
+                    (read-log file))])
       (attempt (lambda () (resume (lambda () (values records torn?)))))))
 
-  ;; Appends to one log are written together, with one flush to disk, but
-  ;; never past another item for the same log.
-  (define (write-round! items)
-    (let ([appends '()])
-      (define (flush-appends! file)
-        (let ([entry (assoc file appends)])
-          (when entry
-            (set! appends (remq entry appends))
-            (attempt (lambda () (append-records! file (reverse (cdr entry))))))))
-      (for-each
-        (lambda (item)
-          (let ([kind (vector-ref item 0)] [file (vector-ref item 1)])
-            (if (eq? kind 'append)
-                (let ([entry (assoc file appends)])
-                  (if entry
-                      (set-cdr! entry (append (reverse (vector-ref item 2)) (cdr entry)))
-                      (set! appends (cons (cons file (reverse (vector-ref item 2))) appends))))
-                (begin
-                  (flush-appends! file)
-                  (case kind
-                    [(replace) (attempt (lambda () (replace-records! file (vector-ref item 2))))]
-                    [(read) (answer-read! file (vector-ref item 2))]
-                    [(aside)
-                     (attempt
-                       (lambda ()
-                         (let ([aside (set-log-aside! file)] [message (vector-ref item 2)] [path (vector-ref item 3)])
-                           (hashtable-delete! sizes file)
-                           (when aside
-                             (spawn-task
-                               (lambda (restore)
-                                 (warn 'undo-log message (files:abbreviated-path path) (files:abbreviated-path aside))))))))]
-                    [(delete) (attempt (lambda () (delete-log! file) (hashtable-delete! sizes file)))]
-                    [(move)
-                     (for-each (lambda (entry) (flush-appends! (car entry))) appends)
-                     (hashtable-clear! sizes)
-                     (attempt (lambda () (move-logs! file (vector-ref item 2))))])))))
-        items)
-      (for-each (lambda (entry) (flush-appends! (car entry))) (reverse appends))))
+  (define (set-aside-now! file message path)
+    (let ([aside (set-log-aside! file)])
+      (when aside
+        (spawn-task
+          (lambda (restore)
+            (warn 'undo-log message (files:abbreviated-path path) (files:abbreviated-path aside)))))))
 
-  (define (run-writer)
-    (let loop ()
-      (let ([items (take-work!)])
-        (when items
-          (write-round! items)
-          (loop)))))
+  (define (start-writer!) (set! writer (undo-log/writer:make compact!)))
 
-  (define (start-writer!) (fork-task (lambda (restore) (run-writer))))
-
-  ;; The wait is bounded: a round that prints a huge edit could otherwise
-  ;; hold exit for seconds.
   (define writer-wait 2)
 
   (define (stop-writer!)
-    (with-mutex writer-mutex
-      (set! writer-stopping? #t)
-      (condition-signal writer-work))
-    (let ([deadline (add-duration (current-time 'time-utc) (make-time 'time-duration 0 writer-wait))])
-      (unless (with-mutex writer-mutex
-                (let loop ()
-                  (cond
-                    [(not (or writer-busy? (pair? writer-queue))) #t]
-                    [(or (condition-wait writer-idle writer-mutex deadline)
-                         (time<? (current-time 'time-utc) deadline))
-                     (loop)]
-                    [else
-                     (let ([dropped writer-queue])
-                       (set! writer-queue '())
-                       (answer-reads! dropped)
-                       #f)])))
-        (warn 'undo-log "the log writer did not finish within ~a seconds; the edits it had not written are not in the logs"
-              writer-wait))))
+    (unless (undo-log/writer:stop! writer writer-wait)
+      (warn 'undo-log "the log writer did not finish within ~a seconds; the edits it had not written are not in the logs"
+            writer-wait)))
 
   (define (stop!)
     (stop-attaching!)

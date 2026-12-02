@@ -6,6 +6,8 @@
 (import (test-user) (layout) (views) (buffers) (document) (keys) (commands) (modes) (hooks) (ask) (editing)
         (echo-area) (echo-area-test))
 
+(buffers:make "*scratch*" "")
+
 (define view echo-area-test:view)
 
 (define log (begin (echo-area:message! "start") (buffers:find "*Messages*")))

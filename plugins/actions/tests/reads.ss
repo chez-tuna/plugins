@@ -2,6 +2,8 @@
         (kill-ring) (editing) (minibuffer) (completion) (completion-list) (echo-area) (buffer-picker) (file-picker)
         (command-picker) (help) (actions) (actions-test acting) (minibuffer-test screen))
 
+(buffers:make "*scratch*" "")
+
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
 (define (write-file! name text)

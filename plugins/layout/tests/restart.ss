@@ -49,7 +49,7 @@
           #(views:view ((view . 1) (buffer . "notes"))) #(views:view ((view . 1) (buffer . "notes")))))
       (layout:level () #(views:view ((view . 1) (buffer . "notes")))))))
 
-(test "with no buffer, or only internal ones, the layout starts on a new *scratch*"
+(test "with no buffer, or only internal ones, the layout starts on a view waiting for *scratch*"
   (passes "restart/no-buffer.ss" (home "no-buffer"))
   (passes "restart/internal.ss" (home "internal")))
 

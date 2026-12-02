@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (modes) (ask) (runs)
         (shell-commands) (shell-commands-test))
 
+(buffers:make "*scratch*" "")
+
 (define run shell-commands-test:run)
 
 (define saved 0)

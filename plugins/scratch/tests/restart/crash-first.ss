@@ -1,0 +1,15 @@
+(import (tuna) (test-runner) (buffers) (scratch) (scratch-test kept))
+
+(test-runner:wait-until (lambda () (buffers:find "*scratch*")))
+(define a (buffers:find "*scratch*"))
+(define id (scratch-test/kept:id-of "*scratch*"))
+
+(buffers:replace! a 1 1 "first")
+(scratch-test/kept:settle)
+(buffers:replace! a 6 6 " second")
+(scratch-test/kept:settle)
+(buffers:replace! a 13 13 " third")
+(scratch-test/kept:settle)
+(test-runner:wait-until (lambda () (= 3 (scratch-test/kept:groups id))))
+(test-runner:wait-until (lambda () (vector-ref (car (scratch-test/kept:saved-index)) 4)))
+((foreign-procedure "kill" (int int) int) ((foreign-procedure "getpid" () int)) 9)

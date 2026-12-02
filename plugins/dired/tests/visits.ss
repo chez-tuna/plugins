@@ -1,6 +1,8 @@
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (options) (ask) (processes) (document) (buffers) (views)
         (layout) (layout-split) (editing) (echo-area) (minibuffer) (completion) (files) (undo) (dired) (dired-test))
 
+(buffers:make "*scratch*" "")
+
 (define (message) (echo-area:current-message))
 
 (dired-test:touch! "v/sub/deep.txt" "deep\n")

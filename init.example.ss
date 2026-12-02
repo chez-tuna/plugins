@@ -30,6 +30,7 @@
 (use-plugin layout-tabs)
 (use-plugin layout-scroll)
 (use-plugin layout-float)
+(use-plugin scratch)
 (use-plugin echo-area)
 (use-plugin status-line)
 

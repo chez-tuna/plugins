@@ -4,6 +4,6 @@
 
 (import (test) (layout) (views))
 
-(test "the layout never starts on an internal buffer"
-  (check-equal? "*scratch*" (buffers:name (views:buffer (layout:selected-view))))
-  (check-equal? '(" *internal*" "*scratch*" " *layout*" " *popups*") (map buffers:name (buffers:all))))
+(test "the layout never starts on an internal buffer: its view waits for *scratch*"
+  (check-equal? #f (views:buffer (layout:selected-view)))
+  (check-equal? '(" *internal*" " *layout*" " *popups*") (map buffers:name (buffers:all))))

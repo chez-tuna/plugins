@@ -1,0 +1,12 @@
+(import (tuna) (test-runner) (commands) (buffers) (layout) (terminal) (terminal-test))
+
+(commands:run terminal:open)
+(parameterize ([commands:prefix-argument '(4)]) (commands:run terminal:open))
+(define program (terminal:start '("sleep" "600")))
+(terminal-test:wait-for (buffers:find "*terminal*") "$ ")
+(terminal-test:wait-for (buffers:find "*terminal*<2>") "$ ")
+(layout:switch-to-buffer (buffers:find "*terminal*"))
+(layout:switch-to-buffer (buffers:find "*terminal*<2>"))
+(layout:switch-to-buffer program)
+(layout:switch-to-buffer (buffers:make "notes" ""))
+(test-runner:wait-for-batch)

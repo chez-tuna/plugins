@@ -2,6 +2,8 @@
         (buffers) (document) (editing) (echo-area) (minibuffer) (ui)
         (layout-tabs-test panels))
 
+(buffers:make "*scratch*" "")
+
 (define page (test-browser:open (page-options [width 1200] [height 800] [color-scheme (color-scheme light)])))
 
 (define tabs-panel layout-tabs-test/panels:tabs-panel)

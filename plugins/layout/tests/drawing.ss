@@ -6,6 +6,8 @@
 (import (test-user) (layout) (layout-split) (views) (buffers) (web) (haml) (options) (timers) (tables)
         (layout-test parts))
 
+(buffers:make "*scratch*" "")
+
 ;; Chez's own errors carry a format string, others a plain message.
 (define (describe c)
   (cond

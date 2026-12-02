@@ -60,7 +60,7 @@
 (test "a terminal keeps no undo history"
   (check (buffers:silent? t)))
 
-(test "terminal:open shows the terminal selected last, or with a prefix argument starts a new one"
+(test "terminal:open shows the shell used last, or with a prefix argument starts a new one"
   (terminal-test:show! (buffers:make "notes" ""))
   (commands:run terminal:open)
   (check (eq? t (views:buffer (terminal-test:view))))

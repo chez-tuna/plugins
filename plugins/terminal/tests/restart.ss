@@ -78,3 +78,8 @@
 
 (test "a terminal's screen is saved while it changes, not only at exit"
   (passes "restart/saving.ss" (string-append (getenv "HOME") "/saving")))
+
+(test "after a restart terminal:open finds the shells in their order of use"
+  (let ([home (made-home "open" "restart/init.ss")])
+    (passes "restart/open-first.ss" home)
+    (passes "restart/open-second.ss" home)))

@@ -1036,11 +1036,18 @@
   (define (first-buffer)
     (find (lambda (b) (not (buffers:internal-name? (buffers:name b)))) (buffers:all)))
 
+  (define (free-view-id)
+    (let loop ([id 1])
+      (if (views:find id) (loop (fx+ id 1)) id)))
+
+  ;; Layout makes no buffer of its own; the plugin that keeps scratch
+  ;; buffers makes *scratch*.
   (define (default-datum)
-    (let* ([b (or (first-buffer) (buffers:make "*scratch*" ""))] [v (views:make b)])
+    (let ([b (first-buffer)])
       (list 'layout:region '((unsplittable . #t) (dedicated . #t))
             (list 'layout:region '((other-view . #t))
-                  (vector 'views:view (list (cons 'view (views:id v)) (cons 'buffer (buffers:name b))))))))
+                  (vector 'views:view (list (cons 'view (if b (views:id (views:make b)) (free-view-id)))
+                                            (cons 'buffer (if b (buffers:name b) "*scratch*"))))))))
 
   (define (opened-popups) popups-buffer)
 

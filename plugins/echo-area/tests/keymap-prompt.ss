@@ -3,7 +3,9 @@
 ;; A form of its own, so it loads before echo-area.
 (import (echo-area-test beneath))
 
-(import (test-user) (tables) (keys) (commands) (editing) (echo-area) (echo-area-test))
+(import (test-user) (tables) (keys) (commands) (editing) (echo-area) (echo-area-test) (buffers))
+
+(buffers:make "*scratch*" "")
 
 (define echo echo-area-test:echo)
 (define client (test-user:client))

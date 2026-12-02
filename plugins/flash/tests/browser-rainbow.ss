@@ -1,4 +1,6 @@
-(import (tuna) (test) (test-browser) (cdp page) (keys) (layout) (editing) (design-tokens) (flash) (flash-test rainbow))
+(import (tuna) (test) (test-browser) (cdp page) (keys) (layout) (editing) (design-tokens) (flash) (flash-test rainbow) (buffers))
+
+(buffers:make "*scratch*" "")
 
 (keys:bind! keys:global "C-c ;" flash:jump)
 

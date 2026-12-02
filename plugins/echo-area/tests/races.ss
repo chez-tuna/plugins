@@ -6,6 +6,8 @@
 (import (test-user) (buffers) (document) (options) (editing) (echo-area) (echo-area-test) (test-runner)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
+(buffers:make "*scratch*" "")
+
 (define request-quit! (test-runner:running-task-canceller))
 
 (define log-lines echo-area-test:log-lines)

@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-user) (test-runner) (saved) (buffers) (views) (layout) (files) (minibuffer) (completion) (completion-list) (editing) (minibuffer-test reading))
 
+(buffers:make "*scratch*" "")
+
 (saved:define-saved h '() list?)
 
 (define seen '())

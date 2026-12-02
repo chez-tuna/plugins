@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (web) (keys) (commands) (options) (buffers) (views) (layout)
         (minibuffer) (command-picker) (timers) (keyboard) (keyboard-us) (keyboard-test))
 
+(buffers:make "*scratch*" "")
+
 (define phone (test-user:client))
 
 (keyboard-test:device! phone #t #f 'null)

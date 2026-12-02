@@ -6,6 +6,8 @@
 (import (test-user) (test-runner) (timers) (web) (layout) (views) (buffers) (keys) (commands) (options) (editing)
         (echo-area) (echo-area-test))
 
+(buffers:make "*scratch*" "")
+
 (define echo echo-area-test:echo)
 
 ;; A fixed pause below stands only where the claim is that nothing shows

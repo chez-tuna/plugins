@@ -1,4 +1,6 @@
-(import (tuna) (test) (test-browser) (cdp page) (design-tokens) (faces) (tables) (keys) (layout) (echo-area))
+(import (tuna) (test) (test-browser) (cdp page) (design-tokens) (faces) (tables) (keys) (layout) (echo-area) (buffers))
+
+(buffers:make "*scratch*" "")
 
 (define page (test-browser:open (page-options [width 1200] [height 800] [color-scheme (color-scheme light)])))
 

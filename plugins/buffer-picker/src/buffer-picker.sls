@@ -90,6 +90,9 @@
   (lambda (v) (and (list? v) (for-all procedure? v)))
   "Procedures called by buffer-picker:switch-to-buffer, each returning a source, with the procedure layout:call-with-display-view gives, of a buffer, that returns the view the switch shows it in; buffer-picker:buffers and buffer-picker:modified-buffers given it preview there.")
 
+(options:define-option new-buffer (lambda (name) (buffers:make name "")) procedure?
+  "Called with a name that no buffer has by buffer-picker:switch-to-buffer; it returns the buffer to make and show, by default an empty one of that name.")
+
 (define read-buffer
   (case-lambda
     [(question) (read-buffer question buffer-history #f)]
@@ -105,7 +108,7 @@
       (let ([v (completion:read-or-input "Switch to buffer: " (map (lambda (p) (p display-view)) (sources)) buffer-history)])
         (cond
           [(or (buffers:buffer? v) (pair? v)) v]
-          [else (or (buffers:find v) (buffers:make v ""))])))))
+          [else (or (buffers:find v) ((new-buffer) v))])))))
 
 (define (%location? v)
   (and (pair? v) (string? (car v)) (pair? (cdr v))

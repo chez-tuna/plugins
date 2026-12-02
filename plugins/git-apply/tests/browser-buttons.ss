@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (processes) (buffers) (views) (layout) (layout-split) (editing)
         (echo-area) (status-line) (minibuffer) (files) (ui) (git) (git-mode) (git-status) (git-apply) (git-test repositories))
 
+(buffers:make "*scratch*" "")
+
 (git-test/repositories:git! "" "init" "-q" "-b" "main" "repo")
 (git-test/repositories:write-file! "repo/a.py" "one\ntwo\nthree\n")
 (git-test/repositories:write-file! "repo/b.txt" "alpha\n")
