@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-runner) (test-user) (views) (layout) (buffers) (files) (undo) (editing) (undo-test edits) (files-test))
 
+(buffers:define-layer fence (read-only))
+
 (define (current-buffer) (views:buffer (layout:selected-view)))
 
 (define (refused-as b) (list (list 'buffers:check-writable (string-append (buffers:name b) " is read-only"))))
@@ -32,4 +34,17 @@
     (check-equal? (list "second\n" #t) (list (files-test:text b) (buffers:read-only? b)))
     (check-equal? (refused-as b) (test-runner:shown-reports-during (lambda () (test-user:press! "C-/"))))
     (check-equal? "second\n" (files-test:text b)))
+  (undo-test/edits:take-said!))
+
+(test "in a writable buffer C-/ takes back typed text a read-only span now covers, as Emacs's primitive-undo binds inhibit-read-only"
+  (test-user:show! "x|y")
+  (test-user:type! "abc")
+  (let ([b (current-buffer)])
+    (buffers:add-span! (buffers:layer b fence) 2 5 '())
+    (views:set-point! (layout:selected-view) 3)
+    (check-equal? (list (list 'buffers:replace! (string-append "the text of " (buffers:name b) " is read-only")))
+                  (test-runner:shown-reports-during (lambda () (test-user:type! "q"))))
+    (check-equal? "xa|bcy" (test-user:text))
+    (check-equal? '() (test-runner:shown-reports-during (lambda () (test-user:press! "C-/"))))
+    (check-equal? "x|y" (test-user:text)))
   (undo-test/edits:take-said!))
