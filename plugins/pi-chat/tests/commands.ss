@@ -145,13 +145,13 @@
   (test-runner:wait-until (lambda () (equal? "Pi no longer compacts on its own" (echo-area:current-message))))
   (check-equal? #f (ref (test-pi:last-request f "set_auto_compaction") "enabled")))
 
-(test "the status of a chat's window: model, thinking level, activity, context, cost, queue and extensions' status texts"
+(test "the status of a chat's window: model, thinking level, activity, context, cost, extensions' status texts and the queue"
   (chat:show! chat)
   (test-pi:say! f (test-pi:event "agent_start")
                 (test-pi:event "queue_update" '("steering" . #("x")) '("followUp" . #()))
                 (test-pi:ui-request "s1" "setStatus" '("statusKey" . "pool") '("statusText" . "1 pool(s)")))
   (test-runner:wait-until (lambda () (pair? (pi:chat-statuses chat))))
-  (check-equal? "Fake Model · medium · thinking · 23% · $0.41 · 1 queued · 1 pool(s)" (chat:show-status (pi-chat-test:view)))
+  (check-equal? "Fake Model · medium · thinking · 23% · $0.41 · 1 pool(s) · 1 queued" (chat:show-status (pi-chat-test:view)))
   (layout:switch-to-buffer file-buffer)
   (check-equal? #f (chat:show-status (pi-chat-test:view))))
 

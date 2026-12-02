@@ -7,15 +7,4 @@
   .pi-chat-extension-message > .node + .node > * {
     margin-block-start: var(--tuna-space-4);
   }
-
-  /* A block that folds shows a marker before its header: the header is
-     the line point rests on to fold and unfold it. */
-  :is(.pi-chat-summary, .pi-chat-extension-message) > .node:first-child > .chat-header::before {
-    content: "▸";
-    color: var(--tuna-text-faint);
-  }
-
-  :is(.pi-chat-summary, .pi-chat-extension-message)[data-open] > .node:first-child > .chat-header::before {
-    content: "▾";
-  }
 }

@@ -1,0 +1,101 @@
+(import (tuna) (test) (test-user) (test-runner) (hooks) (buffers) (views) (layout) (chat) (acp) (acp-chat) (acp-test)
+        (acp-test fake) (chat-test fake-talks) (chat-test fake-agents) (chat-test) (acp-chat-test))
+
+(define home (getenv "HOME"))
+
+(define s (acp-chat-test:shown home))
+
+(define (answers) (acp-test/fake:answers (acp-test:agent-pid s)))
+
+(define (in-prompt?) (= (views:point (chat-test:view)) (chat:prompt-end s)))
+
+(define (asked! session id)
+  (acp:send! session (format "(tool ~s \"Edit notes.txt\" \"edit\") (ask ~s) (say ~s \"Went on\")" id id (string-append "after-" id)))
+  (acp-test:permission session id)
+  (test-user:settle))
+
+(define (elsewhere!) (layout:switch-to-buffer (buffers:make "other" "")))
+
+(test "a permission the agent asks for is a question: the tool call's title, its diff and its options keyed y, ! and n; point stays in the prompt, every status line says the agent asks, and the session waits"
+  (test-user:type! "draft")
+  (asked! s "t1")
+  (let ([question (car (acp-chat-test:elements "chat-question"))])
+    (check-equal? '("Edit notes.txt") (map test-user:element-text (test-user:elements question "chat-header")))
+    (check-equal? '("apple") (map test-user:element-text (test-user:elements question "chat-removed")))
+    (check-equal? '("pear") (map test-user:element-text (test-user:elements question "chat-added")))
+    (check-equal? '("Yes (y)" "Always (!)" "No (n)")
+      (map test-user:element-text (test-user:elements (car (test-user:elements question "chat-answers")) "ui-label"))))
+  (check (in-prompt?))
+  (test-user:type! "!")
+  (check-equal? "draft!" (chat-test:prompt-text s))
+  (check-equal? '("Fake asks" "Fake waits for an answer; click to go to the question") (chat-test:waiting))
+  (check-equal? 'waiting (acp:session-activity s)))
+
+(test "chat:next-question shows the chat of the oldest question, of any source, point on its first answer; RET answers with the answer at point and the question leaves"
+  (let ([e (chat-test/fake-talks:start 'echo home)])
+    (chat-test/fake-talks:ask! e "d1" "Echo?" '(((label . "Sure") (key . #f) (value . sure))))
+    (test-user:settle)
+    (check-equal? '("Agents ask 2 questions" "Agents wait for an answer; click to go to the question") (chat-test:waiting))
+    (elsewhere!)
+    (test-user:press! "C-c a d")
+    (check (eq? (chat:buffer s) (views:buffer (chat-test:view))))
+    (test-user:press! "RET")
+    (acp-test:idle s)
+    (test-user:settle)
+    (check-equal? '("t1 allow-once") (answers))
+    (check-equal? '(tool "t1" done) (assoc 'tool (acp-test:transcript s)))
+    (check-equal? '("Echo asks" "Echo waits for an answer; click to go to the question") (chat-test:waiting))
+    (test-user:press! "C-c a d")
+    (check (eq? (chat:buffer e) (views:buffer (chat-test:view))))
+    (test-user:press! "RET")
+    (check-equal? '(("d1" . sure)) (chat-test/fake-talks:talk-answered e))
+    (chat-test/fake-talks:end! e)
+    (chat:show! s)))
+
+(test "in a question, ! allows always and n rejects once; the call fails and the agent goes on; a key no answer has is refused"
+  (asked! s "t2")
+  (test-user:press! "C-c a d")
+  (check-equal? '("no answer on a") (chat-test:press! "a"))
+  (test-user:press! "!")
+  (test-runner:wait-until (lambda () (= 2 (length (answers)))))
+  (asked! s "t3")
+  (test-user:press! "C-c a d")
+  (test-user:press! "n")
+  (acp-test:idle s)
+  (check-equal? '("t1 allow-once" "t2 allow-always" "t3 reject") (answers))
+  (check-equal? 'failed (acp:tool-call-status (find (lambda (i) (and (acp:tool-call? i) (equal? "t3" (acp:tool-call-id i)))) (acp:session-transcript s))))
+  (check-equal? '(reply "Went on") (car (reverse (acp-test:transcript s)))))
+
+(test "C-c C-k in a question answers it cancelled"
+  (asked! s "t4")
+  (test-user:press! "C-c a d")
+  (test-user:press! "C-c C-k")
+  (acp-test:idle s)
+  (test-user:settle)
+  (check-equal? "t4 cancelled" (car (reverse (answers))))
+  (check-equal? '() (acp-chat-test:elements "chat-question")))
+
+(test "a permission an entry of acp:permission-responders answers is never a question: the session stays working and nothing says the agent asks"
+  (let ([allow (lambda (session p) (acp-test:option-of p (acp:permission-kind allow-once)))]
+        [activities '()])
+    (hooks:add! acp:permission-responders allow)
+    (hooks:add! acp:activity-changed (lambda (session old new) (set! activities (cons new activities))))
+    (acp:send! s "(tool \"t5\" \"Edit notes.txt\" \"edit\") (ask \"t5\") (gate \"answered\")")
+    (test-runner:wait-until (lambda () (member "t5 allow-once" (answers))))
+    (test-user:settle)
+    (check-equal? '() (acp-chat-test:elements "chat-question"))
+    (check-equal? #f (chat-test:waiting))
+    (acp-test/fake:open-gate! "answered")
+    (acp-test:idle s)
+    (check-equal? '(working idle) (reverse activities))
+    (hooks:remove! acp:permission-responders allow)))
+
+(test "questions of one source say how many the agent asks; of two sources, how many the agents ask"
+  (let ([others (list (acp-test:started home) (acp-test:started home))])
+    (asked! s "t6")
+    (for-each (lambda (other id) (asked! other id)) others '("t7" "t8"))
+    (check-equal? "Fake asks 3 questions" (car (chat-test:waiting)))
+    (let ([e (chat-test/fake-talks:start 'echo home)])
+      (chat-test/fake-talks:ask! e "d2" "Echo?" '(((label . "Sure") (key . #f) (value . sure))))
+      (test-user:settle)
+      (check-equal? "Agents ask 4 questions" (car (chat-test:waiting))))))

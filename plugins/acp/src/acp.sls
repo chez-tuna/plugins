@@ -190,6 +190,7 @@
    %session-permissions %session-permissions-set! %session-entries %session-entries-set! %session-keys
    %session-pass %session-pass-set! %session-loading? %session-loading?-set! %session-cache %session-cache-set!
    %session-waiters %session-waiters-set! %session-cancelling? %session-cancelling?-set!
+   %session-cursors %session-pending-cursors %session-pending-cursors-set! %session-steered
    make-prompt prompt-text
    make-entry entry-kind entry-key entry-pieces entry-pieces-set! entry-item entry-item-set!
    make-pass pass-last pass-last-set! pass-counters
@@ -213,12 +214,13 @@
             (mutable modes) (mutable mode) (mutable options) (mutable commands) (mutable plan) (mutable usage)
             (mutable user-config) (mutable prompts) (mutable follow-ups) (mutable permissions)
             (mutable entries) keys (mutable pass) (mutable loading?) (mutable cache) (mutable waiters)
-            (mutable cancelling?))
+            (mutable cancelling?) cursors (mutable pending-cursors) steered)
     (protocol
       (lambda (new)
         (lambda (agent directory id)
           (new agent directory id #f (activity starting) #f #f #f #f '() #f '() '() '() #f '() '() '() '()
-               '() (make-hashtable equal-hash equal?) (make-pass) #f #f '() #f)))))
+               '() (make-hashtable equal-hash equal?) (make-pass) #f #f '() #f (make-hashtable equal-hash equal?) '()
+               (make-hashtable equal-hash equal?))))))
 
   ;; An answer finds its prompt by eq?, since two prompts may hold one
   ;; text.
@@ -275,6 +277,10 @@
 
 (define (%title s) (%title-of (%session-agent s)))
 
+(define (agent-title agent-name)
+  (%check-agent-name 'acp:agent-title agent-name)
+  (%title-of agent-name))
+
 (define (%message-of e)
   (cond
     [(not (message-condition? e)) "it gave no reason"]
@@ -308,7 +314,51 @@
 (define (%add-entry! s e)
   (%session-entries-set! s (cons e (%session-entries s)))
   (hashtable-set! (%session-keys s) (entry-key e) e)
-  (%session-cache-set! s #f))
+  (%session-cache-set! s #f)
+  (when (and (eq? (entry-kind e) 'user) (pair? (%session-pending-cursors s)))
+    (%place-cursors! s)))
+
+;; A cursor marks the place before one of your messages, where a fork can
+;; start. A live prompt is never echoed, so its cursor follows the entity
+;; before it instead of naming it, and a text sent while a turn runs shows
+;; only once the prompt before it is answered, so the cursor may come
+;; first. A turn that reports nothing leaves the next prompt's cursor on
+;; the same entity, so the newest of your prompts after it is the one.
+(define (%anchor-entry s anchor)
+  (let ([type (ref anchor "type")])
+    (cond
+      [(equal? type "tool_call") (hashtable-ref (%session-keys s) (ref anchor "toolCallId") #f)]
+      [(assoc type '(("agent_message" . reply) ("agent_thought" . thought) ("user_message" . user)))
+       => (lambda (pair)
+            (let ([id (ref anchor "messageId")])
+              (find (lambda (e)
+                      (let ([key (entry-key e)]) (and (pair? key) (eq? (car key) (cdr pair)) (equal? (cadr key) id))))
+                    (%session-entries s))))]
+      [else #f])))
+
+(define (%cursor-message s anchor)
+  (let ([e (%anchor-entry s anchor)])
+    (and e
+         (if (equal? (ref anchor "position") "before")
+             (and (eq? (entry-kind e) 'user) e)
+             (let loop ([entries (%session-entries s)])
+               (let ([n (car entries)])
+                 (cond
+                   [(eq? n e) #f]
+                   [(and (eq? (entry-kind n) 'user) (not (hashtable-contains? (%session-cursors s) (entry-key n)))
+                         (not (hashtable-contains? (%session-steered s) (entry-key n))))
+                    n]
+                   [else (loop (cdr entries))])))))))
+
+(define (%place-cursors! s)
+  (%session-pending-cursors-set! s
+    (reverse
+      (fold-left (lambda (waiting pending)
+                   (let ([message (%cursor-message s (cdr pending))])
+                     (cond
+                       [message (hashtable-set! (%session-cursors s) (entry-key message) (car pending)) waiting]
+                       [else (cons pending waiting)])))
+                 '() (%session-pending-cursors s)))))
 
 (define (%touched! s e)
   (entry-item-set! e #f)
@@ -318,13 +368,20 @@
   (let ([key (%place s)])
     (%add-entry! s (make-entry 'notice key '() (%make-notice key level text)))))
 
-(define (%user-message! s text)
-  (%add-entry! s (make-entry 'user (%place s) (list text) #f))
-  (pass-last-set! (%session-pass s) #f))
+;; A steered text gets no cursor, so it is marked before it is added,
+;; where a waiting cursor would otherwise take it.
+(define (%user-message! s text steered?)
+  (let ([key (%place s)])
+    (when steered? (hashtable-set! (%session-steered s) key #t))
+    (%add-entry! s (make-entry 'user key (list text) #f))
+    (pass-last-set! (%session-pass s) #f)))
 
 (define (%clear-transcript! s)
   (%session-entries-set! s '())
   (hashtable-clear! (%session-keys s))
+  (hashtable-clear! (%session-cursors s))
+  (hashtable-clear! (%session-steered s))
+  (%session-pending-cursors-set! s '())
   (%session-pass-set! s (make-pass))
   (%session-cache-set! s #f))
 
@@ -499,6 +556,11 @@
          (when (and (integer? used) (integer? size) (> size 0))
            (%session-usage-set! s (%make-usage used size (let ([amount (and (pair? cost) (ref cost "amount"))])
                                                            (and (real? amount) amount))))))]
+      [(equal? kind "cursor_update")
+       (let ([id (ref update "cursorId")] [anchor (ref update "anchor")] [capabilities (ref update "capabilities")])
+         (when (and (string? id) (pair? anchor) (pair? capabilities) (assoc "fork" capabilities))
+           (%session-pending-cursors-set! s (append (%session-pending-cursors s) (list (cons id anchor))))
+           (%place-cursors! s)))]
       [(equal? kind "session_info_update")
        (let ([title (ref update "title")])
          (when (string? title) (%session-title-set! s title)))]
@@ -516,6 +578,10 @@
                '())))])))
 
 (define (%busy? s) (memq (%session-activity s) (list (activity working) (activity waiting))))
+
+(define (session-working? s)
+  (%check-session 'acp:session-working? s)
+  (and (%busy? s) #t))
 
 ;; An idle session loses nothing at a quit, since it opens again on its
 ;; session, so a quit asks about the agent only while a turn runs.
@@ -581,7 +647,8 @@
             (jsonrpc:framing lines)))))
     (%send-async! link "initialize"
       '(("protocolVersion" . 1)
-        ("clientCapabilities" . (("fs" . (("readTextFile" . #f) ("writeTextFile" . #f))) ("terminal" . #f)))
+        ("clientCapabilities" . (("fs" . (("readTextFile" . #f) ("writeTextFile" . #f))) ("terminal" . #f)
+                                 ("session" . (("cursors" . ())))))
         ("clientInfo" . (("name" . "tuna") ("title" . "Tuna") ("version" . "1"))))
       (lambda (result) (%initialized! link result))
       (lambda (e) (unless (jsonrpc:ended? e) (%initialize-refused! link e))))
@@ -797,7 +864,9 @@
                (lambda (e) (unless (jsonrpc:ended? e) (%set-up! s link #f e))))]
             [else
              (%send-async! link "session/new"
-               (%setup-params s (let ([a (tables:ref agents (%session-agent s) #f)]) (if a (%agent-config-options a) '())))
+               (%setup-params s
+                 (let ([a (tables:ref agents (%session-agent s) #f)] [chosen (%session-user-config s)])
+                   (append (remp (lambda (pair) (assoc (car pair) chosen)) (if a (%agent-config-options a) '())) chosen)))
                (lambda (result) (%set-up! s link result #f))
                (lambda (e) (unless (jsonrpc:ended? e) (%set-up! s link #f e))))]))))))
 
@@ -960,17 +1029,44 @@
               [(jsonrpc:ended? e) (raise (%refusal who (format "~a has ended" (%title s))))])
       (jsonrpc:request (link-connection link) method params #f))))
 
-(define (fork! s)
-  (%check-session 'acp:fork! s)
+(define fork!
+  (case-lambda
+    [(s)
+     (%check-session 'acp:fork! s)
+     (%fork! s '() (%session-entries s))]
+    [(s message)
+     (%check-session 'acp:fork! s)
+     (let ([e (and (user-message? message) (hashtable-ref (%session-keys s) (item-key message) #f))])
+       (unless (and e (eq? (entry-kind e) 'user) (eq? (%entry-item e) message))
+         (assertion-violation 'acp:fork! "not a message of yours in the session" message))
+       (let ([cursor (hashtable-ref (%session-cursors s) (entry-key e) #f)] [before (cdr (memq e (%session-entries s)))])
+         (cond
+           [cursor (%fork! s (list (cons "cursorId" cursor)) before)]
+           [(for-all (lambda (b) (eq? (entry-kind b) 'notice)) before) (%fresh-copy! s)]
+           [else (%refuse 'acp:fork! (format "~a cannot fork before this message" (%title s)))])))]))
+
+;; The agent gives no cursor before a session's first message, and the
+;; conversation before it is empty, so the copy is a new session.
+(define (%fresh-copy! s)
+  (unless (%link-running? (%session-link s))
+    (%refuse 'acp:fork! (format "~a has exited" (%title s))))
+  (let ([copy (%make-session! (%session-agent s) (%session-directory s) #f)])
+    (%session-user-config-set! copy (%session-user-config s))
+    (%open! copy)
+    (%save!)
+    (%changed! copy)
+    copy))
+
+(define (%fork! s params entries)
   (let ([link (%session-link s)])
     (unless (and (%link-running? link) (link-can-fork? link))
       (%refuse 'acp:fork! (format "~a cannot fork a session" (%title s))))
     (let* ([result (%call s 'acp:fork! "session/fork"
-                     (append (%setup-params s '()) (list (cons "sessionId" (%session-id s)))))]
+                     (append (%setup-params s '()) (list (cons "sessionId" (%session-id s))) params))]
            [copy (%make-session! (%session-agent s) (%session-directory s) (ref result "sessionId"))])
       (%session-link-set! copy link)
       (for-each (lambda (e) (%add-entry! copy (make-entry (entry-kind e) (entry-key e) (entry-pieces e) (entry-item e))))
-                (reverse (%session-entries s)))
+                (reverse entries))
       (%apply-setup! copy result)
       (%session-set-up?-set! copy #t)
       (%save!)
@@ -1044,7 +1140,7 @@
 (define (%send-prompt! s text)
   (let ([link (%session-link s)] [p (make-prompt text)] [first? (null? (%session-prompts s))])
     (%session-prompts-set! s (append (%session-prompts s) (list p)))
-    (when first? (%user-message! s text))
+    (when first? (%user-message! s text #f))
     (%send-async! link "session/prompt"
       (list (cons "sessionId" (%session-id s)) (cons "prompt" (vector (list '("type" . "text") (cons "text" text)))))
       (lambda (result) (%prompt-answered! s p result #f))
@@ -1071,7 +1167,7 @@
          (prompt-refused s (prompt-text p))]
         [else (%session-last-stop-set! s (%stop-of (ref result "stopReason")))])
       (when (and head? (pair? (%session-prompts s)) (not (%session-cancelling? s)))
-        (%user-message! s (prompt-text (car (%session-prompts s)))))
+        (%user-message! s (prompt-text (car (%session-prompts s))) #f))
       (when (null? (%session-prompts s))
         (cond
           [(%session-cancelling? s)
@@ -1114,7 +1210,7 @@
                         '("_meta" . (("steering" . (("idleBehavior" . "promptRequired")))))))])
     (if (equal? (ref result "outcome") "promptRequired")
         (%send-prompt! s text)
-        (%user-message! s text))
+        (%user-message! s text #t))
     (%changed! s)))
 
 (define (take-queue! s)

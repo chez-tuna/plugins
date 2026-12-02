@@ -63,14 +63,14 @@
     font-size: var(--tuna-font-size-ui);
   }
 
-  :is(.chat-thinking, .chat-tool-call)
-    > .node:first-child > .chat-header::before {
+  /* Every kind in chat:block-kinds draws the class chat-block, so a
+     source's own blocks show the marker too. */
+  .chat-block > .node:first-child > .chat-header::before {
     content: "▸";
     color: var(--tuna-text-faint);
   }
 
-  :is(.chat-thinking, .chat-tool-call)[data-open]
-    > .node:first-child > .chat-header::before {
+  .chat-block[data-open] > .node:first-child > .chat-header::before {
     content: "▾";
   }
 

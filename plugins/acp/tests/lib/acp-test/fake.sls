@@ -71,3 +71,7 @@
   (let ([from (real-time)])
     (test-runner:wait-until (lambda () (not (exists running? pids))))
     (<= (- (real-time) from) (* seconds 1000))))
+
+(define (user-message-ids session-id)
+  (map (lambda (update) (%ref update "messageId"))
+       (filter (lambda (update) (equal? "user_message_chunk" (%ref update "sessionUpdate"))) (history session-id))))

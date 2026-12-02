@@ -1,5 +1,5 @@
 #!tuna
-(import (chat-test fake-talks) (chat) (modes) (hooks) (tables) (saved))
+(import (chat-test fake-talks) (chat) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
 
 (saved:define-saved echo-history '() list?)
 
@@ -63,9 +63,35 @@
 (define (%activity t) (if (chat-test/fake-talks:talk-working? t) "running" "idle"))
 
 (define (%take-queue t)
-  (let ([texts (map cdr (chat-test/fake-talks:talk-queue t))])
-    (chat-test/fake-talks:queue! t '())
-    texts))
+  (let ([q (chat-test/fake-talks:talk-queue t)])
+    (chat-test/fake-talks:queue! t '() '())
+    (append (car q) (cdr q))))
+
+(define (%queue t)
+  (let ([q (chat-test/fake-talks:talk-queue t)])
+    (values (car q) (cdr q))))
+
+(define (%refuse-edits node edit) #f)
+
+(define (%draw-panel node view)
+  (haml (:div.fake-panel.chat-block ([data-open (document:node-attribute node 'open #f)]) (views:draw-children view node))))
+
+(buffers:define-kind %panel (content nodes) (consent %refuse-edits) (draw %draw-panel))
+
+;; A test puts this procedure among a talk's parts to draw a block there,
+;; since only the source's draw learns whether the block is open.
+(define (panel open?)
+  (let ([open (open? 'panel #f)])
+    (apply %panel (list (cons 'key 'panel) (cons 'open open))
+      (chat:header '() "Panel\n")
+      (if open (list (chat:message '() "Inside\n")) '()))))
+
+(define (%parts parts)
+  (lambda (t open?) (map (lambda (d) (if (procedure? d) (d open?) d)) (parts t))))
+
+(define (%restart t)
+  (chat-test/fake-talks:talk-restarts-set! t (+ 1 (chat-test/fake-talks:talk-restarts t)))
+  (chat-test/fake-talks:exited! t #f))
 
 (chat:define-source echo
   (conversation? (chat-test/fake-talks:of-kind 'echo))
@@ -87,7 +113,7 @@
   (follow-up (%sender 'follow-up))
   (cancel %take-queue)
   (take-queue %take-queue)
-  (queue chat-test/fake-talks:talk-queue)
+  (queue %queue)
   (refused? busy?)
   (item-text (lambda (item) (vector-ref item 2)))
   (questions chat-test/fake-talks:talk-questions)
@@ -95,8 +121,10 @@
   (draw-question %draw-question)
   (answer %answer)
   (cancel-question %drop-question)
-  (above chat-test/fake-talks:talk-above)
-  (below chat-test/fake-talks:talk-below)
+  (above (%parts chat-test/fake-talks:talk-above))
+  (below (%parts chat-test/fake-talks:talk-below))
+  (restart %restart)
+  (restartable? chat-test/fake-talks:talk-exited?)
   (commands (lambda (t) '(("echo" . "Says it again") ("plain" . #f))))
   (kill chat-test/fake-talks:end!)
   (fork %fork))
@@ -123,7 +151,10 @@
   (draw-question %draw-question)
   (answer %answer)
   (cancel-question %drop-question)
-  (status (lambda (t) (string-append "Parrot · " (%activity t))))
+  (queue %queue)
+  (status (lambda (t) (list "Parrot" #f (%activity t))))
   (kill chat-test/fake-talks:end!))
 
 (hooks:add! chat-test/fake-talks:changed chat:changed!)
+
+(tables:set! chat:block-kinds %panel)

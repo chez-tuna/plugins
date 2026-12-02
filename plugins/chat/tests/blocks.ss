@@ -65,5 +65,47 @@
                          (chat:markdown-blocks text (chat:text-state history) 0))))))
 
 (test "the closed sets are forms that refuse a misspelling"
-  (check-equal? '(next-step error history) (list (chat:delivery next-step) (chat:level error) (chat:text-state history)))
+  (check-equal? '(error history) (list (chat:level error) (chat:text-state history)))
   (check-raises syntax-violation? (load-module! '(chat-test bad-source level))))
+
+(define (panel-opens)
+  (map (lambda (el) (and (test-user:element-attribute el "data-open") #t))
+       (test-user:elements (test-user:screen) "fake-panel")))
+
+(test "a block the source draws above the prompt folds as the conversation's do: TAB, C-c C-o, and a fold of the session's own"
+  (chat-test/fake-talks:move! e "panel-session")
+  (chat-test/fake-talks:talk-above-set! e (list chat-test/fake-agents:panel))
+  (chat:changed! e)
+  (test-user:settle)
+  (check-equal? '(#f) (panel-opens))
+  (chat-test:at! b "Panel")
+  (test-user:press! "TAB")
+  (check-equal? '(#t) (panel-opens))
+  (check-equal? '("PanelInside") (map test-user:element-text (test-user:elements (test-user:screen) "fake-panel")))
+  (test-user:press! "C-c C-o")
+  (check-equal? '((#f) (#f #f)) (list (panel-opens) (opens)))
+  (test-user:press! "C-c C-o")
+  (check-equal? '((#t) (#t #t)) (list (panel-opens) (opens)))
+  (chat-test/fake-talks:move! e "another-panel-session")
+  (test-user:settle)
+  (check-equal? '(#f) (panel-opens)))
+
+(test "every block kind is drawn with the class chat-block, which marks it folded or open"
+  (check-equal? 3 (length (test-user:elements (test-user:screen) "chat-block"))))
+
+(test "two conversations holding one item keep their own folds of it"
+  (let ([other (chat-test/fake-talks:start 'echo (getenv "HOME"))])
+    (chat-test/fake-talks:talk-items-set! other (chat-test/fake-talks:talk-items e))
+    (chat-test:at! b "Thinking")
+    (test-user:press! "TAB")
+    (check-equal? '(#t #f) (opens))
+    (chat:show! other)
+    (test-user:settle)
+    (check-equal? '(#f #f) (opens))
+    (chat:show! e)
+    (test-user:settle)
+    (check-equal? '(#t #f) (opens))))
+
+(test "chat:changed-lines gives an edit's removed lines, then its added ones, each ending its line"
+  (check-equal? (list (chat:removed '() "a\n") (chat:removed '() "b\n") (chat:added '() "c\n")) (chat:changed-lines "a\nb" "c\n"))
+  (check-equal? (list (chat:added '() "new\n")) (chat:changed-lines #f "new")))

@@ -1,5 +1,5 @@
 #!tuna
-(import (pi) (chat) (processes) (ask) (buffers) (document) (views) (keys) (commands) (modes) (ui) (kill-ring) (files)
+(import (pi) (chat) (processes) (ask) (buffers) (document) (views) (keys) (commands) (modes) (kill-ring) (files)
         (web) (haml) (hooks) (tables) (saved))
 
 (define %self (current-owner))
@@ -23,10 +23,10 @@
 (define (%attribute node name) (document:node-attribute node name #f))
 
 (define (%draw-summary node view)
-  (haml (:div.pi-chat-summary ([data-open (%attribute node 'open)]) (views:draw-children view node))))
+  (haml (:div.pi-chat-summary.chat-block ([data-open (%attribute node 'open)]) (views:draw-children view node))))
 
 (define (%draw-extension-message node view)
-  (haml (:div.pi-chat-extension-message ([data-open (%attribute node 'open)]) (views:draw-children view node))))
+  (haml (:div.pi-chat-extension-message.chat-block ([data-open (%attribute node 'open)]) (views:draw-children view node))))
 
 (define (%draw-widget node view)
   (haml (:div.pi-chat-widget (views:draw-children view node))))
@@ -99,17 +99,7 @@
                  (if (and a (vector? (cdr a))) (vector->list (cdr a)) '()))])
     (apply chat:diff '((key . diff))
       (apply append
-        (map (lambda (e)
-               (append (map (lambda (l) (chat:removed '() (%line l))) (%lines (or (%argument e "oldText") "")))
-                       (map (lambda (l) (chat:added '() (%line l))) (%lines (or (%argument e "newText") "")))))
-             edits)))))
-
-(define (%lines s)
-  (let loop ([i 0] [start 0] [acc '()])
-    (cond
-      [(fx= i (string-length s)) (reverse (if (fx< start i) (cons (substring s start i) acc) acc))]
-      [(char=? (string-ref s i) #\newline) (loop (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc))]
-      [else (loop (fx+ i 1) start acc)])))
+        (map (lambda (e) (chat:changed-lines (%argument e "oldText") (or (%argument e "newText") ""))) edits)))))
 
 (define (%tool-datum j call open?)
   (let* ([unfolded? (open? j #f)] [output (pi:tool-call-output call)]
@@ -157,23 +147,8 @@
                                                 (let ([e (pi:reply-error item)]) (if e (string-append ": " e) "")) "\n")))
               '()))))))
 
-;; Pi's exit is an item of its own so that its notice follows the chat's
-;; own notices, as the conversation's last word.
-(define %exited 'exited)
-
-(define (%items chat)
-  (let ([items (pi:chat-transcript chat)])
-    (if (eq? (pi:chat-activity chat) (pi:activity exited))
-        (append items (list %exited))
-        items)))
-
-(define (%item-key item)
-  (if (eq? item %exited) %exited (pi:item-key item)))
-
 (define (%item-datum chat item open?)
   (cond
-    [(eq? item %exited)
-     (chat:notice '((key . exited) (level . error)) (%restart-button '() "Restart Pi") "\n")]
     [(pi:user-message? item)
      (let ([k (pi:item-key item)] [images (pi:user-message-images item)])
        (apply chat:user-message (list (cons 'key k))
@@ -237,20 +212,15 @@
             [(eq? method (pi:method select)) (chat:actions '() (chat:cancel-button '() "Cancel") "\n")]
             [else (chat:actions '() (chat:answer-button '((value . field)) "Answer") " " (chat:cancel-button '() "Cancel") "\n")]))))))
 
-(define (%queue chat)
-  (let-values ([(steering follow-ups) (pi:chat-queue chat)])
-    (append (map (lambda (text) (cons (chat:delivery next-step) text)) steering)
-            (map (lambda (text) (cons (chat:delivery turn-end) text)) follow-ups))))
-
 (define (%widget-datums chat placement)
   (map (lambda (w)
          (widget (list (cons 'key (pi:widget-key w)))
                  (apply string-append (map %line (if (null? (pi:widget-lines w)) '("") (pi:widget-lines w))))))
        (filter (lambda (w) (eq? (pi:widget-placement w) placement)) (pi:chat-widgets chat))))
 
-(define (%widgets-above chat) (%widget-datums chat 'above))
+(define (%widgets-above chat open?) (%widget-datums chat 'above))
 
-(define (%widgets-below chat) (%widget-datums chat 'below))
+(define (%widgets-below chat open?) (%widget-datums chat 'below))
 
 (define (%item-markdown item)
   (cond
@@ -288,28 +258,15 @@
           (if (null? running) "running" (string-append "running " (pi:tool-call-name (car (last-pair running))))))
         (symbol->string activity))))
 
-(define (%percent share) (string-append (number->string (exact (round (* 100 share)))) "%"))
-
-(define (%cost dollars)
-  (let* ([cents (exact (round (* 100 dollars)))] [whole (quotient cents 100)] [rest (remainder cents 100)])
-    (string-append "$" (number->string whole) "." (if (< rest 10) "0" "") (number->string rest))))
-
 (define (%status chat)
-  (let-values ([(steering follow-ups) (pi:chat-queue chat)])
-    (let* ([model (pi:chat-model chat)] [usage (pi:chat-usage chat)]
-           [queued (fx+ (length steering) (length follow-ups))])
-      (apply string-append
-        (%join
-          (filter values
-            (append
-              (list (and model (pi:model-name model))
-                    (pi:chat-thinking-level chat)
-                    (%activity-text chat)
-                    (and usage (pi:usage-context-share usage) (%percent (pi:usage-context-share usage)))
-                    (and usage (%cost (pi:usage-cost usage)))
-                    (and (fx> queued 0) (string-append (number->string queued) " queued")))
-              (map cdr (pi:chat-statuses chat))))
-          " · ")))))
+  (let ([model (pi:chat-model chat)] [usage (pi:chat-usage chat)])
+    (append
+      (list (and model (pi:model-name model))
+            (pi:chat-thinking-level chat)
+            (%activity-text chat)
+            (and usage (pi:usage-context-share usage) (chat:share-text (pi:usage-context-share usage)))
+            (and usage (chat:cost-text (pi:usage-cost usage))))
+      (map cdr (pi:chat-statuses chat)))))
 
 (define (%commands chat)
   (let ([pi-commands (map (lambda (c) (cons (pi:slash-command-name c) (pi:slash-command-description c)))
@@ -383,8 +340,8 @@
   (directory pi:chat-directory)
   (session pi:chat-session-id)
   (start pi:start)
-  (items %items)
-  (item-key %item-key)
+  (items pi:chat-transcript)
+  (item-key pi:item-key)
   (draw-item %item-datum)
   (activity %activity-word)
   (working? pi:chat-working?)
@@ -399,7 +356,7 @@
   (draw-question %dialog-datum)
   (answer pi:answer!)
   (cancel-question pi:cancel!)
-  (queue %queue)
+  (queue pi:chat-queue)
   (follow-up %follow-up)
   (take-queue pi:take-queue!)
   (refused? pi:refused?)
@@ -409,7 +366,9 @@
   (below %widgets-below)
   (kill pi:stop!)
   (fork %fork)
-  (last-reply pi:last-reply))
+  (last-reply pi:last-reply)
+  (restart pi:restart!)
+  (restartable? (lambda (chat) (eq? (pi:chat-activity chat) (pi:activity exited)))))
 
 (commands:define-command (open [new? (and (commands:prefix-argument) #t)])
   "Shows the Pi chat used last in the current buffer's project, point in its prompt, starting one when there is none; with C-u, always a new one."
@@ -444,17 +403,11 @@
   "Writes the session as HTML and says where."
   (%export (%current-chat 'pi-chat:export-html) #f))
 
-(commands:define-command (restart)
-  "Restarts Pi on the chat's session; refused while Pi works."
-  (pi:restart! (%current-chat 'pi-chat:restart)))
-
 (commands:define-command (stop)
   "Ends Pi and kills the chat, asking first while Pi works."
   (let ([chat (%current-chat 'pi-chat:stop)])
     (when (%ask-while-working chat "Pi is working; stop it and end the chat? ")
       (pi:stop! chat))))
-
-(ui:define-button %restart-button restart)
 
 (define (%absolute dir path)
   (if (and (fx> (string-length path) 0) (char=? (string-ref path 0) #\/))
@@ -532,7 +485,7 @@
 (keys:bind! keymap "C-c C-n" new-session)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list new-session rename-session clone compact toggle-auto-compaction export-html restart stop))
+  (list new-session rename-session clone compact toggle-auto-compaction export-html stop))
 
 (tables:set! chat:block-kinds summary)
 (tables:set! chat:block-kinds extension-message)

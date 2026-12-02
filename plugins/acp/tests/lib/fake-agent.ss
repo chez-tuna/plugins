@@ -46,6 +46,12 @@
 
 (define chunk-pause 0.02)
 
+(define queues-and-steers? (not (getenv "ACP_FAKE_PLAIN")))
+
+;; A gate a new session waits for, so a client can be seen while its
+;; session starts.
+(define start-gate (getenv "ACP_FAKE_START_GATE"))
+
 (define (pause! seconds)
   (sleep (make-time 'time-duration (exact (round (* (- seconds (floor seconds)) 1e9))) (exact (floor seconds)))))
 
@@ -72,6 +78,8 @@
 (define answers (make-hashtable equal-hash equal?))
 
 (define counter 0)
+
+(define cursors? #f)
 
 (define (next!)
   (with-mutex lock (set! counter (+ counter 1)) counter))
@@ -137,8 +145,37 @@
       ("availableCommands" . #((("name" . "compact") ("description" . "Compact the session") ("input" . null))
                                (("name" . "review") ("description" . "Review the changes")))))))
 
+(define (cursor! s message-id anchor)
+  (when cursors?
+    (update! (session-id s)
+      (list '("sessionUpdate" . "cursor_update") (cons "cursorId" (string-append "before:" message-id))
+            '("capabilities" . (("fork" . ()))) (cons "anchor" anchor)))))
+
+(define (user-line? update) (equal? (ref update "sessionUpdate") "user_message_chunk"))
+
+;; As Claude's adapter, a cursor comes with each of your messages that
+;; follows another entry: in a replay after the message, anchored to it;
+;; live after the last entity the client was told of, since a live prompt
+;; is not echoed.
 (define (replay! s)
-  (for-each (lambda (line) (update! (session-id s) (string->json line))) (file-lines (history-file (session-id s)))))
+  (let loop ([updates (map string->json (file-lines (history-file (session-id s))))] [first? #t])
+    (unless (null? updates)
+      (let ([update (car updates)])
+        (update! (session-id s) update)
+        (when (and (user-line? update) (not first?))
+          (cursor! s (ref update "messageId")
+            (list '("type" . "user_message") (cons "messageId" (ref update "messageId")) '("position" . "before"))))
+        (loop (cdr updates) #f)))))
+
+(define (last-entity s)
+  (let ([update (find (lambda (u) (member (ref u "sessionUpdate") '("agent_message_chunk" "agent_thought_chunk" "tool_call")))
+                      (reverse (map string->json (file-lines (history-file (session-id s))))))])
+    (and update
+         (let ([kind (ref update "sessionUpdate")])
+           (if (equal? kind "tool_call")
+               (list '("type" . "tool_call") (cons "toolCallId" (ref update "toolCallId")) '("position" . "after"))
+               (list (cons "type" (if (equal? kind "agent_message_chunk") "agent_message" "agent_thought"))
+                     (cons "messageId" (ref update "messageId")) '("position" . "after")))))))
 
 (define (title-of id)
   (let ([meta (call-with-input-file (meta-file id) read)])
@@ -229,6 +266,20 @@
                                     (cons "kind" (cadddr step)) '("status" . "pending") '("rawInput" . ()) '("content" . #())
                                     '("locations" . #())))
             (loop (cdr steps))]
+           [(edit)
+            (let-values ([(id title path line old new) (apply values (cdr step))])
+              (tool-update! s t (list '("sessionUpdate" . "tool_call") (cons "toolCallId" id) (cons "title" title) '("kind" . "edit")
+                                      '("status" . "pending") (cons "rawInput" (list (cons "file_path" path)))
+                                      (cons "content" (vector (list '("type" . "diff") (cons "path" path) (cons "oldText" old) (cons "newText" new))))
+                                      (cons "locations" (vector (list (cons "path" path) (cons "line" line)))))))
+            (loop (cdr steps))]
+           [(output)
+            (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" (cadr step))
+                                    (cons "content" (vector (list '("type" . "content") (cons "content" (list '("type" . "text") (cons "text" (caddr step)))))))))
+            (loop (cdr steps))]
+           [(write)
+            (call-with-output-file (cadr step) (lambda (p) (put-string p (caddr step))) 'replace)
+            (loop (cdr steps))]
            [(running done failed)
             (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" (cadr step))
                                     (cons "status" (case (car step) [(running) "in_progress"] [(done) "completed"] [else "failed"]))))
@@ -284,13 +335,19 @@
         (make-json-rpc-error-response id (make-json-rpc-error (cadr ending) (caddr ending)))
         (make-json-rpc-response id (list (cons "stopReason" ending))))))
 
+(define (take-in! s prompt)
+  (let ([anchor (last-entity s)] [message-id (format "user-~a" (next!))])
+    (history! s (list '("sessionUpdate" . "user_message_chunk")
+                      (cons "content" (list '("type" . "text") (cons "text" (cdr prompt))))
+                      (cons "messageId" message-id)))
+    (when anchor (cursor! s message-id anchor))))
+
+;; As Claude's adapter, a prompt sent while a turn runs is taken in, and
+;; given its cursor, before the prompt ahead of it is answered.
 (define (run-turn! s t)
+  (take-in! s (with-mutex lock (car (turn-prompts t))))
   (let loop ()
-    (let* ([prompt (with-mutex lock (car (turn-prompts t)))]
-           [_ (history! s (list '("sessionUpdate" . "user_message_chunk")
-                                (cons "content" (list '("type" . "text") (cons "text" (cdr prompt))))
-                                (cons "messageId" (format "user-~a" (next!)))))]
-           [ending (run-steps! s t (script-of (cdr prompt)))])
+    (let* ([prompt (with-mutex lock (car (turn-prompts t)))] [ending (run-steps! s t (script-of (cdr prompt)))])
       (flush-message! s t)
       (let ([cancelled (with-mutex lock
                          (cond
@@ -300,11 +357,12 @@
         (cond
           [cancelled (for-each (lambda (p) (answer-prompt! (car p) "cancelled")) cancelled)]
           [else
-           (let ([more? (with-mutex lock
-                          (turn-prompts-set! t (cdr (turn-prompts t)))
-                          (or (pair? (turn-prompts t)) (begin (session-turn-set! s #f) #f)))])
+           (let ([next (with-mutex lock
+                         (turn-prompts-set! t (cdr (turn-prompts t)))
+                         (if (pair? (turn-prompts t)) (car (turn-prompts t)) (begin (session-turn-set! s #f) #f)))])
+             (when next (take-in! s next))
              (answer-prompt! (car prompt) ending)
-             (when more? (loop)))])))))
+             (when next (loop)))])))))
 
 (define (session-of params) (hashtable-ref sessions (ref params "sessionId") #f))
 
@@ -316,16 +374,24 @@
   (let ([id (json-rpc-request-id m)] [params (json-rpc-request-params m)] [method (json-rpc-request-method m)])
     (cond
       [(string=? method "initialize")
-       (answer! id '(("protocolVersion" . 1)
-                     ("agentCapabilities" . (("loadSession" . #t)
-                                             ("sessionCapabilities" . (("close" . ()) ("fork" . ()) ("list" . ())))
-                                             ("_meta" . (("claudeCode" . (("promptQueueing" . #t)))))))
-                     ("authMethods" . #((("id" . "fake-login") ("name" . "Log in") ("description" . "Run 'fake /login' in the terminal"))))
-                     ("agentInfo" . (("name" . "fake-agent") ("version" . "1")))
-                     ("_meta" . (("steering" . (("supported" . #t)))))))
+       (let ([session (ref (ref params "clientCapabilities") "session")])
+         (set! cursors? (and (pair? session) (assoc "cursors" session) #t)))
+       (answer! id
+         (list '("protocolVersion" . 1)
+               (cons "agentCapabilities"
+                 (cons* '("loadSession" . #t) '("sessionCapabilities" . (("close" . ()) ("fork" . ()) ("list" . ())))
+                        (if queues-and-steers? '(("_meta" . (("claudeCode" . (("promptQueueing" . #t)))))) '())))
+               '("authMethods" . #((("id" . "fake-login") ("name" . "Log in") ("description" . "Run 'fake /login' in the terminal"))))
+               '("agentInfo" . (("name" . "fake-agent") ("version" . "1")))
+               (cons "_meta" (if queues-and-steers? '(("steering" . (("supported" . #t)))) '()))))
        (send! (make-json-rpc-notification "auth/status_update"
                 (list (cons "state" (or (getenv "ACP_FAKE_LOGIN") "authenticated")))))]
       [(string=? method "session/new")
+       (when start-gate
+         (let wait ()
+           (unless (file-exists? (path "gates" start-gate))
+             (pause! 0.02)
+             (wait))))
        (let ([s (new-session! (ref params "cwd"))])
          (apply-config! s (ref params "configOptions"))
          (answer! id (setup-result s))
@@ -367,10 +433,13 @@
       [(string=? method "_session/steering")
        (let* ([s (session-of params)]
               [text (apply string-append (map (lambda (block) (or (ref block "text") "")) (vector->list (ref params "prompt"))))]
-              [injected? (with-mutex lock
-                           (let ([t (session-turn s)])
-                             (and t (begin (turn-steers-set! t (append (turn-steers t) (list text))) #t))))])
-         (answer! id (if injected? '(("outcome" . "injected")) '(("outcome" . "promptRequired") ("reason" . "noRunningTurn")))))]
+              [first (car (script-of text))])
+         (if (eq? (car first) 'fail)
+             (refuse! id (cadr first) (caddr first))
+             (let ([injected? (with-mutex lock
+                                (let ([t (session-turn s)])
+                                  (and t (begin (turn-steers-set! t (append (turn-steers t) (list text))) #t))))])
+               (answer! id (if injected? '(("outcome" . "injected")) '(("outcome" . "promptRequired") ("reason" . "noRunningTurn")))))))]
       [(string=? method "session/set_mode")
        (let ([s (session-of params)])
          (session-mode-set! s (ref params "modeId"))
@@ -387,9 +456,20 @@
            (session-live?-set! s #f))
          (answer! id '()))]
       [(string=? method "session/fork")
-       (let* ([from (session-of params)] [s (new-session! (ref params "cwd"))])
-         (for-each (lambda (line) (append-line! (history-file (session-id s)) line)) (file-lines (history-file (session-id from))))
-         (answer! id (setup-result s)))]
+       (let* ([from (session-of params)] [lines (file-lines (history-file (session-id from)))] [cursor (ref params "cursorId")]
+              [before (and cursor
+                           (let loop ([lines lines] [kept '()])
+                             (cond
+                               [(null? lines) #f]
+                               [(let ([update (string->json (car lines))])
+                                  (and (user-line? update) (equal? cursor (string-append "before:" (ref update "messageId")))))
+                                (reverse kept)]
+                               [else (loop (cdr lines) (cons (car lines) kept))])))])
+         (if (and cursor (not before))
+             (refuse! id -32602 "no such cursor")
+             (let ([s (new-session! (ref params "cwd"))])
+               (for-each (lambda (line) (append-line! (history-file (session-id s)) line)) (or before lines))
+               (answer! id (setup-result s)))))]
       [(string=? method "session/list")
        (let ([cwd (ref params "cwd")])
          (answer! id

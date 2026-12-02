@@ -82,7 +82,7 @@
 
 (test "the source's queue shows under the conversation, tagged; M-<up> takes it back into the prompt and C-c C-k cancels with it"
   (chat:set-prompt! e "")
-  (chat-test/fake-talks:queue! e (list (cons (chat:delivery next-step) "a") (cons (chat:delivery turn-end) "b")))
+  (chat-test/fake-talks:queue! e '("a") '("b"))
   (test-user:settle)
   (check-equal? '("Steer a" "Follow-up b")
     (map test-user:element-text (test-user:elements (car (test-user:elements (test-user:screen) "chat-queue")) "chat-queued")))
@@ -90,7 +90,7 @@
   (test-user:press! "M-<up>")
   (check-equal? "a\nb" (chat-test:prompt-text e))
   (check-equal? '() (test-user:elements (test-user:screen) "chat-queued"))
-  (chat-test/fake-talks:queue! e (list (cons (chat:delivery turn-end) "c")))
+  (chat-test/fake-talks:queue! e '() '("c"))
   (test-user:press! "C-c C-k")
   (check-equal? "c\na\nb" (chat-test:prompt-text e)))
 
@@ -111,7 +111,7 @@
 
 (test "C-c C-k in the conversation cancels the agent's turn as in the prompt, the queue coming back to the prompt"
   (chat:set-prompt! e "")
-  (chat-test/fake-talks:queue! e (list (cons (chat:delivery turn-end) "d")))
+  (chat-test/fake-talks:queue! e '() '("d"))
   (test-user:settle)
   (chat-test:at! b "Hello")
   (test-user:press! "C-c C-k")

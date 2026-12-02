@@ -22,6 +22,8 @@
 
 (tables:define-table transcript-keymap "Keys in the conversation above a chat's prompt.")
 
+(tables:define-table source-parts-keymap "Keys on what a source draws above and below a chat's prompt.")
+
 (tables:define-table question-keymap "Keys in one of an agent's questions.")
 
 (tables:define-table answers-keymap "Keys on a question's list of answers.")
@@ -33,8 +35,6 @@
 (modes:define-major-mode mode (lighter "Chat") (keymap keymap) (hook %mode-hook) (plugin-only #t))
 
 (define (%tail) (options:set-local! views:tail #t))
-
-(define-enumeration delivery (next-step turn-end) %deliveries)
 
 (define-enumeration level (info warning error) %levels)
 
@@ -54,7 +54,7 @@
   (fields conversation? conversations title mode directory session start items item-key draw-item activity
           working? history drafts send cancel item-text location questions question-id draw-question answer
           cancel-question queue follow-up send-now take-queue refused? status commands above below kill fork
-          last-reply))
+          last-reply restart restartable?))
 
 (define (%checked-source s)
   (unless (symbol? (%source-mode s))
@@ -81,12 +81,13 @@
       '(conversation? conversations title mode directory session start items item-key draw-item activity
         working? history drafts send cancel item-text location questions question-id draw-question answer
         cancel-question queue follow-up send-now take-queue refused? status commands above below kill fork
-        last-reply))
+        last-reply restart restartable?))
     (define plain-values '(mode history drafts))
     (define required
       '(conversation? conversations title mode directory session start items item-key draw-item activity
         working? history drafts send cancel))
     (define question-clauses '(questions question-id draw-question answer cancel-question))
+    (define restart-clauses '(restart restartable?))
     (define (invalid c) (syntax-violation 'chat:source "invalid clause" x c))
     (define (field-value name k e)
       (with-syntax ([k k] [e e])
@@ -111,6 +112,9 @@
                    (string-append "the " (symbol->string missing) " clause is required") x))
                (unless (or (null? questions) (= (length questions) (length question-clauses)))
                  (syntax-violation 'chat:source "the question clauses are given all or none" x))
+               (unless (or (for-all (lambda (n) (assq n given)) restart-clauses)
+                           (not (exists (lambda (n) (assq n given)) restart-clauses)))
+                 (syntax-violation 'chat:source "the restart clauses are given both or neither" x))
                (with-syntax ([(e ...) (map (lambda (n)
                                              (let ([a (assq n given)])
                                                (if a (field-value n (cadr a) (cddr a)) #'#f)))
@@ -155,10 +159,10 @@
   (haml (:div.chat-reply ([data-stop (%symbol-text (%attribute node 'stop))]) (views:draw-children view node))))
 
 (define (%draw-thinking node view)
-  (haml (:div.chat-thinking ([data-open (%attribute node 'open)]) (views:draw-children view node))))
+  (haml (:div.chat-thinking.chat-block ([data-open (%attribute node 'open)]) (views:draw-children view node))))
 
 (define (%draw-tool-call node view)
-  (haml (:div.chat-tool-call ([data-state (%symbol-text (%attribute node 'state))] [data-open (%attribute node 'open)])
+  (haml (:div.chat-tool-call.chat-block ([data-state (%symbol-text (%attribute node 'state))] [data-open (%attribute node 'open)])
           (views:draw-children view node))))
 
 (define (%level-face level)
@@ -261,7 +265,7 @@
 (buffers:define-kind queue (content nodes) (consent %refuse-edits) (draw %draw-queue))
 (buffers:define-kind %queued (consent %refuse-edits) (draw %draw-queued))
 (buffers:define-kind %tag (inline) (consent %refuse-edits) (draw %draw-tag))
-(buffers:define-kind %source-parts (content nodes) (consent %refuse-edits) (draw %draw-source-parts))
+(buffers:define-kind %source-parts (content nodes) (consent %refuse-edits) (keymap source-parts-keymap) (draw %draw-source-parts))
 (buffers:define-kind prompt (isolating) (keymap prompt-keymap) (draw %draw-prompt))
 
 ;; The transcript holds Markdown's kinds, which take edits as text does.
@@ -587,6 +591,21 @@
 
 (define (%line s) (if (and (fx> (string-length s) 0) (char=? (string-ref s (fx- (string-length s) 1)) #\newline)) s (string-append s "\n")))
 
+(define (%lines s)
+  (let loop ([i 0] [start 0] [acc '()])
+    (cond
+      [(fx= i (string-length s)) (reverse (if (fx< start i) (cons (substring s start i) acc) acc))]
+      [(char=? (string-ref s i) #\newline) (loop (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc))]
+      [else (loop (fx+ i 1) start acc)])))
+
+(define (changed-lines old new)
+  (unless (or (not old) (string? old))
+    (assertion-violation 'chat:changed-lines "not a string or #f" old))
+  (unless (string? new)
+    (assertion-violation 'chat:changed-lines "not a string" new))
+  (append (map (lambda (l) (removed '() (%line l))) (%lines (or old "")))
+          (map (lambda (l) (added '() (%line l))) (%lines new))))
+
 (define (%join strings separator)
   (if (null? strings)
       '()
@@ -610,15 +629,25 @@
     (let ([k ((%source-item-key s) item)])
       ((%source-draw-item s) c item (lambda (part-key default) (%open? entry c k part-key default))))))
 
+;; A datum depends on its conversation's folds, and a source may share
+;; one item between conversations, as a fork's copy does.
 (define (%cached-item-datum entry c item)
   (let ([cached (hashtable-ref %item-datums item #f)] [shown? (thinking-shown?)])
-    (if (and cached (fx= (vector-ref cached 0) %datums-version) (eq? (vector-ref cached 1) shown?))
-        (vector-ref cached 2)
+    (if (and cached (fx= (vector-ref cached 0) %datums-version) (eq? (vector-ref cached 1) shown?) (eq? (vector-ref cached 2) c))
+        (vector-ref cached 3)
         (let ([d (%item-datum entry c item)])
-          (hashtable-set! %item-datums item (vector %datums-version shown? d))
+          (hashtable-set! %item-datums item (vector %datums-version shown? c d))
           d))))
 
 (define (%notice-datum? d) (and (pair? d) (eq? (car d) 'chat:notice)))
+
+;; The restart notice comes after the chat's own notices, as the
+;; conversation's last word.
+(define (%restart-datums entry c)
+  (let ([restartable? (%source-restartable? (cdr entry))])
+    (if (and restartable? (restartable? c))
+        (list (notice '((key . %restart) (level . error)) (%restart-button '() (string-append "Restart " (%title entry c))) "\n"))
+        '())))
 
 (define (%transcript-datums entry c)
   (let ([own (reverse (hashtable-ref %own-notices c '()))])
@@ -626,7 +655,7 @@
       (cond
         [(and (pair? own) (<= (car (car own)) n))
          (loop items (cdr own) n (cons (cdr (car own)) acc))]
-        [(null? items) (append (reverse acc) (map cdr own))]
+        [(null? items) (append (reverse acc) (map cdr own) (%restart-datums entry c))]
         [else
          (let ([d (%cached-item-datum entry c (car items))])
            (loop (cdr items) own (if (%notice-datum? d) n (fx+ n 1)) (if d (cons d acc) acc)))]))))
@@ -702,18 +731,24 @@
             (%show-answers! entry c b q (%question-node-of b id)))))
       questions ids)))
 
-(define (%tag-text d) (if (eq? d (delivery next-step)) "Steer" "Follow-up"))
+(define (%queued-texts entry c)
+  (let ([queue (%source-queue (cdr entry))])
+    (if queue (queue c) (values '() '()))))
 
 (define (%queue-datums entry c)
-  (let ([queue (%source-queue (cdr entry))])
-    (if queue
-        (map (lambda (p) (%queued (list (cons 'delivery (car p))) (%tag '() (%tag-text (car p))) " " (%line (cdr p))))
-             (queue c))
-        '())))
+  (let-values ([(steering follow-ups) (%queued-texts entry c)])
+    (append (map (lambda (text) (%queued '((delivery . next-step)) (%tag '() "Steer") " " (%line text))) steering)
+            (map (lambda (text) (%queued '((delivery . turn-end)) (%tag '() "Follow-up") " " (%line text))) follow-ups))))
+
+;; A block the source draws above or below the prompt folds as one in
+;; the conversation does, its fold keyed by the side it is on.
+(define (%parts-key placement) (list '%source-parts placement))
 
 (define (%parts-datums entry c placement)
   (let ([parts (if (eq? placement 'above) (%source-above (cdr entry)) (%source-below (cdr entry)))])
-    (if parts (parts c) '())))
+    (if parts
+        (parts c (lambda (part-key default) (%open? entry c (%parts-key placement) part-key default)))
+        '())))
 
 (define (%datum-key datum) (cdr (assq 'key (cadr datum))))
 
@@ -920,6 +955,23 @@
 (define (changed! c)
   (%check-conversation 'chat:changed! c)
   (%mark-dirty! c))
+
+;; The prompt keeps its text, so its draft leaves the session of the
+;; conversation replaced, as when a chat moves to another session.
+(define (replace! c new)
+  (let ([entry (%check-conversation 'chat:replace! c)])
+    (unless (eq? (car (%check-conversation 'chat:replace! new)) (car entry))
+      (assertion-violation 'chat:replace! "not a conversation of the same source" c new))
+    (let ([shown (hashtable-ref %buffers new #f)])
+      (when (and shown (buffers:live? shown))
+        (assertion-violation 'chat:replace! "already shown in a buffer" new)))
+    (let ([b (hashtable-ref %buffers c #f)] [left (hashtable-ref %draft-sessions c (%session entry c))])
+      (unless (and b (buffers:live? b))
+        (assertion-violation 'chat:replace! "not shown in a buffer" c))
+      (hashtable-set! %draft-sessions new left)
+      (%claim! new b left)
+      (set! %used (map (lambda (used) (if (eq? used c) new used)) %used))
+      (%mark-dirty! new))))
 
 (define (set-prompt! c text)
   (let ([entry (%check-conversation 'chat:set-prompt! c)])
@@ -1169,9 +1221,12 @@
 
 (define (%fold-place b block)
   (let ([item (%item-node-of b block)])
-    (if (eq? item block)
-        (cons (%attribute block 'key) 0)
-        (cons (%attribute item 'key) (%attribute block 'key)))))
+    (cond
+      [(not item)
+       (cons (%parts-key (%attribute (%enclosing-of b (document:node-start block) '(chat:%source-parts)) 'placement))
+             (%attribute block 'key))]
+      [(eq? item block) (cons (%attribute block 'key) 0)]
+      [else (cons (%attribute item 'key) (%attribute block 'key))])))
 
 (commands:define-command (toggle-block)
   "Folds or unfolds the block at point."
@@ -1188,7 +1243,9 @@
   "Folds every block when any is unfolded, else unfolds every one."
   (let* ([c (%current-conversation 'chat:toggle-all-blocks)] [entry (%entry-of c)] [b (%buffer-of entry c)]
          [kinds (%block-kind-names)]
-         [blocks (let walk ([nodes (%children (%part b 'chat:transcript))])
+         [blocks (let walk ([nodes (append (%children (%part b 'chat:transcript))
+                                           (%children (%part b 'chat:%source-parts '(placement . above)))
+                                           (%children (%part b 'chat:%source-parts '(placement . below))))])
                    (apply append
                      (map (lambda (n)
                             (append (if (memq (document:node-kind n) kinds) (list n) '())
@@ -1202,6 +1259,15 @@
       blocks)
     (%datums-changed!)
     (%rewrite! entry c b)))
+
+(commands:define-command (restart)
+  "Brings back the chat's agent after it has exited, as its source restarts it."
+  (let* ([c (%current-conversation 'chat:restart)] [entry (%entry-of c)] [restart (%source-restart (cdr entry))])
+    (unless restart
+      (error 'chat:restart (string-append (%title entry c) " cannot restart")))
+    (restart c)))
+
+(ui:define-button %restart-button restart)
 
 (commands:define-command (toggle-thinking)
   "Shows the agents' finished thinking in every chat, or folds it."
@@ -1432,8 +1498,25 @@
 (define (show-status view)
   (let* ([b (views:buffer view)] [c (and b (conversation-of b))])
     (and c
-         (let* ([s (cdr (%entry-of c))] [status (%source-status s)])
-           (if status (status c) ((%source-activity s) c))))))
+         (let*-values ([(entry) (%entry-of c)] [(s) (cdr entry)] [(status) (%source-status s)]
+                       [(steering follow-ups) (%queued-texts entry c)])
+           (let ([queued (fx+ (length steering) (length follow-ups))])
+             (apply string-append
+               (%join (filter values
+                        (append (if status (status c) (list ((%source-activity s) c)))
+                                (list (and (fx> queued 0) (string-append (number->string queued) " queued")))))
+                      " · ")))))))
+
+(define (share-text share)
+  (unless (and (real? share) (<= 0 share))
+    (assertion-violation 'chat:share-text "not a share" share))
+  (string-append (number->string (exact (round (* 100 share)))) "%"))
+
+(define (cost-text dollars)
+  (unless (and (real? dollars) (<= 0 dollars))
+    (assertion-violation 'chat:cost-text "not an amount" dollars))
+  (let* ([cents (exact (round (* 100 dollars)))] [whole (quotient cents 100)] [rest (remainder cents 100)])
+    (string-append "$" (number->string whole) "." (if (< rest 10) "0" "") (number->string rest))))
 
 (define (show-waiting view)
   (let ([waiting (%waiting-questions)])
@@ -1518,9 +1601,11 @@
 (keys:bind! answers-keymap "<printing-char>" answer-by-key)
 (keys:bind! keymap "C-c C-k" cancel)
 (keys:bind! keymap "C-c C-o" toggle-all-blocks)
+(keys:bind! keymap "C-c C-x" restart)
+(keys:bind! source-parts-keymap "TAB" toggle-block)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list send follow-up send-now cancel take-queue previous-prompt next-prompt toggle-block toggle-all-blocks
+  (list send follow-up send-now cancel take-queue previous-prompt next-prompt toggle-block toggle-all-blocks restart
         toggle-thinking visit next-message previous-message fork copy-message copy-last-reply answer
         answer-by-key cancel-question))
 

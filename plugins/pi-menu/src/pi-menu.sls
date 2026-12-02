@@ -82,7 +82,7 @@
   (transient:command "C" "Clone" pi-chat:clone)
   (transient:command "N" "Name" pi-chat:rename-session)
   (transient:command "e" "Export as HTML" pi-chat:export-html)
-  (transient:command "R" "Restart Pi" pi-chat:restart)
+  (transient:command "R" "Restart Pi" chat:restart)
   (transient:command "Q" "Stop Pi and end the chat" pi-chat:stop))
 (transient:add! menu "Context"
   (transient:command "c" "Compact" pi-chat:compact)

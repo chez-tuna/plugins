@@ -1,0 +1,16 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The entries are the agent's words, not code. */
+  .acp-chat-plan-entry {
+    font-family: var(--tuna-font-ui);
+  }
+
+  .acp-chat-plan-entry[data-status="completed"] {
+    color: var(--acp-chat-plan-completed-color, var(--tuna-text-muted));
+  }
+
+  .acp-chat-plan-entry[data-status="in-progress"] {
+    color: var(--acp-chat-plan-in-progress-color, var(--tuna-accent));
+  }
+}

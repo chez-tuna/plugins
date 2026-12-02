@@ -57,10 +57,31 @@
   (test-user:press! "M-RET")
   (check-equal? '((send . "later") (send . "wait")) (chat-test/fake-talks:talk-sent p)))
 
-(test "the status segment shows the source's status, else its activity"
+(test "the status segment joins the source's status fields, else shows its activity, and counts what is queued"
   (check-equal? "Parrot · idle" (chat:show-status (chat-test:view)))
+  (chat-test/fake-talks:queue! p '("a") '("b"))
+  (check-equal? "Parrot · idle · 2 queued" (chat:show-status (chat-test:view)))
+  (chat-test/fake-talks:queue! p '() '())
   (chat:show! e)
-  (check-equal? "idle" (chat:show-status (chat-test:view))))
+  (check-equal? "idle" (chat:show-status (chat-test:view)))
+  (chat-test/fake-talks:queue! e '() '("c"))
+  (check-equal? "idle · 1 queued" (chat:show-status (chat-test:view)))
+  (chat-test/fake-talks:queue! e '() '()))
+
+(test "a conversation its source can restart ends with a notice holding a button that restarts it; C-c C-x restarts it too"
+  (chat-test/fake-talks:exited! e #t)
+  (test-user:settle)
+  (let ([notices (test-user:elements (test-user:screen) "chat-notice")])
+    (check-equal? "Restart Echo" (test-user:element-text (car (reverse notices)))))
+  (test-user:click-element! (car (test-user:elements (test-user:screen) "ui-button")))
+  (test-user:settle)
+  (check-equal? '(1 #f ()) (list (chat-test/fake-talks:talk-restarts e) (chat-test/fake-talks:talk-exited? e)
+                                 (test-user:elements (test-user:screen) "ui-button")))
+  (test-user:press! "C-c C-x")
+  (check-equal? 2 (chat-test/fake-talks:talk-restarts e))
+  (chat:show! p)
+  (check-equal? '("Parrot cannot restart") (chat-test:press! "C-c C-x"))
+  (chat:show! e))
 
 (test "one waiting segment counts the questions of every source, in every window"
   (chat-test/fake-talks:ask! p "p1" "Proceed?" '(((label . "Go") (key . #f) (value . go))))

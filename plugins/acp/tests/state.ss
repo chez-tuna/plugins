@@ -20,6 +20,11 @@
   (check (acp:session-takes-prompts? s))
   (check (acp:session-steers? s)))
 
+(test "acp:agent-title gives an agent's title by its name"
+  (check-equal? "Fake" (acp:agent-title 'fake))
+  (check-equal? "Claude" (acp:agent-title acp:claude))
+  (check-raises assertion-violation? (acp:agent-title 'nobody)))
+
 (test "the agent's plan, usage, title and mode reach the session"
   (acp-test:turn! s "(plan (\"Read\" \"completed\") (\"Edit\" \"in_progress\")) (usage 25284 1000000 0.41) (title \"Notes\") (mode \"plan\")")
   (check-equal? '(("Read" completed) ("Edit" in-progress))
@@ -68,3 +73,11 @@
     (check-equal? 'starting (acp:session-activity starting))
     (check-equal? '(refused "Fake is starting")
       (guard (c [(acp:refused? c) (list 'refused (condition-message c))]) (acp:send-now! starting "now")))))
+
+(test "acp:session-working? holds while a turn runs"
+  (check-equal? #f (acp:session-working? s))
+  (acp:send! s "(gate \"working\")")
+  (check-equal? #t (acp:session-working? s))
+  (acp-test/fake:open-gate! "working")
+  (acp-test:idle s)
+  (check-equal? #f (acp:session-working? s)))

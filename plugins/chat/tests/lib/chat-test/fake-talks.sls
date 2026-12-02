@@ -5,7 +5,7 @@
 
 (define-record-type talk
   (fields kind directory (mutable session) (mutable items) (mutable questions) (mutable working?) (mutable sent)
-          (mutable answered) (mutable queue) (mutable above) (mutable below)))
+          (mutable answered) (mutable queue) (mutable above) (mutable below) (mutable exited?) (mutable restarts)))
 
 (define %talks '())
 
@@ -14,7 +14,7 @@
 (define (start kind directory)
   (set! %started (+ %started 1))
   (let ([t (make-talk kind directory (string-append (symbol->string kind) "-" (number->string %started)) '() '() #f '() '()
-                      '() '() '())])
+                      '(() . ()) '() '() #f 0)])
     (set! %talks (append %talks (list t)))
     (changed t)
     t))
@@ -37,8 +37,8 @@
   (talk-working?-set! t working?)
   (changed t))
 
-(define (queue! t queue)
-  (talk-queue-set! t queue)
+(define (queue! t steering follow-ups)
+  (talk-queue-set! t (cons steering follow-ups))
   (changed t))
 
 (define (move! t session)
@@ -47,4 +47,8 @@
 
 (define (end! t)
   (set! %talks (remq t %talks))
+  (changed t))
+
+(define (exited! t exited?)
+  (talk-exited?-set! t exited?)
   (changed t))
