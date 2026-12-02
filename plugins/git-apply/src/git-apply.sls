@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (diff) (diff-sections) (conflicts) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (files)
+(import (editing) (git-mode) (git) (diff) (diff-sections) (conflicts) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (files)
         (ask) (transient) (web) (haml) (options) (tables) (hooks))
 
 (options:define-option unstage-committed? #t boolean?
@@ -115,7 +115,7 @@
             (views:set-point! view 0))))))
 
 (define (%changed! view place)
-  (when place (views:set-mark! view #f))
+  (when place (editing:clear-marks! view))
   (git-mode:wait-until-current (views:buffer view))
   (when (and place (buffers:live? (views:buffer view)))
     (%go-to-place! view place)))

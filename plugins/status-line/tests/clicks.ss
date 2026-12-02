@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (layout) (layout-split) (views) (buffers) (document) (keys) (commands) (tables)
+(import (ui) (tuna) (test) (test-runner) (test-user) (web) (layout) (layout-split) (views) (buffers) (document) (keys) (commands) (tables)
         (status-line) (status-line-test))
 
 (define view status-line-test:view)
@@ -42,7 +42,7 @@
 (tables:define-table name-keys "Clicks on the name.")
 (tables:define-table menu-keys "Right clicks on a segment.")
 
-(status-line:define-segment name (show (lambda (v) (buffers:name (views:buffer v)))) (keymap name-keys))
+(ui:define-segment name (show (lambda (v) (buffers:name (views:buffer v)))) (keymap name-keys))
 
 (keys:bind! name-keys "<mouse-1>" note-click)
 (keys:bind! menu-keys "<mouse-3>" note-click)

@@ -1,5 +1,5 @@
 #!tuna
-(import (status-line) (layout) (views) (keys) (commands) (haml) (tables))
+(import (ui) (status-line) (layout) (views) (keys) (commands) (haml) (tables))
 
 (define (show-cursor-count view)
   (let ([n (length (views:cursors view))])
@@ -13,7 +13,7 @@
 
 (tables:define-table cursor-count-keys "Clicks on the cursor count.")
 
-(status-line:define-segment cursor-count
+(ui:define-segment cursor-count
   (show show-cursor-count)
   (keymap cursor-count-keys))
 

@@ -1,5 +1,5 @@
 #!tuna
-(import (projects) (shell-commands) (command-picker) (buffer-picker) (file-picker) (status-line) (replace) (search) (completion) (files)
+(import (ui) (projects) (shell-commands) (command-picker) (buffer-picker) (file-picker) (replace) (search) (completion) (files)
         (buffers) (views) (layout) (web) (commands) (keys) (options) (tables) (saved))
 
 (tables:define-table keymap "The project commands, bound to C-x p.")
@@ -206,7 +206,7 @@
                (string-append (projects:name project) "/" (substring path (string-length root) (string-length path)))
                (projects:name project))))))
 
-(status-line:define-segment project-path (show show-project-path))
+(ui:define-segment project-path (show show-project-path))
 
 (keys:bind! keys:global "C-x p" keymap)
 (keys:bind! keymap "f" find-file)

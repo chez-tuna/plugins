@@ -17,7 +17,7 @@
   "A procedure of a question and a list of choices, each a pair of a label and a value or a vector of a label, a value and an annotation, that returns the value of the choice picked, as Emacs's completing-read with a required match.")
 
 (options:define-option line-with-candidates-reader (%no-reader 'ask:line-with-candidates-reader) procedure?
-  "A procedure of a question, the candidates and a default or #f that reads a line of text, offering the candidates, and returns it, as Emacs's completing-read without a required match.")
+  "A procedure of a question, the candidates, each a string or a vector of a label and an annotation, and a default or #f that reads a line of text, offering the candidates, and returns it, as Emacs's completing-read without a required match.")
 
 (options:define-option number-reader (%no-reader 'ask:number-reader) procedure?
   "A procedure of a question that reads a number and returns it, as Emacs's read-number.")
@@ -92,13 +92,18 @@
     (assertion-violation 'ask:choice "not a list of choices: pairs of a label and a value, or vectors of a label, a value and an annotation" choices))
   ((choice-reader) question choices))
 
+(define (%candidate? c)
+  (or (string? c)
+      (and (vector? c) (fx= (vector-length c) 2) (string? (vector-ref c 0)) (string? (vector-ref c 1)))))
+
 (define line-with-candidates
   (case-lambda
     [(question candidates) (line-with-candidates question candidates #f)]
     [(question candidates default)
      (%check-question 'ask:line-with-candidates question)
-     (unless (or (procedure? candidates) (and (list? candidates) (for-all string? candidates)))
-       (assertion-violation 'ask:line-with-candidates "neither a list of strings nor a procedure" candidates))
+     (unless (or (procedure? candidates) (and (list? candidates) (for-all %candidate? candidates)))
+       (assertion-violation 'ask:line-with-candidates
+         "neither a list of candidates, strings or vectors of a label and an annotation, nor a procedure" candidates))
      (%check-default 'ask:line-with-candidates default)
      ((line-with-candidates-reader) question candidates default)]))
 

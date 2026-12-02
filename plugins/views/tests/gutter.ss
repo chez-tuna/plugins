@@ -84,6 +84,14 @@
                   (map cells-of (lines-of e)))
     (check-equal? "0.5em" (gutter-size e))))
 
+(test "views:gutter-size gives each client the width drawn for it, and raises for what is not a view or a client"
+  (drawn desktop v)
+  (drawn phone v)
+  (check-equal? '(4.5 0.5) (map (lambda (page) (views:gutter-size v (client page))) (list desktop phone)))
+  (check-equal? 0 (views:gutter-size (views:make b) (client desktop)))
+  (check-raises assertion-violation? (views:gutter-size 'v (client desktop)))
+  (check-raises assertion-violation? (views:gutter-size v 'desktop)))
+
 (test "a cell stands for where its line's first item starts: data-at and data-to both that place; each cell is its column's width"
   (let ([cells (test-user:elements (drawn desktop v) "view-gutter-cell")])
     (check-equal? (list (line-start 2) (line-start 2))
@@ -105,7 +113,8 @@
   (tables:remove! views:gutter-sources changes)
   (let ([e (drawn desktop v)])
     (check-equal? '() (test-user:elements e "view-gutter"))
-    (check-equal? #f (gutter-size e))))
+    (check-equal? #f (gutter-size e))
+    (check-equal? 0 (views:gutter-size v (client desktop)))))
 
 (define (classes-in e)
   (let walk ([e e] [acc '()])

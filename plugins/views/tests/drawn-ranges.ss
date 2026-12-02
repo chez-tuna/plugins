@@ -60,12 +60,15 @@
 (define v (views:make b))
 (name! v 'v)
 
-(test "a view no client has drawn has no range"
-  (check-equal? '(() ()) (observed-positions v)))
+(test "a view no client has drawn has no range, and its buffer is not drawn"
+  (check-equal? '(() ()) (observed-positions v))
+  (check-equal? #f (views:drawn? b)))
 
 (test "a client's first screen draws 100 lines beyond each edge, and the hook runs once, with the view and its buffer current"
   (show! desktop v)
-  (check-equal? `(((1 101)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((1 101)) ((v ,long-name #t))) (observed v))
+  (check-equal? #t (views:drawn? b))
+  (check-raises assertion-violation? (views:drawn? 'long)))
 
 (test "the page's first report sets the range to what it asks, and each report of a moved page moves it"
   (report! desktop v 1 0 #f)
@@ -200,7 +203,8 @@
     (hooks:add! views:drawn-ranges-changed look)
     (show! desktop w)
     (let ([t (told)])
-      (check-equal? `(((1 50)) () () ((w ,(buffers:name o) #t) (v ,long-name #t))) (list (ranges w) (ranges v) seen t)))
+      (check-equal? `(((1 50)) () () ((w ,(buffers:name o) #t) (v ,long-name #t))) (list (ranges w) (ranges v) seen t))
+      (check-equal? '(#f #t) (list (views:drawn? b) (views:drawn? o))))
     (hooks:remove! views:drawn-ranges-changed look)
     (show! desktop v w)
     (let ([t (told)])

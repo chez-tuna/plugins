@@ -466,7 +466,7 @@
   (let* ([view (views:current)] [mark (views:mark view)] [point (views:point view)]
          [s (%start search:literal (search:direction forward))]
          [bounds (if (and mark (not (= mark point)))
-                     (begin (views:set-mark! view #f) (cons (min mark point) (max mark point)))
+                     (begin (editing:clear-marks! view) (cons (min mark point) (max mark point)))
                      (%symbol-at view))])
     (cond
       [bounds

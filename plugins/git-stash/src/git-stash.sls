@@ -346,7 +346,7 @@
          (let ([subject (%subject (buffers:with-buffer b (git-mode:repository)) stash)])
            (string-append "S" (substring stash 1 (string-length stash)) " " subject)))))
 
-(status-line:define-segment heading (show %show-description))
+(ui:define-segment heading (show %show-description))
 
 (define (%refresh-list! b)
   (buffers:with-buffer b

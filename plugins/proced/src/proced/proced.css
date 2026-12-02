@@ -1,0 +1,56 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="proced.mark"] {
+    color: var(--proced-mark-color, var(--tuna-warning));
+    background-color: var(--proced-mark-background, revert-layer);
+    font-weight: var(--proced-mark-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--proced-mark-font-style, revert-layer);
+    font-family: var(--proced-mark-font-family, revert-layer);
+    font-size: var(--proced-mark-font-size, revert-layer);
+    text-decoration: var(--proced-mark-text-decoration, revert-layer);
+  }
+
+  [data-face="proced.tuna"] {
+    color: var(--proced-tuna-color, var(--tuna-accent));
+    background-color: var(--proced-tuna-background, revert-layer);
+    font-weight: var(--proced-tuna-font-weight, revert-layer);
+    font-style: var(--proced-tuna-font-style, revert-layer);
+    font-family: var(--proced-tuna-font-family, revert-layer);
+    font-size: var(--proced-tuna-font-size, revert-layer);
+    text-decoration: var(--proced-tuna-text-decoration, revert-layer);
+  }
+}
+
+@layer defaults {
+  /* A name is a button in a line of text, so it takes the line's font and
+     spacing and adds nothing around it. */
+  button.proced-header-name {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    white-space: pre;
+  }
+
+  .proced-sorted {
+    color: var(--proced-sorted-color, var(--tuna-text));
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .proced-bar {
+    background-image: linear-gradient(to right,
+      var(--proced-bar-color, var(--tuna-selected)) calc(var(--proced-share, 0) * 100%),
+      transparent calc(var(--proced-share, 0) * 100%));
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .proced-bar {
+      background-image: none;
+    }
+  }
+}

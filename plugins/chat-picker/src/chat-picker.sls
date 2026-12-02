@@ -1,5 +1,5 @@
 #!tuna
-(import (chat) (projects) (completion) (commands) (keys) (views) (buffers) (document) (faces) (files) (hooks) (tables))
+(import (editing) (chat) (projects) (completion) (commands) (keys) (views) (buffers) (document) (faces) (files) (hooks) (tables))
 
 (define %self (current-owner))
 
@@ -73,7 +73,7 @@
   (%check-chat 'chat-picker:add-region-to c)
   (let-values ([(b start end) (%region 'chat-picker:add-region-to)])
     (chat:add-to-prompt! c (chat:region-text c b start end))
-    (views:set-mark! (views:current) #f)
+    (editing:clear-marks! (views:current))
     (chat:show! c)))
 
 (define (%word-start doc from point)

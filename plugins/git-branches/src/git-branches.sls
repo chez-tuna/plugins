@@ -1045,7 +1045,7 @@
       (layout:select! v)
       (%show! (car file) menu #f))))
 
-(status-line:define-segment segment (show show-segment) (keymap segment-keys))
+(ui:define-segment segment (show show-segment) (keymap segment-keys))
 
 (define (%when-configurable entries)
   (let ([s (%settings)])

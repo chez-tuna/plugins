@@ -40,6 +40,26 @@
     (test-user:press! "RET")
     (check-equal? "caddr" (minibuffer-test/reading:result r))))
 
+(test "an annotated candidate of ask:line-with-candidates shows its annotation in the shadow face and answers its label; any input still answers"
+  (let ([r (minibuffer-test/reading:start!
+             (lambda () (ask:line-with-candidates "Signal: " (list (vector "HUP" "1. Hangup") "INT" (vector "TERM" "15. Termination")) "TERM")))])
+    (let ([s (completion-test/sessions:session)])
+      (check-equal? '("TERM" "HUP" "INT") (completion-test/sessions:texts s))
+      (check-equal? (list (list (cons faces:shadow "15. Termination")) (list (cons faces:shadow "1. Hangup")) '())
+        (map (lambda (m) (completion:annotation s m)) (completion-test/sessions:matches s))))
+    (test-user:type! "HU")
+    (test-user:press! "RET")
+    (check-equal? "HUP" (minibuffer-test/reading:result r)))
+  (let ([r (minibuffer-test/reading:start!
+             (lambda () (ask:line-with-candidates "Signal: " (list (vector "HUP" "1. Hangup") (vector "TERM" "15. Termination")) "TERM")))])
+    (test-user:type! "9")
+    (test-user:press! "RET")
+    (check-equal? "9" (minibuffer-test/reading:result r)))
+  (let ([r (minibuffer-test/reading:start!
+             (lambda () (ask:line-with-candidates "Signal: " (list (vector "HUP" "1. Hangup") (vector "TERM" "15. Termination")) "TERM")))])
+    (test-user:press! "RET")
+    (check-equal? "TERM" (minibuffer-test/reading:result r))))
+
 (test "ask:line-with-candidates' default answers an empty input"
   (let ([r (minibuffer-test/reading:start! (lambda () (ask:line-with-candidates "Identifier: " (list "car" "cdr") "cdr")))])
     (test-user:press! "RET")

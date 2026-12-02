@@ -88,6 +88,7 @@
 (use-plugin terminal)
 (use-plugin project-commands)
 (use-plugin server)
+(use-plugin proced)
 
 ;;; Programming
 (use-plugin prog)

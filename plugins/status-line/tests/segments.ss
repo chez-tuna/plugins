@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (layout) (views) (buffers) (document) (options) (tables) (modes)
+(import (ui) (tuna) (test) (test-runner) (test-user) (layout) (views) (buffers) (document) (options) (tables) (modes)
         (status-line) (status-line-test lighters) (status-line-test cards) (status-line-test))
 
 (define view status-line-test:view)
@@ -52,6 +52,15 @@
     (buffers:set-modified! b #f)
     (check-equal? "" (text status-line:modified))))
 
+(test "a buffer's own modes:mode-name shows in place of its major mode's lighter, and unset, the lighter again"
+  (let ([b (show! "one\n")])
+    (modes:set-major-mode status-line-test/lighters:script b)
+    (buffers:with-buffer b (options:set-local! modes:mode-name "Script: by name"))
+    (check-equal? "Script: by name" (text status-line:major-mode))
+    (buffers:with-buffer b (options:unset-local! modes:mode-name))
+    (check-equal? "Script" (text status-line:major-mode))
+    (check-raises assertion-violation? (buffers:with-buffer b (options:set-local! modes:mode-name 'script)))))
+
 (test "a read-only buffer shows %, and %* when it is modified too, as Emacs's mode line does"
   (let ([b (show! "one\n")])
     (buffers:set-read-only! b #t)
@@ -62,8 +71,8 @@
     (check-equal? "*" (text status-line:modified))))
 
 (test "segments show the left side's, then the right side's, each in order; equal numbers keep the order first placed"
-  (status-line:define-segment seg-a (show (lambda (view) "a")))
-  (status-line:define-segment seg-b (show (lambda (view) "b")))
+  (ui:define-segment seg-a (show (lambda (view) "a")))
+  (ui:define-segment seg-b (show (lambda (view) "b")))
   (tables:set! status-line:segments seg-b (status-line:left 20))
   (tables:set! status-line:segments seg-a (status-line:left 20))
   (check-equal? (map symbol->string
@@ -79,7 +88,7 @@
   (tables:remove! status-line:segments seg-b))
 
 (test "a value that is not a place goes to report once and its segment is not shown; a key that is not a segment is left out"
-  (status-line:define-segment seg-a (show (lambda (view) "a")))
+  (ui:define-segment seg-a (show (lambda (view) "a")))
   (let ([reported (test-runner:reports-during
                     (lambda ()
                       (tables:set! status-line:segments seg-a 'left)
@@ -99,8 +108,8 @@
 
 (define (show-number view) 42)
 
-(status-line:define-segment flaky (show show-flaky))
-(status-line:define-segment number (show show-number))
+(ui:define-segment flaky (show show-flaky))
+(ui:define-segment number (show show-number))
 
 (test "a show procedure that raises, or returns what is not HTML, a string or #f, goes to report once for its window, and the segment shows nothing until it shows again"
   (let ([reported (test-runner:reports-during
@@ -122,7 +131,7 @@
   (tables:remove! status-line:segments number))
 
 (test "a show procedure runs inside views:with-view of the window's view, with its buffer current, and the plugin's own can be advised"
-  (status-line:define-segment current
+  (ui:define-segment current
     (show (lambda (v) (format "~a ~a" (eq? (views:current) v) (eq? (buffers:current) (views:buffer v))))))
   (tables:set! status-line:segments current (status-line:left 50))
   (check-equal? "#t #t" (text current))
@@ -131,15 +140,6 @@
     (advice-add! status-line:show-buffer-name shout)
     (check-equal? (string-upcase (buffers:name (views:buffer (view)))) (text status-line:buffer-name))
     (advice-remove! status-line:show-buffer-name shout)))
-
-(test "define-segment checks its clauses where it is written, and its show procedure and keymap when it runs"
-  (check-equal? '("a show clause is required" "clause given twice" "invalid clause")
-    (map (lambda (name)
-           (guard (c [(syntax-violation? c) (condition-message c)])
-             (load-module! (list 'status-line-test name))))
-         '(no-show show-twice unknown-clause)))
-  (check-raises (status-line-test:raised? 'status-line:define-segment "not a procedure") (load-module! '(status-line-test show-number)))
-  (check-raises (status-line-test:raised? 'status-line:define-segment "not a keymap or #f") (load-module! '(status-line-test keymap-symbol))))
 
 (test "the places check their numbers, and place? tells a place"
   (check-raises (status-line-test:raised? 'status-line:left "not a real number") (status-line:left 'far))

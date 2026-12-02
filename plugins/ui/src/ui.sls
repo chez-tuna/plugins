@@ -1391,6 +1391,121 @@
         (select-row! (%showcase-list b 'short) v 0)
         (views:scroll-to! v 0 (views:align top))))))
 
+;; A segment is a name, as a mode is, so it stays the same key of the
+;; tables that place it when its definition is evaluated again.
+(tables:define-table %segment-shows)
+
+(tables:define-table %segment-keymaps)
+
+(define (%segment-name owner id)
+  (if (member owner '((init) (repl)))
+      id
+      (string->symbol (format "~{~a~^/~}:~a" owner id))))
+
+(define (%define-segment! id show keymap)
+  (unless (procedure? show)
+    (assertion-violation 'ui:define-segment "not a procedure" show))
+  (unless (or (not keymap) (tables:table? keymap))
+    (assertion-violation 'ui:define-segment "not a keymap or #f" keymap))
+  (let ([name (%segment-name (current-owner) id)])
+    (tables:set! %segment-shows name show)
+    (if keymap (tables:set! %segment-keymaps name keymap) (tables:remove! %segment-keymaps name))
+    name))
+
+(define-syntax define-segment
+  (lambda (x)
+    (define (invalid c) (syntax-violation 'ui:define-segment "invalid clause" x c))
+    (syntax-case x ()
+      [(_ id clause ...)
+       (identifier? #'id)
+       (let loop ([clauses #'(clause ...)] [seen '()] [show #f] [keymap #'#f])
+         (if (null? clauses)
+             (begin
+               (unless show
+                 (syntax-violation 'ui:define-segment "a show clause is required" x))
+               #`(define-public id (%define-segment! 'id #,show #,keymap)))
+             (let* ([c (car clauses)]
+                    [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
+               (when (memq name seen)
+                 (syntax-violation 'ui:define-segment "clause given twice" x c))
+               (let ([e (syntax-case c () [(_ e) #'e] [_ (invalid c)])])
+                 (case name
+                   [(show) (loop (cdr clauses) (cons name seen) e keymap)]
+                   [(keymap) (loop (cdr clauses) (cons name seen) show e)]
+                   [else (invalid c)])))))]
+      [_ (syntax-violation 'ui:define-segment "expected (ui:define-segment id clause ...)" x)])))
+
+(define (segment? v) (and (symbol? v) (tables:ref %segment-shows v #f) #t))
+
+(define (%check-segment who segment)
+  (unless (segment? segment)
+    (assertion-violation who "not a segment" segment)))
+
+(define (segment-keymap segment)
+  (%check-segment 'ui:segment-keymap segment)
+  (tables:ref %segment-keymaps segment #f))
+
+(define (segment-element segment class content)
+  (%check-segment 'ui:segment-element segment)
+  (unless (string? class)
+    (assertion-violation 'ui:segment-element "not a string" class))
+  (let ([keymap (tables:ref %segment-keymaps segment #f)] [content (or content '())])
+    (if keymap
+        (haml (:button ([class class] [type "button"] [tabindex "-1"] [data-segment (symbol->string segment)]
+                        [data-keymap (views:keymap-mark keymap)])
+                content))
+        (haml (:span ([class class] [data-segment (symbol->string segment)]) content)))))
+
+;; A show procedure that raises is reported once for its view, until it
+;; shows again without raising, rather than at every draw.
+(define %failing (make-weak-eq-hashtable))
+
+(define (%segment-failed! name view c)
+  (let ([names (eq-hashtable-ref %failing view '())])
+    (unless (memq name names)
+      (eq-hashtable-set! %failing view (cons name names))
+      (report c)))
+  #f)
+
+(define (segment-content segment view)
+  (%check-segment 'ui:segment-content segment)
+  (unless (views:view? view)
+    (assertion-violation 'ui:segment-content "not a view" view))
+  (guard (c [(not (cancelled? c)) (%segment-failed! segment view c)])
+    (let ([r (views:with-view view ((tables:ref %segment-shows segment #f) view))])
+      (cond
+        [(or (not r) (string? r) (html? r))
+         (let ([names (eq-hashtable-ref %failing view '())])
+           (when (memq segment names)
+             (eq-hashtable-set! %failing view (remq segment names))))
+         r]
+        [else
+         (%segment-failed! segment view
+           (condition (make-assertion-violation) (make-who-condition segment)
+             (make-message-condition "a show procedure returned what is not HTML, a string or #f")
+             (make-irritants-condition (cons r '()))))]))))
+
+;; Only the entries misplaced now are kept, so each is reported once
+;; while it stays and the record does not grow.
+(define %misplaced (make-weak-eq-hashtable))
+
+(define (placed-segments table place?)
+  (unless (tables:table? table)
+    (assertion-violation 'ui:placed-segments "not a table" table))
+  (unless (procedure? place?)
+    (assertion-violation 'ui:placed-segments "not a procedure" place?))
+  (let-values ([(placed bad) (partition (lambda (e) (place? (cdr e)))
+                                        (filter (lambda (e) (segment? (car e))) (tables:entries table)))])
+    (let ([before (eq-hashtable-ref %misplaced table '())])
+      (for-each
+        (lambda (e)
+          (unless (exists (lambda (m) (and (eq? (car m) (car e)) (eqv? (cdr m) (cdr e)))) before)
+            (report (condition (make-assertion-violation) (make-who-condition (tables:name table))
+                      (make-message-condition "not a place") (make-irritants-condition (cons (cdr e) '()))))))
+        bad)
+      (eq-hashtable-set! %misplaced table bad))
+    placed))
+
 (keys:bind! section-keymap "n" section-forward)
 (keys:bind! section-keymap "p" section-backward)
 (keys:bind! section-keymap "^" section-up)

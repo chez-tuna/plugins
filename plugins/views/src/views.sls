@@ -123,7 +123,7 @@
    rows-shown-in shown-ranges-in hscroll-column-of hscroll-line-of set-hscroll-in! move-to-row! row-start-in
    face-attributes title-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
-   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of
+   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size
    scroller-record? scroller-record-id scroller-record-dropped? make-new-scroller! set-scroller-place!
    scroller-client scroller-record-clients scroller-state-number scroller-state-reported scroller-state-in-view
    scroller-state-whole
@@ -186,11 +186,11 @@
     (sealed #t)
     (fields (mutable number) (mutable placement) (mutable facts) (mutable measured)
             (mutable from) (mutable to) (mutable reported) (mutable drawn-batch) (mutable wanted) (mutable sized)
-            (mutable range-buffer))
+            (mutable range-buffer) (mutable gutter-size))
     (protocol
       (lambda (new)
         (lambda ()
-          (new 0 #f #f #f #f #f 0 -1 initial-wanted #f #f)))))
+          (new 0 #f #f #f #f #f 0 -1 initial-wanted #f #f 0)))))
 
   (define-record-type facts
     (sealed #t)
@@ -472,6 +472,10 @@
               (cons (cons (spot-position (client-view-from s)) (spot-position (client-view-to s))) acc)
               acc))
         '() (vector->list (hashtable-values (view-record-clients v))))))
+
+  (define (drawn-gutter-size v c)
+    (let ([cs (hashtable-ref (view-record-clients v) c #f)])
+      (if cs (client-view-gutter-size cs) 0)))
 
   (define changed-ranges '())
   (define ranges-task-posted? #f)
@@ -3240,6 +3244,7 @@
                   (parameterize ([current-context ctx] [in-line? #f] [drawing (cons v (drawing))])
                     (let ([cs (view-client v client)])
                       (client-view-drawn-batch-set! cs batches)
+                      (client-view-gutter-size-set! cs (let ([g (context-gutter ctx)]) (if g (gutter-size g) 0)))
                       (when (and client (not (client-view-range-buffer cs)))
                         (client-view-range-buffer-set! cs b)
                         (ranges-changed! v b))
@@ -3935,9 +3940,10 @@
           [column (field-or-false item "column")] [row (field-or-false item "row")]
           [keymaps (marked-keymaps (field-or-false item "keymaps"))]
           [part (let ([part (field-or-false item "part")])
-                  (and (string? part)
-                       (let ([part (string->symbol part)])
-                         (and (enum-set-member? part (enum-set-universe (%bar-parts))) part))))])
+                  (or (and (string? part)
+                           (let ([part (string->symbol part)])
+                             (and (enum-set-member? part (enum-set-universe (%bar-parts))) part)))
+                      (field-or-false item "element-part")))])
       (define (cell n) (and (fixnum? n) (fx>= n 0) n))
       (if (and (real? x) (real? y))
           (make-posn-record id p node keymaps x y (cell column) (cell row) part)
@@ -4272,6 +4278,18 @@
 (define (drawn-ranges view)
   (check-view 'views:drawn-ranges view)
   (drawn-ranges-of view))
+
+(define (drawn? buffer)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'views:drawn? "not a buffer" buffer))
+  (check-main-thread 'views:drawn?)
+  (exists (lambda (v) (pair? (drawn-ranges-of v))) (views-showing buffer)))
+
+(define (gutter-size view client)
+  (check-view 'views:gutter-size view)
+  (unless (web:client? client)
+    (assertion-violation 'views:gutter-size "not a client" client))
+  (drawn-gutter-size view client))
 
 (define (hscroll view client)
   (check-view 'views:hscroll view)

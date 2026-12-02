@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (web) (haml) (options) (tables))
+(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (ui) (web) (haml) (options) (tables))
 
 (options:define-option visible #t boolean? "Whether a view has a status line.")
 
@@ -8,12 +8,8 @@
 
 (tables:define-table keymap "The keymap of the status line, searched after its segments' keymaps.")
 
-(tables:define-table %shows)
-
-(tables:define-table %keymaps)
-
 (module %internals
-  (check-main-thread check-view make-place place-record? placed-segments segment-html exported-name)
+  (check-main-thread check-view make-place place-record? placed-segments segment-html)
 
   (define main-thread (get-thread-id))
 
@@ -30,59 +26,8 @@
     (sealed #t)
     (fields side n))
 
-  (define (exported-name owner id)
-    (if (member owner '((init) (repl)))
-        id
-        (string->symbol (format "~{~a~^/~}:~a" owner id))))
-
-  ;; A show procedure that raises is reported once for its window, until
-  ;; it shows again without raising, rather than at every draw.
-  (define failing (make-weak-eq-hashtable))
-
-  (define (show-failed! name window c)
-    (let ([names (eq-hashtable-ref failing window '())])
-      (unless (memq name names)
-        (eq-hashtable-set! failing window (cons name names))
-        (report c)))
-    #f)
-
-  (define (shown-html name show window)
-    (guard (c [(not (cancelled? c)) (show-failed! name window c)])
-      (let ([r (views:with-view window (show window))])
-        (cond
-          [(or (not r) (string? r) (html? r))
-           (let ([names (eq-hashtable-ref failing window '())])
-             (when (memq name names)
-               (eq-hashtable-set! failing window (remq name names))))
-           r]
-          [else
-           (show-failed! name window
-             (condition (make-assertion-violation) (make-who-condition name)
-               (make-message-condition "a show procedure returned what is not HTML, a string or #f")
-               (make-irritants-condition (list r))))]))))
-
-  ;; A segment's place may be set before its show procedure is.
   (define (segment-html name window)
-    (let ([content (let ([show (tables:ref %shows name #f)]) (or (and show (shown-html name show window)) (list)))]
-          [keymap (tables:ref %keymaps name #f)])
-      (if keymap
-          (haml (:button.status-line-segment ([type "button"] [tabindex "-1"] [data-segment (symbol->string name)]
-                                              [data-keymap (views:keymap-mark keymap)])
-                  content))
-          (haml (:span.status-line-segment ([data-segment (symbol->string name)]) content)))))
-
-  ;; Only the entries misplaced now are kept, so each is reported once
-  ;; while it stays and the list does not grow.
-  (define misplaced '())
-
-  (define (report-misplaced! entries)
-    (for-each
-      (lambda (e)
-        (unless (exists (lambda (m) (and (eq? (car m) (car e)) (eq? (cdr m) (cdr e)))) misplaced)
-          (report (condition (make-assertion-violation) (make-who-condition 'status-line:segments)
-                    (make-message-condition "not a place") (make-irritants-condition (list (cdr e)))))))
-      entries)
-    (set! misplaced entries))
+    (ui:segment-element name "status-line-segment" (ui:segment-content name window)))
 
   ;; Equal numbers keep the order of tables:entries, the order first
   ;; placed, since list-sort is stable.
@@ -92,45 +37,10 @@
                  (filter (lambda (e) (eq? (place-side (cdr e)) side)) entries))))
 
   (define (placed-segments)
-    (let-values ([(entries bad) (partition (lambda (e) (place-record? (cdr e)))
-                                           (filter (lambda (e) (tables:ref %shows (car e) #f)) (tables:entries segments)))])
-      (report-misplaced! bad)
+    (let ([entries (ui:placed-segments segments place-record?)])
       (values (placed 'left entries) (placed 'right entries)))))
 
 (import %internals)
-
-(define (%define-segment! id show keymap)
-  (unless (procedure? show)
-    (assertion-violation 'status-line:define-segment "not a procedure" show))
-  (unless (or (not keymap) (tables:table? keymap))
-    (assertion-violation 'status-line:define-segment "not a keymap or #f" keymap))
-  (let ([name (exported-name (current-owner) id)])
-    (tables:set! %shows name show)
-    (if keymap (tables:set! %keymaps name keymap) (tables:remove! %keymaps name))
-    name))
-
-(define-syntax define-segment
-  (lambda (x)
-    (define (invalid c) (syntax-violation 'status-line:define-segment "invalid clause" x c))
-    (syntax-case x ()
-      [(_ id clause ...)
-       (identifier? #'id)
-       (let loop ([clauses #'(clause ...)] [seen '()] [show #f] [keymap #'#f])
-         (if (null? clauses)
-             (begin
-               (unless show
-                 (syntax-violation 'status-line:define-segment "a show clause is required" x))
-               #`(define-public id (%define-segment! 'id #,show #,keymap)))
-             (let* ([c (car clauses)]
-                    [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
-               (when (memq name seen)
-                 (syntax-violation 'status-line:define-segment "clause given twice" x c))
-               (let ([e (syntax-case c () [(_ e) #'e] [_ (invalid c)])])
-                 (case name
-                   [(show) (loop (cdr clauses) (cons name seen) e keymap)]
-                   [(keymap) (loop (cdr clauses) (cons name seen) show e)]
-                   [else (invalid c)])))))]
-      [_ (syntax-violation 'status-line:define-segment "expected (status-line:define-segment id clause ...)" x)])))
 
 (define (left n)
   (unless (real? n)
@@ -261,7 +171,7 @@
 (define (show-major-mode view)
   (check-view 'status-line:show-major-mode view)
   (let ([b (views:buffer view)])
-    (and b (modes:lighter (modes:major-mode b)))))
+    (and b (or (views:with-view view (modes:mode-name)) (modes:lighter (modes:major-mode b))))))
 
 (define (show-minor-modes view)
   (check-view 'status-line:show-minor-modes view)
@@ -269,13 +179,13 @@
     (and (pair? lighters)
          (fold-left (lambda (acc s) (string-append acc " " s)) (car lighters) (cdr lighters)))))
 
-(define-segment modified (show show-modified))
-(define-segment buffer-name (show show-buffer-name))
-(define-segment position (show show-position))
-(define-segment percent-position (show show-percent-position))
-(define-segment region-size (show show-region-size))
-(define-segment major-mode (show show-major-mode))
-(define-segment minor-modes (show show-minor-modes))
+(ui:define-segment modified (show show-modified))
+(ui:define-segment buffer-name (show show-buffer-name))
+(ui:define-segment position (show show-position))
+(ui:define-segment percent-position (show show-percent-position))
+(ui:define-segment region-size (show show-region-size))
+(ui:define-segment major-mode (show show-major-mode))
+(ui:define-segment minor-modes (show show-minor-modes))
 
 (define (%add-status-line draw-view-atom node view client)
   (let ([content (draw-view-atom node view client)])

@@ -2478,6 +2478,24 @@
     (unless (views:replace-buffer! v)
       (error who "no other buffer to show"))))
 
+(define (show-while buffer thunk)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'layout:show-while "not a buffer" buffer))
+  (unless (procedure? thunk)
+    (assertion-violation 'layout:show-while "not a procedure" thunk))
+  (let* ([t (current-task)] [selected (selected-view)] [view (display-buffer buffer)])
+    ;; A stop reaches no handler, so the display goes in a winder; the
+    ;; winder also runs at each pause of the thunk, where it must stay.
+    (dynamic-wind
+      void
+      thunk
+      (lambda ()
+        (unless (and t (memq (task-state t) '(paused woken)))
+          (when (and (memq view (views)) (eq? (views:buffer view) buffer))
+            (select! view)
+            (quit-view)
+            (when (memq selected (views)) (select! selected))))))))
+
 (commands:define-command (quit-view)
   "Moves the selected view's buffer to the back of buffers:all. Deletes the view's part if layout:display-buffer made it for the buffer the view shows and the view has no other buffer to show, or the view's region is dedicated; otherwise shows the view's previous buffer where the view left it, or deletes the part when there is none. When the display of that buffer changed the zoom and the zoom is still the one it left, brings back the zoom there was before."
   (let* ([v (selected-view)] [id (views:id v)] [ix (index-of-id id)] [a (index-atom ix id)]

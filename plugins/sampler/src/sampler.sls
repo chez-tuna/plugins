@@ -165,6 +165,10 @@
     (%source-failure-set! source #f)
     (%refresh! source)))
 
+(define (reading? source)
+  (%check-source 'sampler:reading? source)
+  (%source-reading? source))
+
 (define (last-time source)
   (%check-source 'sampler:last-time source)
   (%source-last-time source))

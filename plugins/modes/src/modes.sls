@@ -13,6 +13,9 @@
 (tables:define-table lighters
   "Maps a mode to its lighter, the short name a status line shows for it.")
 
+(options:define-option mode-name #f (lambda (v) (or (not v) (string? v)))
+  "The name a buffer gives its major mode, which a status line shows in place of the mode's lighter, as Emacs's buffer-local mode-name; #f for the lighter. Set locally.")
+
 (tables:define-table minor-modes
   "Maps each minor mode, a procedure of no arguments that returns true where the mode is on, to its depth, a real number.")
 

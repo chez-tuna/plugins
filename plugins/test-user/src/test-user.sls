@@ -247,6 +247,9 @@
                   (if mark (cons (string->number (car (%words mark))) marks) marks)))
               '() chain))
 
+(define (%named-part chain)
+  (exists (lambda (e) (%attribute e "data-part")) chain))
+
 (define (%view-element who client view)
   (let ([id (number->string (views:id view))])
     (or (find (lambda (e) (equal? id (%attribute e "data-view")))
@@ -294,12 +297,12 @@
                                 (not (member "segment" (%words (or (%attribute e "class") ""))))))
                          own)])
         (cond
-          [token (values view-element (list (cons "token" (%number token "data-at"))) (%keymaps own))]
+          [token (values view-element (list (cons "token" (%number token "data-at"))) (%keymaps own) (%named-part own))]
           [(and (not (exists (lambda (e) (or (%attribute e "data-at") (%attribute e "data-line"))) own))
                 (null? (%own-elements view-element
                          (lambda (e)
                            (and (%attribute e "data-line") (member "line" (%words (or (%attribute e "class") ""))))))))
-           (values view-element '() (%keymaps own))]
+           (values view-element '() (%keymaps own) (%named-part own))]
           [else (assertion-violation who "an element that stands for no tokens" element)])))))
 
 (define (%modifier-names event)
@@ -332,10 +335,10 @@
         (assertion-violation who "not a mouse key a page sends" key))
       fields)))
 
-(define (%press-fields button-fields keymaps)
-  (if (null? keymaps)
-      button-fields
-      (append button-fields (list (cons "keymaps" (list->vector keymaps))))))
+(define (%press-fields button-fields keymaps named)
+  (append button-fields
+          (if (null? keymaps) '() (list (cons "keymaps" (list->vector keymaps))))
+          (if named (list (cons "element-part" named)) '())))
 
 (define (%mouse-item view-element action place fields)
   (append (list (cons "type" "mouse") (cons "action" action) (cons "view" (%number view-element "data-view"))
@@ -345,12 +348,12 @@
 
 ;; A page keeps a press until its release: the view, whose element each
 ;; later item reads again from the newest screen, as the page reads the
-;; element's version when it sends; the button's fields and the keymaps
-;; under the press, which the release repeats; and whether the pointer
-;; moved, which makes the release a drag.
+;; element's version when it sends; the button's fields, the keymaps
+;; and the part named under the press, which the release repeats; and
+;; whether the pointer moved, which makes the release a drag.
 (define-record-type %held
   (sealed #t)
-  (fields view view-id button-fields keymaps (mutable moved?)))
+  (fields view view-id button-fields keymaps named (mutable moved?)))
 
 (define (%held-of who client)
   (or (%page-held (%page-of who client))
@@ -362,13 +365,13 @@
               (%elements-where (%sxml who client) (lambda (e) (%attribute e "data-view"))))
         (assertion-violation who "the pressed view is not on the client's last screen" (%held-view-id held)))))
 
-(define (%post-press! who client view view-element place button-fields keymaps pointer)
+(define (%post-press! who client view view-element place button-fields keymaps named pointer)
   (let ([page (%page-of who client)])
     (when (%page-held page)
       (assertion-violation who "a button is already held" client))
-    (%page-held-set! page (make-%held view (%number view-element "data-view") button-fields keymaps #f))
+    (%page-held-set! page (make-%held view (%number view-element "data-view") button-fields keymaps named #f))
     (web:post-input! client
-      (%mouse-item view-element "down" place (append (%press-fields button-fields keymaps) pointer)))))
+      (%mouse-item view-element "down" place (append (%press-fields button-fields keymaps named) pointer)))))
 
 ;; A move carries a report number, as the page's does, which the view's
 ;; next screen gives back.
@@ -378,14 +381,16 @@
     (%page-reports-set! page (fx+ (%page-reports page) 1))
     (web:post-input! client
       (%mouse-item (%held-view-element who client held) "move" place
-                   (append (list (cons "modifiers" (vector)) (cons "report" (%page-reports page))) pointer)))))
+                   (append (list (cons "modifiers" (vector)) (cons "report" (%page-reports page)))
+                           (if (%held-named held) (list (cons "element-part" (%held-named held))) '())
+                           pointer)))))
 
 (define (%post-release! who client place pointer)
   (let* ([page (%page-of who client)] [held (%held-of who client)] [view-element (%held-view-element who client held)])
     (%page-held-set! page #f)
     (web:post-input! client
       (%mouse-item view-element (if (%held-moved? held) "drag" "click") place
-                   (append (%press-fields (%held-button-fields held) (%held-keymaps held)) pointer)))))
+                   (append (%press-fields (%held-button-fields held) (%held-keymaps held) (%held-named held)) pointer)))))
 
 (define (%held-text-ancestry who client position)
   (let ([view (%held-view (%held-of who client))])
@@ -400,7 +405,7 @@
     [(client view position key)
      (let ([ancestry (%text-ancestry 'test-user:click! client view position)])
        (%post-press! 'test-user:click! client view (car (last-pair ancestry)) (%text-place position)
-                     (%button-fields 'test-user:click! key 'click) (%keymaps ancestry) '())
+                     (%button-fields 'test-user:click! key 'click) (%keymaps ancestry) (%named-part ancestry) '())
        (%post-release! 'test-user:click! client (%text-place position) '())
        (settle))]))
 
@@ -409,9 +414,9 @@
     [(element) (click-element! %first element "<mouse-1>")]
     [(element key) (click-element! %first element key)]
     [(client element key)
-     (let-values ([(view-element place keymaps) (%element-press 'test-user:click-element! client element)])
+     (let-values ([(view-element place keymaps named) (%element-press 'test-user:click-element! client element)])
        (%post-press! 'test-user:click-element! client #f view-element place
-                     (%button-fields 'test-user:click-element! key 'click) keymaps '())
+                     (%button-fields 'test-user:click-element! key 'click) keymaps named '())
        (%post-release! 'test-user:click-element! client place '())
        (settle))]))
 
@@ -423,7 +428,7 @@
      (let ([ancestry (%text-ancestry 'test-user:drag! client view from)]
            [fields (%button-fields 'test-user:drag! key 'drag)])
        (%text-ancestry 'test-user:drag! client view to)
-       (%post-press! 'test-user:drag! client view (car (last-pair ancestry)) (%text-place from) fields (%keymaps ancestry) '())
+       (%post-press! 'test-user:drag! client view (car (last-pair ancestry)) (%text-place from) fields (%keymaps ancestry) (%named-part ancestry) '())
        (%post-move! 'test-user:drag! client (%text-place to) '())
        (%post-release! 'test-user:drag! client (%text-place to) '())
        (settle))]))
@@ -435,7 +440,7 @@
     [(client view position key)
      (let ([ancestry (%text-ancestry 'test-user:press-button! client view position)])
        (%post-press! 'test-user:press-button! client view (car (last-pair ancestry)) (%text-place position)
-                     (%button-fields 'test-user:press-button! key 'down) (%keymaps ancestry) '())
+                     (%button-fields 'test-user:press-button! key 'down) (%keymaps ancestry) (%named-part ancestry) '())
        (settle))]))
 
 (define move-pointer!
@@ -471,9 +476,9 @@
     [(element column row key) (click-cell! %first element column row key)]
     [(client element column row key)
      (%check-cell 'test-user:click-cell! column row)
-     (let-values ([(view-element place keymaps) (%element-press 'test-user:click-cell! client element)])
+     (let-values ([(view-element place keymaps named) (%element-press 'test-user:click-cell! client element)])
        (%post-press! 'test-user:click-cell! client #f view-element place
-                     (%button-fields 'test-user:click-cell! key 'click) keymaps (%cell-fields column row))
+                     (%button-fields 'test-user:click-cell! key 'click) keymaps named (%cell-fields column row))
        (%post-release! 'test-user:click-cell! client place (%cell-fields column row))
        (settle))]))
 
@@ -486,9 +491,9 @@
     [(client element from-column from-row to-column to-row key)
      (%check-cell 'test-user:drag-cells! from-column from-row)
      (%check-cell 'test-user:drag-cells! to-column to-row)
-     (let-values ([(view-element place keymaps) (%element-press 'test-user:drag-cells! client element)])
+     (let-values ([(view-element place keymaps named) (%element-press 'test-user:drag-cells! client element)])
        (%post-press! 'test-user:drag-cells! client #f view-element place
-                     (%button-fields 'test-user:drag-cells! key 'drag) keymaps (%cell-fields from-column from-row))
+                     (%button-fields 'test-user:drag-cells! key 'drag) keymaps named (%cell-fields from-column from-row))
        (%post-move! 'test-user:drag-cells! client place (%cell-fields to-column to-row))
        (%post-release! 'test-user:drag-cells! client place (%cell-fields to-column to-row))
        (settle))]))
@@ -517,9 +522,9 @@
        (let ([chain (and (%element? element) (%ancestry (%sxml 'test-user:wheel! client) element))])
          (unless (and chain (exists (lambda (e) (%attribute e "data-wheel")) (or (%out-to-view chain) '())))
            (assertion-violation 'test-user:wheel! "an element in none that takes the wheel" element)))
-       (let-values ([(view-element place keymaps) (%element-press 'test-user:wheel! client element)])
+       (let-values ([(view-element place keymaps named) (%element-press 'test-user:wheel! client element)])
          (web:post-input! client
-           (%mouse-item view-element "wheel" place (append fields (%press-fields '() keymaps) (%cell-fields column row))))
+           (%mouse-item view-element "wheel" place (append fields (%press-fields '() keymaps #f) (%cell-fields column row))))
          (settle)))]))
 
 (define take-page-calls!

@@ -1,0 +1,44 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The line's text starts where the view's text does: after the side
+     padding layout sets on the part and the gutter views drew for this
+     page, in the view's own font and size, so names stand over their
+     columns. */
+  .header-line {
+    flex: none;
+    overflow: clip;
+    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0em));
+    padding-inline-end: var(--views-padding-inline, 0px);
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    background-color: var(--header-line-background, var(--tuna-surface));
+    color: var(--header-line-text, var(--tuna-text-muted));
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-code);
+    line-height: var(--tuna-line-height-code);
+    white-space: pre;
+    cursor: default;
+  }
+
+  /* A style attribute carries only the plugin's own property, and the
+     font-size tokens design-tokens declares again on a scaled element
+     read the scale as --tuna-text-scale. */
+  .header-line[data-text-scale] {
+    --tuna-text-scale: var(--header-line-text-scale, 1);
+  }
+
+  .header-line-content {
+    display: flex;
+    gap: 1ch;
+    inline-size: max-content;
+  }
+
+  button.header-line-segment {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+}

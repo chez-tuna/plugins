@@ -109,6 +109,25 @@
     (call-as-owner viewer (lambda () (sampler:unwant counter))))
   (check-raises assertion-violation? (sampler:read-now! counter)))
 
+(test "reading? is true from the ask until the reading arrives, so a read-now! meanwhile is told to start no reading of its own"
+  (reset!)
+  (set! delay 0.5)
+  (let ([viewer (with-owner '(viewer during) (lambda () (sampler:want counter 3600)))])
+    (check (sampler:reading? counter))
+    (wait-for-readings 1)
+    (check (not (sampler:reading? counter)))
+    (sampler:read-now! counter)
+    (check (sampler:reading? counter))
+    (sampler:read-now! counter)
+    (wait-for-readings 2)
+    (check (not (sampler:reading? counter)))
+    (timers:sleep 0.8)
+    (check-equal? 2 (length readings))
+    (call-as-owner viewer (lambda () (sampler:unwant counter))))
+  (set! delay 0)
+  (check (not (sampler:reading? counter)))
+  (check-raises assertion-violation? (sampler:reading? 'counter)))
+
 (test "a want must be a finite positive number of seconds; half a second is one"
   (reset!)
   (let ([o '(viewer half)])

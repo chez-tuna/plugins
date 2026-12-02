@@ -1,5 +1,5 @@
 #!tuna
-(import (outline) (status-line) (jump-history) (views) (layout) (commands) (keys) (options) (tables) (haml))
+(import (ui) (outline) (jump-history) (views) (layout) (commands) (keys) (options) (tables) (haml))
 
 (options:define-option depth #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))
   "How many of the innermost entries holding point breadcrumb:path shows; #f for all.")
@@ -44,7 +44,7 @@
   "Moves point, in the view whose breadcrumb was clicked, to the end of the innermost entry holding it, recording the place left in jump-history."
   (%go! event outline:entry-end))
 
-(status-line:define-segment path
+(ui:define-segment path
   (show show-path)
   (keymap keymap))
 

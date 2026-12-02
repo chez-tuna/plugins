@@ -102,8 +102,9 @@
     padding-block-start: var(--tuna-space-2, 0.25rem);
   }
 
-  /* Views adds its gutter to the space at the text's start. */
-  .layout-view:not(.locked) > .view {
+  /* Views adds its gutter to the space at the text's start. Set on the
+     part, so a line drawn beside the view starts its text there too. */
+  .layout-view:not(.locked) {
     --views-padding-inline: var(--tuna-space-4, 0.5rem);
   }
 

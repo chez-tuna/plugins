@@ -44,6 +44,17 @@
     (check-equal? '((2 4) (4 #f)) (editing-test/scene:cursors))
     (check-raises (editing-test/scene:raised? 'editing:set-marks! "not a procedure") (editing:set-marks! (view) 3))))
 
+(test "clear-marks! clears every cursor's mark, a shift-selected one included, as Emacs's deactivate-mark"
+  (editing-test/scene:show! "abcdef" 2 4)
+  (editing:set-marks! (view) (lambda (buffer point mark) (+ point 1)))
+  (editing:clear-marks! (view))
+  (check-equal? '((2 #f) (4 #f)) (editing-test/scene:cursors))
+  (test-user:press! "S-<right>")
+  (check-equal? '((3 2) (5 4)) (editing-test/scene:cursors))
+  (editing:clear-marks! (view))
+  (check-equal? '((3 #f) (5 #f)) (editing-test/scene:cursors))
+  (check-raises (editing-test/scene:raised? 'editing:clear-marks! "not a view") (editing:clear-marks! 'v)))
+
 (test "kill-ranges! kills each cursor's range as one entry, and a kill right after adds to it"
   (editing-test/scene:show! "one two three" 1)
   (editing-test/scene:run kill-first-word)

@@ -1,5 +1,5 @@
 #!tuna
-(import (prog) (modes) (languages) (buffers) (document) (files) (jobs) (faces) (syntax)
+(import (ui) (prog) (modes) (languages) (buffers) (document) (files) (jobs) (faces) (syntax)
         (syntax-highlighting) (indentation) (outline) (comment-syntax) (chez-scheme highlight) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -608,7 +608,7 @@
 (for-each (lambda (rule) (tables:set! outline-kinds (car rule) (cdr rule)))
   '((define-syntax . macro) (define-record-type . struct) (define-condition-type . struct) (define-ftype . struct)
     (define-enumeration . enum) (define-values . variable) (options:define-option . variable)
-    (tables:define-table . variable) (saved:define-saved . variable) (status-line:define-segment . variable)
+    (tables:define-table . variable) (saved:define-saved . variable) (ui:define-segment . variable)
     (completion:define-category . variable) (hooks:define-hook . event) (commands:define-command . function)
     (use-plugin . package)))
 (hooks:add! outline:sources outline-source)

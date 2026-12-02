@@ -1,5 +1,5 @@
 #!tuna
-(import (search) (isearch) (buffers) (document) (views) (layout) (files) (keys) (commands) (minibuffer) (ask)
+(import (editing) (search) (isearch) (buffers) (document) (views) (layout) (files) (keys) (commands) (minibuffer) (ask)
         (jump-history) (faces) (web) (hooks) (options) (tables) (saved) (timers))
 
 (define %self (current-owner))
@@ -617,7 +617,7 @@
 
 (define (%ask-in-view view query text word-regexp? skips-folds? replacement direction)
   (let-values ([(start end filter) (%range-of view direction)])
-    (when (views:mark view) (views:set-mark! view #f))
+    (editing:clear-marks! view)
     (%query! 'replace:query-replace view (web:current-client) (if filter (search:query-with-filter query filter) query)
              text word-regexp? skips-folds? replacement start end direction #f)))
 

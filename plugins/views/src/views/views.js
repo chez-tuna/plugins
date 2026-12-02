@@ -1950,12 +1950,24 @@ function sendMove(view) {
   const place = placeFor(view, p.grid, target, x, y);
   if (place === null) return false;
   state.sent = ++reports;
-  sendMouse(view, "move", place, { modifiers: [], report: state.sent, ...pointer(p.reference, { clientX: x, clientY: y }) });
+  sendMouse(view, "move", place, { modifiers: [], report: state.sent, ...pointer(p.reference, { clientX: x, clientY: y }),
+                                   ...namedField(p.named) });
   return true;
 }
 
 function keymapsField(keymaps) {
   return keymaps.length === 0 ? {} : { keymaps };
+}
+
+// The press's element answers for the release and the drag's moves too,
+// so a drag that ends outside it still names the part.
+function namedPart(target, view) {
+  const named = target.closest("[data-part]");
+  return named !== null && view.contains(named) ? named.getAttribute("data-part") : null;
+}
+
+function namedField(named) {
+  return named === null ? {} : { "element-part": named };
 }
 
 function release(event) {
@@ -1966,7 +1978,8 @@ function release(event) {
   const place = inView ? placeFor(p.view, p.grid, event.target, event.clientX, event.clientY) : null;
   sendMouse(p.view, p.dragging ? "drag" : "click", place ?? {},
     { button: p.button, clicks: p.clicks, modifiers: modifierNames(event), ...keymapsField(p.keymaps),
-      ...(inView ? pointer(p.reference, event) : {}), ...partField(p.bar, event.clientX, event.clientY) });
+      ...(inView ? pointer(p.reference, event) : {}), ...partField(p.bar, event.clientX, event.clientY),
+      ...namedField(p.named) });
 }
 
 // Tuna numbers the buttons as Emacs does on X: the left, middle and
@@ -2004,10 +2017,11 @@ document.addEventListener("mousedown", (event) => {
   const keymaps = keymapsOf(event.target, view);
   const reference = referenceOf(event.target, view, grid);
   const bar = event.target.closest(".view-scroll-bar");
+  const named = bar === null ? namedPart(event.target, view) : null;
   press = { view, x: event.clientX, y: event.clientY, clicks: event.detail, button, mask: buttonMasks[event.button],
-            keymaps, grid, reference, dragging: false, pending: null, repeat: null, bar };
+            keymaps, grid, reference, dragging: false, pending: null, repeat: null, bar, named };
   const fields = { button, clicks: event.detail, modifiers: modifierNames(event), ...keymapsField(keymaps),
-                   ...pointer(reference, event), ...partField(bar, event.clientX, event.clientY) };
+                   ...pointer(reference, event), ...partField(bar, event.clientX, event.clientY), ...namedField(named) };
   const place = placeFor(view, grid, event.target, event.clientX, event.clientY) ?? {};
   sendMouse(view, "down", place, fields);
   if (bar !== null) repeatPress(press, place, fields);

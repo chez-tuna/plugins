@@ -927,7 +927,7 @@
             (%set-line! b line (%todo-text (git:todo-line action #f (git:todo-line-target l) (git:todo-line-trailer l)) b)))))
       lines)
     (if (pair? (cdr lines))
-        (views:set-mark! v #f)
+        (editing:clear-marks! v)
         (when (todo-advance?) (%go-to-line! v (fx+ (car lines) 1))))))
 
 (define-syntax define-todo-action
@@ -956,7 +956,7 @@
                                            b)))))
       lines)
     (if (pair? (cdr lines))
-        (views:set-mark! v #f)
+        (editing:clear-marks! v)
         (when (todo-advance?) (%go-to-line! v (fx+ (car lines) 1))))))
 
 (define (%step-line? b line) (and (fx<= 1 line (%line-count b)) (git:todo-line-action (%parsed b line)) #t))

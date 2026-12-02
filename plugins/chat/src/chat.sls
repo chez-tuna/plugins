@@ -1086,7 +1086,7 @@
                        (%start! name folder)))])])
       (when c
         (add-to-prompt! c (%region-text (%entry-of c) c b (fxmin mark (views:point v)) (fxmax mark (views:point v))))
-        (views:set-mark! v #f)
+        (editing:clear-marks! v)
         (show! c)))))
 
 (define (%waiting-questions)
@@ -1548,9 +1548,9 @@
 
 (tables:define-table %waiting-keymap "Clicks on the count of the agents' questions.")
 
-(status-line:define-segment status (show show-status) (keymap status-keymap))
+(ui:define-segment status (show show-status) (keymap status-keymap))
 
-(status-line:define-segment waiting (show show-waiting) (keymap %waiting-keymap))
+(ui:define-segment waiting (show show-waiting) (keymap %waiting-keymap))
 
 (define (%chat-edited b edit)
   (when (and (not (buffers:edit-silent? edit)) (conversation-of b))

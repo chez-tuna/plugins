@@ -23,7 +23,7 @@
 
 (module %internals
   (check-main-thread check-count check-count-or-false check-nonnegative-count check-view content-bounds stop-bounds each-cursor
-   place-kept! move-kept! merge-met! edge-error stops-from code-points-back chars end-of-line first-stop clear-marks!
+   place-kept! move-kept! merge-met! edge-error stops-from code-points-back chars end-of-line first-stop clear-view-marks!
    set-cursor-marks! forget-temporary! exchange-marks! word-characters-in words-from word-motion
    within-isolating delete-fitted! ranges-kill edge-at?
    line-motion-continues? note-line-motion! tab-repeated? note-tab-completed! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-ends! after-kill?
@@ -147,7 +147,7 @@
         (views:set-mark! view mark)
         (views:set-cursor! c (views:cursor-point c) mark)))
 
-  (define (clear-marks! view)
+  (define (clear-view-marks! view)
     (for-each
       (lambda (c) (if (views:cursor-mark c) (set-mark-of! view c #f) (forget-temporary! c)))
       (views:cursors view)))
@@ -665,7 +665,7 @@
         (for-each
           (lambda (b)
             (when (buffers:live? b)
-              (for-each clear-marks! (views:showing b))))
+              (for-each clear-view-marks! (views:showing b))))
           bs)))))
 
 (import %internals)
@@ -687,6 +687,12 @@
       (unless (views:cursor-mark c)
         (error who "the mark is not set, so there is no region")))
     (views:cursors view)))
+
+(define (clear-marks! view)
+  (unless (views:view? view)
+    (assertion-violation 'editing:clear-marks! "not a view" view))
+  (check-main-thread 'editing:clear-marks!)
+  (clear-view-marks! view))
 
 (define (set-marks! view mark-of)
   (unless (views:view? view)
@@ -1148,7 +1154,7 @@
          (views:cursors view))
        (merge-met! view)]
       [(and (eq? (commands:last-command) set-mark-command) (views:mark view))
-       (clear-marks! view)
+       (clear-view-marks! view)
        (say-mark! view "Mark deactivated")]
       [else
        (set-cursor-marks! view views:cursor-point)
@@ -1219,7 +1225,7 @@
   (let ([view (views:command-view 'editing:kill-ring-save)])
     (check-regions 'editing:kill-ring-save view)
     (%kill-regions! view #f)
-    (clear-marks! view)))
+    (clear-view-marks! view)))
 
 (define (%blank? text)
   (for-all indentation:blank? (string->list text)))
@@ -2179,7 +2185,7 @@
                     (place! c p #t)
                     (start-drag! (web:current-client) view (views:cursor-mark c) 1))
                   (let ([mode (keys:event-clicks event)])
-                    (clear-marks! view)
+                    (clear-view-marks! view)
                     (select-between! view c p p mode #f)
                     (start-drag! (web:current-client) view p mode))))))))))
 
@@ -2219,7 +2225,7 @@
             (when p
               (cond
                 [(keys:shift-translated?) (place! c p #t)]
-                [(fx= mode 1) (clear-marks! view) (views:set-cursor! c p #f)]
+                [(fx= mode 1) (clear-view-marks! view) (views:set-cursor! c p #f)]
                 [else
                  (let ([d (drag-in (web:current-client) view)])
                    (select-between! view c (if d (drag-anchor-position d) p) p mode #f))]))))))))
@@ -2279,13 +2285,13 @@
         (when p
           (%in-view view
             (lambda (c)
-              (clear-marks! view)
+              (clear-view-marks! view)
               (let ([ranges (kill-ring:insert! (views:buffer view) p primary)])
                 (views:set-cursor! c (if (null? ranges) p (cdar (last-pair ranges))) #f)))))))))
 
 (define (%quit-clears-marks quit)
   (let ([v (views:current)])
-    (when (and v (views:buffer v)) (clear-marks! v)))
+    (when (and v (views:buffer v)) (clear-view-marks! v)))
   (quit))
 
 (hooks:add! buffers:after-edit note-change!)

@@ -1,0 +1,231 @@
+(import (tuna) (test) (test-runner) (test-user) (proced) (proced-test) (system-processes) (sampler) (processes)
+        (buffers) (document) (views) (layout) (modes) (options) (echo-area) (minibuffer) (completion)
+        (command-picker) (editing))
+
+(define sleeps (map (lambda (i) (proced-test:start-sleep!)) (iota 6)))
+
+(proced-test:only-ours!)
+
+;; Rows in pid order, so a test knows which row is where.
+(options:set! proced:sort (list proced:pid) proced:descending? #f proced:auto-update? #f)
+
+(proced-test:open!)
+(proced-test:wait-for-rows 6)
+
+(define (marked-lines)
+  (let loop ([ls (proced-test:lines)] [i 1] [acc '()])
+    (cond
+      [(null? ls) (reverse acc)]
+      [(and (> (string-length (car ls)) 0) (char=? #\* (string-ref (car ls) 0))) (loop (cdr ls) (+ i 1) (cons i acc))]
+      [else (loop (cdr ls) (+ i 1) acc)])))
+
+(define (args-column line)
+  (- (string-length (list-ref (proced-test:lines) (- line 1))) (string-length "sleep 600")))
+
+(define (goto-line! line column)
+  (views:set-point! (proced-test:view) (+ (proced-test:line-start line) column))
+  (test-user:settle))
+
+(define (unmark-all!)
+  (views:set-mark! (proced-test:view) #f)
+  (test-user:press! "U"))
+
+(test "n, p, SPC, S-SPC, C-n, C-p, <down> and <up> move rows and put point on the Args cell, with a count"
+  (goto-line! 1 2)
+  (for-each
+    (lambda (key line)
+      (test-user:press! key)
+      (check-equal? (list line (args-column line)) (proced-test:point-line-column)))
+    '("n" "SPC" "C-n" "<down>" "p" "S-SPC" "C-p" "<up>" "C-u 3 n" "C-u 2 p")
+    '(2 3 4 5 4 3 2 1 4 2)))
+
+(test "n on the last row moves to the empty line after it; n there raises end of buffer and leaves point; S-n selects"
+  (goto-line! 6 (args-column 6))
+  (test-user:press! "n")
+  (check-equal? '(7 0) (proced-test:point-line-column))
+  (check-equal? '("proced:next-line: end of buffer")
+    (map (lambda (c) (format "~a: ~a" (condition-who c) (condition-message c)))
+         (test-runner:reports-during (lambda () (test-user:press! "n")))))
+  (check-equal? '(7 0) (proced-test:point-line-column))
+  (test-user:press! "p")
+  (check-equal? (list 6 (args-column 6)) (proced-test:point-line-column))
+  (goto-line! 1 (args-column 1))
+  (test-user:press! "S-<down>")
+  (check-equal? (proced-test:line-start 1) (- (views:mark (proced-test:view)) (args-column 1)))
+  (views:set-mark! (proced-test:view) #f))
+
+(test "with proced:goal-attribute #f, moving keeps the column, and marking goes to the row's first cell"
+  (proced-test:set-local! proced:goal-attribute #f)
+  (goto-line! 1 5)
+  (test-user:press! "n")
+  (check-equal? '(2 5) (proced-test:point-line-column))
+  (test-user:press! "m")
+  (check-equal? '(3 2) (proced-test:point-line-column))
+  (call-as-owner (quote (repl)) (lambda () (buffers:with-buffer (proced-test:buffer) (options:unset-local! proced:goal-attribute))))
+  (unmark-all!))
+
+(test "m marks the row and moves down to the Args cell; d marks too; C-u 3 m marks three"
+  (goto-line! 1 5)
+  (test-user:press! "m")
+  (check-equal? '(1) (marked-lines))
+  (check-equal? (list 2 (args-column 2)) (proced-test:point-line-column))
+  (test-user:press! "d")
+  (check-equal? '(1 2) (marked-lines))
+  (test-user:press! "C-u 3 m")
+  (check-equal? '(1 2 3 4 5) (marked-lines))
+  (check-equal? (list 6 (args-column 6)) (proced-test:point-line-column))
+  (unmark-all!))
+
+(test "C-u -2 m from line 6 marks lines 4 and 5 and leaves point on line 4; C-u 0 m marks nothing"
+  (goto-line! 6 2)
+  (test-user:press! "C-u - 2 m")
+  (check-equal? '(4 5) (marked-lines))
+  (check-equal? (list 4 (args-column 4)) (proced-test:point-line-column))
+  (test-user:press! "C-u 0 m")
+  (check-equal? '(4 5) (marked-lines))
+  (unmark-all!))
+
+(test "u unmarks as m marks; DEL unmarks the rows above, moving up"
+  (goto-line! 1 2)
+  (test-user:press! "C-u 6 m")
+  (goto-line! 2 2)
+  (test-user:press! "u")
+  (check-equal? '(1 3 4 5 6) (marked-lines))
+  (goto-line! 5 2)
+  (test-user:press! "DEL")
+  (check-equal? '(1 3 5 6) (marked-lines))
+  (check-equal? (list 4 (args-column 4)) (proced-test:point-line-column))
+  (test-user:press! "C-u 2 DEL")
+  (check-equal? '(1 5 6) (marked-lines))
+  (unmark-all!))
+
+(test "M marks every row and says how many it changed; U unmarks them, counting only those it changed"
+  (goto-line! 1 2)
+  (test-user:press! "m")
+  (test-user:press! "M")
+  (check-equal? "Marked 5 processes" (proced-test:message))
+  (check-equal? '(1 2 3 4 5 6) (marked-lines))
+  (goto-line! 2 2)
+  (test-user:press! "u")
+  (test-user:press! "U")
+  (check-equal? "Unmarked 5 processes" (proced-test:message))
+  (check-equal? '() (marked-lines)))
+
+(test "M and U with a region act on the rows it touches"
+  (goto-line! 2 5)
+  (views:set-mark! (proced-test:view) (proced-test:line-start 2))
+  (views:set-point! (proced-test:view) (+ (proced-test:line-start 4) 3))
+  (test-user:press! "M")
+  (check-equal? "Marked 3 processes" (proced-test:message))
+  (check-equal? '(2 3 4) (marked-lines))
+  (check-equal? #f (views:mark (proced-test:view)))
+  (views:set-mark! (proced-test:view) (proced-test:line-start 2))
+  (views:set-point! (proced-test:view) (+ (proced-test:line-start 4) 3))
+  (test-user:press! "U")
+  (check-equal? "Unmarked 3 processes" (proced-test:message))
+  (check-equal? #f (views:mark (proced-test:view))))
+
+(test "a marking command ends the region, so the next reading sorts again"
+  (goto-line! 2 5)
+  (views:set-mark! (proced-test:view) (proced-test:line-start 2))
+  (test-user:press! "m")
+  (check-equal? #f (views:mark (proced-test:view)))
+  (test-user:press! "U"))
+
+(test "an empty region is no region: M marks every row"
+  (goto-line! 2 5)
+  (views:set-mark! (proced-test:view) (views:point (proced-test:view)))
+  (test-user:press! "M")
+  (check-equal? "Marked 6 processes" (proced-test:message))
+  (views:set-mark! (proced-test:view) (views:point (proced-test:view)))
+  (test-user:press! "U")
+  (check-equal? "Unmarked 6 processes" (proced-test:message)))
+
+(test "t marks the unmarked rows and unmarks the marked, and says nothing"
+  (goto-line! 2 2)
+  (test-user:press! "m")
+  (echo-area:message! "")
+  (test-user:press! "t")
+  (check-equal? '(1 3 4 5 6) (marked-lines))
+  (check-equal? "" (or (proced-test:message) ""))
+  (test-user:press! "t")
+  (check-equal? '(2) (marked-lines))
+  (unmark-all!))
+
+(test "marks stay on their pids across a reading that re-sorts the rows"
+  (goto-line! 2 2)
+  (let ([pid (system-processes:row-pid (proced-test:row-at-line 2))])
+    (test-user:press! "m")
+    (proced-test:set-local! proced:descending? #t)
+    (proced-test:press-and-wait! "g")
+    (check-equal? (list (proced-test:line-of-pid pid)) (marked-lines))
+    (check-equal? 5 (proced-test:line-of-pid pid))
+    (proced-test:set-local! proced:descending? #f)
+    (proced-test:press-and-wait! "g")
+    (unmark-all!)))
+
+(test "o omits the marked rows and says how many; they stay out across readings until g"
+  (goto-line! 2 2)
+  (test-user:press! "C-u 2 m")
+  (let ([gone (map (lambda (line) (system-processes:row-pid (proced-test:row-at-line line))) '(2 3))])
+    (test-user:press! "o")
+    (check-equal? "Omitted 2 processes" (proced-test:message))
+    (check-equal? 4 (length (proced-test:pids)))
+    (check (not (exists (lambda (pid) (memv pid (proced-test:pids))) gone)))
+    (test-user:press! "M-x")
+    (test-user:type! "proced:toggle-auto-update")
+    (test-user:press! "RET")
+    (proced-test:wait-for-rewrite)
+    (check-equal? 4 (length (proced-test:pids)))
+    (proced-test:press-and-wait! "g")
+    (check-equal? 6 (length (proced-test:pids)))
+    (proced-test:set-local! proced:auto-update? #f)))
+
+(test "o with a count omits that many rows from point, backward when negative, and with a region the region's rows"
+  (goto-line! 2 2)
+  (test-user:press! "C-u 2 o")
+  (check-equal? "Omitted 2 processes" (proced-test:message))
+  (check-equal? 4 (length (proced-test:pids)))
+  (check-equal? (list 2 (args-column 2)) (proced-test:point-line-column))
+  (goto-line! 3 2)
+  (test-user:press! "C-u - 1 o")
+  (check-equal? 3 (length (proced-test:pids)))
+  (views:set-mark! (proced-test:view) (proced-test:line-start 1))
+  (views:set-point! (proced-test:view) (+ (proced-test:line-start 2) 1))
+  (test-user:press! "o")
+  (check-equal? "Omitted 2 processes" (proced-test:message))
+  (check-equal? 1 (length (proced-test:pids)))
+  (proced-test:press-and-wait! "g"))
+
+(test "o with an empty region omits the marked rows, as with no region"
+  (goto-line! 2 2)
+  (test-user:press! "C-u 2 m")
+  (goto-line! 5 2)
+  (views:set-mark! (proced-test:view) (views:point (proced-test:view)))
+  (test-user:press! "o")
+  (check-equal? "Omitted 2 processes" (proced-test:message))
+  (check-equal? 4 (length (proced-test:pids)))
+  (proced-test:press-and-wait! "g"))
+
+(test "C marks a process and its descendants; P its ancestors; with a prefix not its own"
+  (let* ([parent (proced-test:start-busy!)])
+    (options:set! proced:filter proced:tuna-process?)
+    (proced-test:press-and-wait! "g")
+    (let ([tuna-line (proced-test:line-of-pid (get-process-id))])
+      (goto-line! tuna-line 2)
+      (test-user:press! "C")
+      (check-equal? (format "Marked ~a processes" (length (proced-test:pids))) (proced-test:message))
+      (unmark-all!)
+      (test-user:press! "C-u C")
+      (check-equal? (format "Marked ~a processes" (- (length (proced-test:pids)) 1)) (proced-test:message))
+      (check (not (memv tuna-line (marked-lines))))
+      (unmark-all!)
+      (let ([line (proced-test:line-of-pid (processes:pid parent))])
+        (goto-line! line 2)
+        (test-user:press! "P")
+        (check-equal? "Marked 2 processes" (proced-test:message))
+        (check-equal? (list-sort < (list tuna-line line)) (marked-lines))
+        (unmark-all!)))
+    (processes:stop! parent)
+    (proced-test:forget! parent)
+    (proced-test:only-ours!)))

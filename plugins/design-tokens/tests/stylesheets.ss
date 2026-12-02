@@ -51,7 +51,7 @@
          '(("views/views.css" ".cursor") ("views/views.css" ".cursor.primary")
            ("views/views.css" ".region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *, .view-gutter, .view-gutter *)")
            ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
-           ("layout/layout.css" ".layout-view:not(.locked) > .view") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
+           ("layout/layout.css" ".layout-view:not(.locked)") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
 
 (test "so do the focus outline and a list's selected row, which ui draws; the row loses only its weight"
   (check-equal? '(() ("--tuna-font-weight-semibold"))

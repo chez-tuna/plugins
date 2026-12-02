@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (modes) (keys)
+(import (editing) (git-mode) (git) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (modes) (keys)
         (commands) (transient) (status-line) (ask) (faces) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -507,7 +507,7 @@
   (let ([ss (ui:section-selection view)])
     (and ss (for-all (lambda (s) (eq? (ui:section-type s) 'commit)) ss)
          (begin
-           (views:set-mark! view #f)
+           (editing:clear-marks! view)
            (%show-selected! (git-mode:current-repository)
                             (range-spec (string-append (ui:section-value (car (reverse ss))) ".." (ui:section-value (car ss))))
                             (git:diff-arguments))
@@ -860,7 +860,7 @@
            [(eq? (modes:major-mode b) revision-mode) (%value (buffers:with-buffer b (git-mode:value)))]
            [else #f]))))
 
-(status-line:define-segment heading (show %show-description))
+(ui:define-segment heading (show %show-description))
 
 (for-each (lambda (m) (for-each (lambda (group) (apply transient:add! m group)) (%argument-entries))) (list menu arguments-menu))
 (transient:add! menu "Actions"

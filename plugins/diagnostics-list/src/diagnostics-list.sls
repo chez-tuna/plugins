@@ -244,7 +244,7 @@
   (let ([view (layout:part-view (views:posn-node (keys:event-end event)))])
     (%show-buffer-list! (views:buffer view) (views:point view))))
 
-(status-line:define-segment counts (show show-counts) (keymap %counts-keymap))
+(ui:define-segment counts (show show-counts) (keymap %counts-keymap))
 
 (define (%set-local-options)
   (options:set-local! buffers:revert-function refresh next-error:function next-error-function))

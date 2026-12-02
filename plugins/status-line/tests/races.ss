@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (layout) (layout-split) (views) (buffers) (commands) (tables)
+(import (ui) (tuna) (test) (test-user) (layout) (layout-split) (views) (buffers) (commands) (tables)
         (status-line) (status-line-test) (test-runner)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
@@ -11,7 +11,7 @@
 
 (define other (test-user:open-client))
 
-(status-line:define-segment seg-a (show (lambda (v) "a")))
+(ui:define-segment seg-a (show (lambda (v) "a")))
 
 (define (step! k)
   (case (mod k 6)

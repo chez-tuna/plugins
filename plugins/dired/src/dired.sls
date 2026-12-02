@@ -891,21 +891,17 @@
 (define (%show-names-while buffer-name names thunk)
   (if (null? (cdr names))
       (thunk)
-      (let* ([b (begin
-                  (let ([old (buffers:find buffer-name)]) (when old (buffers:kill! old)))
-                  (buffers:make buffer-name (apply string-append (map (lambda (n) (string-append n "\n")) names))))]
-             [selected (layout:selected-view)] [view (layout:display-buffer b)])
-        ;; Tuna's dynamic-wind runs its out at each pause, and the question
-        ;; pauses, so the names are taken away after the answer instead.
-        (define (take-away!)
-          (when (memq view (layout:views))
-            (layout:select! view)
-            (layout:quit-view)
-            (when (memq selected (layout:views)) (layout:select! selected)))
-          (when (buffers:live? b) (buffers:kill! b)))
-        (let ([answer (guard (c [#t (take-away!) (raise c)]) (thunk))])
-          (take-away!)
-          answer))))
+      (let ([b (begin
+                 (let ([old (buffers:find buffer-name)]) (when old (buffers:kill! old)))
+                 (buffers:make buffer-name (apply string-append (map (lambda (n) (string-append n "\n")) names))))])
+        ;; The winder also runs at each pause of the question, while the
+        ;; names are shown, where they must stay.
+        (dynamic-wind
+          void
+          (lambda () (layout:show-while b thunk))
+          (lambda ()
+            (when (and (buffers:live? b) (not (exists (lambda (v) (eq? (views:buffer v) b)) (layout:views))))
+              (buffers:kill! b)))))))
 
 (define (%recursion-allowed? option question paths)
   (let ([folders (job-result 'dired:recursion %non-empty-folders paths)])

@@ -1028,7 +1028,7 @@
   (let* ([b (views:buffer view)] [r (and b (%git-buffer? b) (%repository-of b))] [c (and r (git:running r))])
     (and c (string-append (or (git:command-line c) (%joined (cons "git" (git:command-arguments c)))) "…"))))
 
-(status-line:define-segment running (show show-running))
+(ui:define-segment running (show show-running))
 
 ;;; Command lines the user types
 

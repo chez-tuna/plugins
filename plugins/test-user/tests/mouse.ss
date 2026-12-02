@@ -102,6 +102,36 @@
     (check-equal? '(("<mouse-2>" 3 3)) (take-seen!))
     (web:close-client! c)))
 
+(commands:define-command (note-part [event (keys:command-event)])
+  "Notes the key of the event that ran it and the parts its posns name."
+  (set! seen (cons (list (keys:event-key event)
+                         (views:posn-part (keys:event-start event))
+                         (views:posn-part (keys:event-end event)))
+                   seen)))
+
+(tables:define-table part-keymap "The keymap of an element the tests mark with a part.")
+
+(keys:bind! part-keymap "<mouse-2>" note-part)
+
+(test "click-element! names the part the innermost element around it names with data-part, at the press and the release, as the page does"
+  (test-user:show! "|one two")
+  (test-user:settle)
+  (let* ([v (layout:selected-view)] [c (test-user:open-client)])
+    (define (click! class)
+      (web:send-screen! c
+        (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
+                     [data-showing (number->string (views:shown-count v))])
+                (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark part-keymap)] [data-part "outer"])
+                  (:span.inner ([data-part "pid"]) "two")
+                  (:span.plain "one"))))
+        "Title")
+      (test-user:click-element! c (car (test-user:elements (test-user:screen c) class)) "<mouse-2>"))
+    (take-seen!)
+    (click! "inner")
+    (click! "plain")
+    (check-equal? '(("<mouse-2>" "pid" "pid") ("<mouse-2>" "outer" "outer")) (take-seen!))
+    (web:close-client! c)))
+
 (test "click-element! on an element off any tokens and text, in a view that draws no line, sends no place, as the page does"
   (test-user:show! "|one two")
   (test-user:settle)

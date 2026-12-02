@@ -49,7 +49,9 @@
     (check-equal? '("Identifier: " ("car" "cdr") #f) (ask:line-with-candidates "Identifier: " (list "car" "cdr")))
     (check-equal? '("Identifier: " ("car" "cdr") "car") (ask:line-with-candidates "Identifier: " (list "car" "cdr") "car"))
     (let ([candidates (lambda (input) (list input))])
-      (check-equal? (list "Identifier: " candidates #f) (ask:line-with-candidates "Identifier: " candidates)))))
+      (check-equal? (list "Identifier: " candidates #f) (ask:line-with-candidates "Identifier: " candidates)))
+    (let ([candidates (list (vector "TERM" "15. Termination") "HUP")])
+      (check-equal? (list "Signal: " candidates "TERM") (ask:line-with-candidates "Signal: " candidates "TERM")))))
 
 (test "ask:file-name passes a starting folder to its reader when given one"
   (options:with ([ask:file-name-reader (lambda (question . folder) (cons question folder))])
@@ -66,8 +68,10 @@
     (ask:choice "Action: " (list 'rename)))
   (check-raises (raised? 'ask:choice "not a list of choices: pairs of a label and a value, or vectors of a label, a value and an annotation")
     (ask:choice "Action: " (list (vector "Extract" 'extract))))
-  (check-raises (raised? 'ask:line-with-candidates "neither a list of strings nor a procedure")
+  (check-raises (raised? 'ask:line-with-candidates "neither a list of candidates, strings or vectors of a label and an annotation, nor a procedure")
     (ask:line-with-candidates "Identifier: " (vector "car")))
+  (check-raises (raised? 'ask:line-with-candidates "neither a list of candidates, strings or vectors of a label and an annotation, nor a procedure")
+    (ask:line-with-candidates "Identifier: " (list (vector "car" 'pair))))
   (check-raises (raised? 'ask:file-name "not a string") (ask:file-name "Copy to: " 'home))
   (check-raises (raised? 'ask:file-name "not a string") (ask:file-name 'question)))
 

@@ -2261,7 +2261,7 @@
 
 (define (%quit) (make-cancelled #f))
 
-(define-category choice-category "The choices of ask:choice, valued by the choice's value; an annotated choice's annotation is its details.")
+(define-category choice-category "The choices of ask:choice, valued by the choice's value, and the candidates of a list ask:line-with-candidates offers, valued by their labels; an annotation is its candidate's details.")
 
 (define (%read-choice question choices)
   (read question (list (source (candidates (list->vector choices)) (category choice-category) (in-order)))))
@@ -2298,11 +2298,14 @@
                       (emit 'done))))))
             (set! asking task)))))))
 
+(define (%offered-candidate c)
+  (if (vector? c) (vector (vector-ref c 0) (vector-ref c 0) (vector-ref c 1)) c))
+
 (define (%read-line-with-candidates question offered default)
   (read-or-input question
     (list (if (procedure? offered)
               (source (stream (%asked-candidates offered)) (own-matching) (in-order))
-              (source (candidates (list->vector offered)))))
+              (source (candidates (list->vector (map %offered-candidate offered))) (category choice-category))))
     minibuffer:history default))
 
 (define (%text-target category buffer start end)

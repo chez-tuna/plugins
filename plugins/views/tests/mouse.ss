@@ -228,6 +228,12 @@
   (check-raises (lambda (e) (equal? 'views:posn-cell (condition-who e))) (views:posn-cell 'here))
   (check-raises (lambda (e) (equal? "not a view" (condition-message e))) (views:shown-count 'v)))
 
+(test "a part an element names is the posn's part, as the item gives it; a scroll bar's part is still a bar part; with none, #f"
+  (keys:bind! link-keys "<mouse-1>" record)
+  (check-equal? (list "pcpu" (views:bar-part below-handle) #f)
+    (map (lambda (fields) (views:posn-part (apply posn-of-click '("action" . "click") '("at" . 7) '("count" . 2) fields)))
+         '((("element-part" . "pcpu")) (("part" . "below-handle")) ()))))
+
 (test "a place that names a token names the node the element stands for: the link, whose position is inside it, and the image atom"
   (check-equal? (list (buffers:kind-name (buffers:constructor-kind clicky-link))
                       (buffers:kind-name (buffers:constructor-kind clicky-image))

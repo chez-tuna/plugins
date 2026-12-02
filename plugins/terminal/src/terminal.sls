@@ -1266,7 +1266,7 @@
 
 (define (%leave-copy-mode! t)
   (%set-input-mode! t (%terminal-mode-before-copy t))
-  (for-each (lambda (v) (views:set-mark! v #f)) (views:showing (%terminal-buffer t)))
+  (for-each editing:clear-marks! (views:showing (%terminal-buffer t)))
   (%refresh! t (%following-views t))
   (%follow! t (views:showing (%terminal-buffer t))))
 

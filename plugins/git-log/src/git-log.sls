@@ -960,7 +960,7 @@
   (let ([b (views:buffer view)])
     (and b (buffers:live? b) (modes:derived? (modes:major-mode b) mode) (description b))))
 
-(status-line:define-segment heading (show %show-heading))
+(ui:define-segment heading (show %show-heading))
 
 ;;; Menus' entries
 

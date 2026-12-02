@@ -1,5 +1,5 @@
 #!tuna
-(import (jsonrpc) (projects) (files) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
+(import (ui) (jsonrpc) (projects) (files) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
         (completion) (xref) (diagnostics) (docs-at-point) (status-line) (syntax) (outline) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers))
 
@@ -653,14 +653,12 @@
 
 (define %undrawn (make-weak-eq-hashtable))
 
-(define (%drawn? b) (exists (lambda (v) (pair? (views:drawn-ranges v))) (views:showing b)))
-
 ;; Restoring a session visits many files no one looks at, and each would
 ;; start or join a server, so a buffer waits until a view draws it.
 (define (ensure)
   (let ([b (%ensurable)])
     (when b
-      (if (%drawn? b)
+      (if (views:drawn? b)
           (%ensure! b)
           (eq-hashtable-set! %undrawn b (modes:major-mode b))))))
 
@@ -2091,7 +2089,7 @@
           (%conn-error-set! conn #f))
         (layout:display-buffer (jsonrpc:events-buffer (%conn-rpc conn)))))))
 
-(status-line:define-segment status (show show-status) (keymap %status-keymap))
+(ui:define-segment status (show show-status) (keymap %status-keymap))
 
 
 (define-server rust-analyzer '("rust-analyzer"))
