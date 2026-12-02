@@ -23,7 +23,7 @@
    remember-name! bound-name
    sessions session-of session-pending session-pending-set! session-prefix session-prefix-set! session-device session-device-set!
    session-temporaries session-running session-running-set! session-reading
-   read-next end-read! waiting-read-sequence? reading-keys reading-prompt-of quit-reads! quit-client-reads!
+   read-next end-read! waiting-read-sequence? reading-keys reading-prompt-of reading-keymaps-of quit-reads! quit-client-reads!
    temporary-prompt-of prompt?
    keymaps-of resolve-key resolve-sequence prefix-binding? lone-escape? remapped
    keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command
@@ -682,7 +682,7 @@
 
   (define-record-type waiting-read
     (sealed #t)
-    (fields session sequence? task keys prompt (mutable resume)))
+    (fields session sequence? task keys prompt keymaps (mutable resume)))
 
   ;; A read stays listed until its command has its key, not only until the
   ;; key is handed over, so a quit still reaches a command whose key waits
@@ -697,21 +697,25 @@
 
   ;; A handler, not dynamic-wind, clears the read: a wind's after thunk
   ;; would run at every pause.
-  (define (read-next who sequence? prompt)
+  (define (read-next who sequence? prompt keymaps)
     (check-main-thread who)
     (unless (or (not prompt) (prompt? prompt))
       (assertion-violation who "not a prompt or #f" prompt))
+    (unless (or (not keymaps) (and (list? keymaps) (for-all tables:table? keymaps)))
+      (assertion-violation who "not a list of keymaps or #f" keymaps))
     (let ([s (current-session)])
       (unless s
         (assertion-violation who "no command a key ran is running"))
       (when (session-reading s)
         (assertion-violation who "a key is already being read for this client"))
-      (let ([r (make-waiting-read s sequence? (current-task) (current-keys) prompt #f)])
-        (guard (c [#t (forget-read! r) (raise c)])
+      (let ([r (make-waiting-read s sequence? (current-task) (current-keys) prompt keymaps #f)])
+        ;; Keys typed in the read's own keymaps mean nothing in the client's,
+        ;; so a read that ends without its sequence takes them with it.
+        (guard (c [#t (forget-read! r) (when keymaps (session-pending-set! s #f)) (raise c)])
           (let ([key (web:suspend-for-input
                        (lambda (resume)
                          (waiting-read-resume-set! r resume)
-                         (unless sequence? (session-pending-set! s #f))
+                         (unless (and sequence? (not keymaps)) (session-pending-set! s #f))
                          (session-reading-set! s r)
                          (set! reads (cons r reads))))])
             (forget-read! r)
@@ -728,6 +732,10 @@
   (define (reading-prompt-of s)
     (let ([r (and s (session-reading s))])
       (and r (waiting-read-prompt r))))
+
+  (define (reading-keymaps-of s)
+    (let ([r (and s (session-reading s))])
+      (and r (waiting-read-keymaps r))))
 
   (define (quit-reads! chosen?)
     (for-each
@@ -932,21 +940,27 @@
   (let ([found (remapped (keymaps-of client #f) command)])
     (and (not (eq? found command)) found)))
 
+(define (bindings-in keymaps)
+  (check-main-thread 'keys:bindings-in)
+  (unless (and (list? keymaps) (for-all tables:table? keymaps))
+    (assertion-violation 'keys:bindings-in "not a list of keymaps" keymaps))
+  (let ([found (bindings-found keymaps)])
+    (map (lambda (keymap)
+           (cons keymap
+                 (fold-right
+                   (lambda (b decided)
+                     (if (eq? (found-binding-keymap b) keymap)
+                         (cons (cons (found-binding-sequence b) (found-binding-command b)) decided)
+                         decided))
+                   '() found)))
+         keymaps)))
+
 (define active-bindings
   (case-lambda
     [(client) (active-bindings client #f)]
     [(client posn)
      (check-main-thread 'keys:active-bindings)
-     (let* ([keymaps (keymaps-of client posn)] [found (bindings-found keymaps)])
-       (map (lambda (keymap)
-              (cons keymap
-                    (fold-right
-                      (lambda (b decided)
-                        (if (eq? (found-binding-keymap b) keymap)
-                            (cons (cons (found-binding-sequence b) (found-binding-command b)) decided)
-                            decided))
-                      '() found)))
-            keymaps))]))
+     (bindings-in (keymaps-of client posn))]))
 
 (define (where-is client command)
   (check-main-thread 'keys:where-is)
@@ -984,7 +998,7 @@
                     [base (and pending (pending-seq pending))]
                     [typed (if pending (string-append (pending-typed pending) " " name) name)]
                     [posn (if pending (pending-posn pending) (and event-given? (cadr key)))]
-                    [keymaps (keymaps-of client posn)])
+                    [keymaps (or (reading-keymaps-of s) (keymaps-of client posn))])
                (let-values ([(v found seq shifted? as-click?) (resolve-key keymaps base name)])
                  (cond
                    [(or (prefix-binding? v) (lone-escape? v base name))
@@ -1135,12 +1149,13 @@
 (define read-key
   (case-lambda
     [() (read-key #f)]
-    [(prompt) (read-next 'keys:read-key #f prompt)]))
+    [(prompt) (read-next 'keys:read-key #f prompt #f)]))
 
 (define read-key-sequence
   (case-lambda
     [() (read-key-sequence #f)]
-    [(prompt) (read-next 'keys:read-key-sequence #t prompt)]))
+    [(prompt) (read-key-sequence prompt #f)]
+    [(prompt keymaps) (read-next 'keys:read-key-sequence #t prompt keymaps)]))
 
 (define (reading client)
   (check-main-thread 'keys:reading)
@@ -1149,6 +1164,17 @@
 (define (reading-prompt client)
   (check-main-thread 'keys:reading-prompt)
   (reading-prompt-of (eq-hashtable-ref sessions client #f)))
+
+(define (prompt-text prompt)
+  (unless (prompt? prompt)
+    (assertion-violation 'keys:prompt-text "not a prompt" prompt))
+  (if (string? prompt)
+      prompt
+      (apply string-append (map (lambda (part) (if (string? part) part (cdr part))) prompt))))
+
+(define (reading-keymaps client)
+  (check-main-thread 'keys:reading-keymaps)
+  (reading-keymaps-of (eq-hashtable-ref sessions client #f)))
 
 (define (prompt client)
   (check-main-thread 'keys:prompt)

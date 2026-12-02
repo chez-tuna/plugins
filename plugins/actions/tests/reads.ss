@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (tables) (keys) (commands) (buffers) (document) (views) (layout) (files)
         (kill-ring) (editing) (minibuffer) (completion) (completion-list) (echo-area) (buffer-picker) (file-picker)
-        (command-picker) (help) (actions) (actions-test acting) (minibuffer-test screen))
+        (command-picker) (help) (dired) (which-key) (actions) (actions-test acting) (minibuffer-test screen))
 
 (buffers:make "*scratch*" "")
 
@@ -161,6 +161,81 @@
     (check-equal? "Switch to buffer: bar [Quit]" (minibuffer-test/screen:prompt-line (test-user:client)))
     (check-equal? '() (actions-test/acting:quit-read! "C-g"))))
 
+(define (action-popup)
+  (let ([shown (test-user:elements (test-user:screen) "which-key")])
+    (and (pair? shown)
+         (cons (test-user:element-text (car (test-user:elements (car shown) "which-key-prompt")))
+               (map (lambda (e)
+                      (let ([all (test-user:element-text e)]
+                            [text (test-user:element-text (car (test-user:elements e "which-key-text")))])
+                        (list (substring all 0 (- (string-length all) (string-length text))) text)))
+                    (test-user:elements (car shown) "which-key-entry"))))))
+
+(define (drawn-as-target)
+  (map test-user:element-text
+       (filter (lambda (e) (equal? "actions.target" (test-user:element-attribute e "data-face")))
+               (test-user:elements-with (test-user:screen) "data-face"))))
+
+(test "while C-. waits, which-key lists the target's actions under the action's prompt, and follows a prefix argument at once; a read's candidate is not drawn as a target"
+  (options:set! which-key:delay 0)
+  (buffers:make "listed" "")
+  (switching-to "listed")
+  (test-user:press! "C-.")
+  (let ([listing '("Act on listed: " ("b" "buffer-picker:switch-to-buffer") ("i" "actions:insert") ("k" "buffer-picker:kill-buffer")
+                   ("o" "buffer-picker:switch-to-buffer-other-view") ("r" "buffer-picker:rename-buffer") ("w" "actions:copy")
+                   ("C-." "actions:act"))])
+    (check-equal? listing (action-popup))
+    (check-equal? '() (drawn-as-target))
+    (options:set! which-key:delay 0.5)
+    (test-user:press! "C-u")
+    (check-equal? listing (action-popup)))
+  (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
+  (check-equal? #f (action-popup))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
+  (options:unset! which-key:delay))
+
+(test "o shows a buffer chosen in C-x b in another view, which it selects"
+  (let ([start (actions-test/acting:view)] [shown (buffers:find "listed")])
+    (switching-to "listed")
+    (test-user:press! "C-.")
+    (check-equal? '() (actions-test/acting:press! "o"))
+    (check-equal? (list #f shown) (list (eq? start (actions-test/acting:view)) (views:buffer (actions-test/acting:view))))
+    (test-user:press! "C-x 0")))
+
+(test "o visits a file chosen in C-x C-f in another view, which it selects"
+  (let ([start (actions-test/acting:view)] [before (actions-test/acting:show! (buffers:make "before" ""))])
+    (test-user:press! "C-x C-f")
+    (minibuffer:set-input! (actions-test/acting:prompt) "~/src/notes.txt")
+    (actions-test/acting:settled)
+    (test-user:press! "C-.")
+    (check-equal? '() (actions-test/acting:press! "o"))
+    (actions-test/acting:wait-for-file)
+    (check-equal? (list #f (home-file "src/notes.txt") before)
+                  (list (eq? start (actions-test/acting:view)) (files:path (views:buffer (actions-test/acting:view)))
+                        (views:buffer start)))
+    (test-user:press! "C-x 0")))
+
+(test "+ makes the folder typed in C-x C-f"
+  (test-user:press! "C-x C-f")
+  (minibuffer:set-input! (actions-test/acting:prompt) "~/src/made/")
+  (actions-test/acting:settled)
+  (test-user:press! "C-.")
+  (check-equal? "Act on ~/src/made/: " (actions-test/acting:action-prompt))
+  (test-user:press! "+")
+  (test-runner:wait-until (lambda () (file-directory? (home-file "src/made")))))
+
+(test "d deletes a file chosen in C-x C-f, after asking"
+  (write-file! "src/doomed.txt" "doomed\n")
+  (options:set! dired:deletion-confirmer (lambda (question) #t))
+  (test-user:press! "C-x C-f")
+  (minibuffer:set-input! (actions-test/acting:prompt) "~/src/doo")
+  (actions-test/acting:settled)
+  (test-user:press! "C-.")
+  (check-equal? "Act on ~/src/doomed.txt: " (actions-test/acting:action-prompt))
+  (test-user:press! "d")
+  (test-runner:wait-until (lambda () (not (file-exists? (home-file "src/doomed.txt")))))
+  (options:unset! dired:deletion-confirmer))
+
 (test "a click while C-. reads the action is not an action, and the read stays"
   (let ([v (actions-test/acting:view)])
     (actions-test/acting:show! (buffers:make "clicked" "some text\n"))
@@ -205,16 +280,23 @@
     (check-equal? "<~/src/text.txt>" (actions-test/acting:text page))
     (check-equal? 16 (views:point (actions-test/acting:view)))))
 
-(test "a category keymap's binding of two keys is reached by typing both"
+(test "a category keymap's binding of two keys is reached by typing both, and after the first which-key lists the keys under it"
   (keys:bind! completion:buffer-action-keymap "x k" buffer-picker:kill-buffer)
+  (options:set! which-key:delay 0)
   (buffers:make "gone" "")
   (switching-to "gone")
   (test-user:press! "C-. x")
+  (check-equal? '("Act on gone: x" ("k" "buffer-picker:kill-buffer")) (action-popup))
+  (options:unset! which-key:delay)
   (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "gone" (actions-test/acting:names)))
   (switching-to "")
   (test-user:press! "C-. x")
   (check-equal? '("x z is not an action") (actions-test/acting:press! "z"))
+  (test-user:press! "C-. x")
+  (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
+  (check-equal? "Quit" (echo-area:current-message))
+  (check (actions-test/acting:prompt))
   (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (keys:unbind! completion:buffer-action-keymap "x k"))
 
@@ -394,9 +476,9 @@
     (test-user:press! "C-g")
     (check-equal? 'quit (actions-test/acting:result r))))
 
-(define (read-action-by-name read-action keymaps text)
+(define (read-action-by-name read-action keymaps target)
   (values
-    (completion:read (string-append "Act on " text ": ")
+    (completion:read (string-append "Act on " (completion:target-text target) ": ")
       (list (completion:source
               (candidates
                 (list->vector

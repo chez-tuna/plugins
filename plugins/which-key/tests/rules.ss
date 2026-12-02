@@ -86,6 +86,15 @@
     (test-user:press! one "z")
     (web:close-client! two)))
 
+(test "keys bound to keys:digit-argument and keys:negative-argument are left out, since they type a count"
+  (keys:bind! keys:global "C-c d 5" keys:digit-argument)
+  (keys:bind! keys:global "C-c d -" keys:negative-argument)
+  (keys:bind! keys:global "C-c d h" which-key-test:honk)
+  (test-user:press! "C-c d")
+  (shown)
+  (check-equal? '("C-c d" ("h" "which-key-test:honk")) (which-key-test:popup))
+  (test-user:press! "h"))
+
 (test "a delay of 0 shows the popup with the screen of the key that leaves keys pending; the delay is finite and not negative"
   (options:set! which-key:delay 0)
   (test-user:press! "C-c w")

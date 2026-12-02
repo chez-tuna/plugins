@@ -578,19 +578,28 @@
     (when (eq? (views:buffer view) b)
       (%point-on! view path))))
 
+(define (%show-in-folder! file)
+  (let ([b (visit (%with-slash (path-parent file)))])
+    (when (%hiding? b (path-last file))
+      (buffers:with-buffer b (options:set-local! omit? #f))
+      (refresh b))
+    (%show-at! b file)))
+
 (commands:define-command (jump [buffer (buffers:current)])
   "Shows the listing of the folder holding BUFFER's file, with point on it; for a listing, its parent's listing, with point on its folder."
   (%check-buffer 'dired:jump buffer)
   (let ([listed (folder buffer)] [file (files:path buffer)])
     (cond
       [listed (%show-at! (visit (%parent-folder listed)) (substring listed 0 (fx- (string-length listed) 1)))]
-      [file
-       (let ([b (visit (%with-slash (path-parent file)))])
-         (when (%hiding? b (path-last file))
-           (buffers:with-buffer b (options:set-local! omit? #f))
-           (refresh b))
-         (%show-at! b file))]
+      [file (%show-in-folder! file)]
       [else (%show-listing! (visit (files:directory buffer)))])))
+
+(commands:define-command (jump-to-file [path (ask:file-name "Jump to file: ")] [other-view? (and (commands:prefix-argument) #t)])
+  "Shows the listing of the folder holding PATH, with point on it, as dired:jump does for a buffer's file; with OTHER-VIEW?, in another view, which it selects."
+  (let ([path (%named-path 'dired:jump-to-file path)])
+    (if other-view?
+        (layout:call-with-overriding-action layout:display-in-other-view (lambda () (%show-in-folder! path)))
+        (%show-in-folder! path))))
 
 (commands:define-command (up [buffer (buffers:current)])
   "Shows the listing of the parent of the folder the listing BUFFER lists, with point on that folder."
@@ -907,9 +916,8 @@
             [(always) #t]
             [else (ask:yes-or-no? (format question (%name path)))])))))
 
-(define (%delete-paths! paths chosen-by)
-  (let* ([trash? (files:delete-by-moving-to-trash?)]
-         [verb (if trash? "Trash" "Delete")])
+(define (%delete-paths! paths chosen-by trash?)
+  (let ([verb (if trash? "Trash" "Delete")])
     (if (%show-names-while " *Deletions*" (map %name paths)
           (lambda () ((deletion-confirmer) (format "~a ~a? " verb (%files-text paths chosen-by)))))
         (let ([allowed? (%recursion-allowed? (recursive-deletes)
@@ -927,7 +935,22 @@
 (commands:define-command (delete [paths (%current-paths 'dired:delete)])
   "Asks, then deletes PATHS, or moves them to the trash when files:delete-by-moving-to-trash? is true."
   (%check-paths 'dired:delete paths)
-  (%delete-paths! paths (%chosen-by)))
+  (%delete-paths! paths (%chosen-by) (files:delete-by-moving-to-trash?)))
+
+(define (%named-path who path)
+  (unless (string? path)
+    (assertion-violation who "not a string" path))
+  (%without-slash (files:expanded-path path (files:directory))))
+
+;; As Emacs's delete-file, C-u deletes outright where the files would go
+;; to the trash.
+(define (%read-deletion)
+  (let ([trash? (and (files:delete-by-moving-to-trash?) (not (commands:prefix-argument)))])
+    (values (ask:file-name (if trash? "Move file to trash: " "Delete file: ")) trash?)))
+
+(commands:define-command (delete-file [(path trash?) (%read-deletion)])
+  "Asks, then deletes PATH, a file or a folder, as dired:delete deletes the paths of a listing, or with TRASH? moves it to the trash."
+  (%delete-paths! (list (%named-path 'dired:delete-file path)) #\* trash?))
 
 (commands:define-command (delete-flagged [buffer (buffers:current)])
   "Deletes the entries of the listing BUFFER flagged D."
@@ -936,7 +959,7 @@
                     (filter (lambda (e) (eqv? (document:node-attribute e 'mark) #\D)) (%entries buffer)))])
     (if (null? paths)
         (ask:message "(No deletions requested)")
-        (%delete-paths! paths #\D))))
+        (%delete-paths! paths #\D (files:delete-by-moving-to-trash?)))))
 
 ;; By the views after the selected one, as Emacs's dired-dwim-target-next
 ;; takes the next windows, rather than by which view was selected last.
@@ -1031,15 +1054,33 @@
         (%point-on! view (car landed))))
     (ask:message summary)))
 
+(define (%rename! who paths target)
+  (%operate! who "move" "Moved" paths target (lambda (path) #t) files:rename-file #f))
+
+(define (%copy! who paths target)
+  (%operate! who "copy" "Copied" paths target
+    (%recursion-allowed? (recursive-copies) "Recursive copies of ~a? " paths)
+    files:copy-file #\C))
+
 (commands:define-command (rename [paths (%current-paths 'dired:rename)] [target (%read-target 'dired:rename "Rename")])
   "Renames the one path of PATHS to TARGET, or moves each into the folder TARGET; buffers visiting them follow."
-  (%operate! 'dired:rename "move" "Moved" paths target (lambda (path) #t) files:rename-file #f))
+  (%rename! 'dired:rename paths target))
 
 (commands:define-command (copy [paths (%current-paths 'dired:copy)] [target (%read-target 'dired:copy "Copy")])
   "Copies the one path of PATHS to TARGET, or each into the folder TARGET; copies listed are marked C."
-  (%operate! 'dired:copy "copy" "Copied" paths target
-    (%recursion-allowed? (recursive-copies) "Recursive copies of ~a? " paths)
-    files:copy-file #\C))
+  (%copy! 'dired:copy paths target))
+
+(define (%read-path-and-target who verb)
+  (let ([path (ask:file-name (string-append verb " file: "))])
+    (values path (ask:file-name (%target-question verb (list (%named-path who path))) (%target-folder)))))
+
+(commands:define-command (rename-file [(path target) (%read-path-and-target 'dired:rename-file "Rename")])
+  "Renames PATH to TARGET, or moves it into the folder TARGET, as dired:rename does."
+  (%rename! 'dired:rename-file (list (%named-path 'dired:rename-file path)) target))
+
+(commands:define-command (copy-file [(path target) (%read-path-and-target 'dired:copy-file "Copy")])
+  "Copies PATH to TARGET, or into the folder TARGET, as dired:copy does."
+  (%copy! 'dired:copy-file (list (%named-path 'dired:copy-file path)) target))
 
 (commands:define-command (make-folder [path (ask:file-name "Create folder: " (files:directory))])
   "Makes the folder PATH and any missing folder above it, then puts point on the first folder made."
@@ -1324,6 +1365,11 @@
 (keys:bind! name-keymap "<mouse-2>" mouse-find-file)
 (keys:bind! name-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! name-keymap "<drag-mouse-1>" keys:ignore)
+(keys:bind! completion:file-action-keymap "d" delete-file)
+(keys:bind! completion:file-action-keymap "r" rename-file)
+(keys:bind! completion:file-action-keymap "c" copy-file)
+(keys:bind! completion:file-action-keymap "+" make-folder)
+(keys:bind! completion:file-action-keymap "j" jump-to-file)
 (spawn-task (lambda (restore) (%reopen!)))
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list mark unmark flag-deletion toggle-marks))

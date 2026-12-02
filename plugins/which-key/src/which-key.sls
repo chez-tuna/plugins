@@ -12,7 +12,10 @@
 (define-record-type (%waiting %make-waiting %waiting?)
   (sealed #t)
   (fields (mutable timer %waiting-timer %waiting-timer-set!)
-          (mutable ready %waiting-ready %waiting-ready-set!)))
+          (mutable ready %waiting-ready %waiting-ready-set!)
+          (mutable read-timer %waiting-read-timer %waiting-read-timer-set!)
+          (mutable read-ready %waiting-read-ready %waiting-read-ready-set!)
+          (mutable follow? %waiting-follow? %waiting-follow?-set!)))
 
 ;; Weak, since a key whose command was paused when its client went away
 ;; returns afterwards and makes an entry again.
@@ -20,7 +23,7 @@
 
 (define (%waiting-of client)
   (or (eq-hashtable-ref %clients client #f)
-      (let ([w (%make-waiting #f #f)])
+      (let ([w (%make-waiting #f #f #f #f #f)])
         (eq-hashtable-set! %clients client w)
         w)))
 
@@ -33,10 +36,16 @@
   (%stop-timer! w)
   (%waiting-ready-set! w #f))
 
+(define (%stop-read-timer! w)
+  (when (%waiting-read-timer w)
+    (timers:cancel! (%waiting-read-timer w))
+    (%waiting-read-timer-set! w #f)))
+
 (define (%forget-client! client)
   (let ([w (eq-hashtable-ref %clients client #f)])
     (when w
       (%stop-timer! w)
+      (%stop-read-timer! w)
       (eq-hashtable-delete! %clients client))))
 
 (define (%first-key keys)
@@ -81,9 +90,13 @@
 
 ;; A key that runs a command returns only when the command ends, which
 ;; may be after a pause, so a key counts as leaving keys pending only when
-;; the pending keys are the ones it made.
+;; the pending keys are the ones it made. The command a key read resumes
+;; may read again only after the key returns, so whether the read's popup
+;; was shown is kept for that next read.
 (define (%follow-keys press client key)
-  (let ([before (keys:pending client)] [name (if (pair? key) (car key) key)])
+  (let ([before (keys:pending client)] [name (if (pair? key) (car key) key)] [read (keys:reading-keymaps client)])
+    (let ([w (%waiting-of client)])
+      (%waiting-follow?-set! w (and read (eq? read (%waiting-read-ready w)))))
     (press client key)
     (let ([pending (keys:pending client)] [w (%waiting-of client)])
       (cond
@@ -91,6 +104,32 @@
         [(not (string=? pending (if before (string-append before " " name) name))) (void)]
         [(and before (%waiting-ready w) (%extends? pending (%waiting-ready w))) (void)]
         [else (%waiting-ready-set! w #f) (%wait! client w pending)]))))
+
+(define (%wait-for-read! client w keymaps)
+  (%stop-read-timer! w)
+  (%waiting-read-ready-set! w #f)
+  (if (or (%waiting-follow? w) (zero? (delay)))
+      (begin
+        (%waiting-follow?-set! w #f)
+        (%waiting-read-ready-set! w keymaps))
+      (call-as-owner %self
+        (lambda ()
+          (%waiting-read-timer-set! w
+            (timers:run-after (delay)
+              (lambda ()
+                (%waiting-read-timer-set! w #f)
+                (when (eq? (keys:reading-keymaps client) keymaps)
+                  (%waiting-read-ready-set! w keymaps)))))))))
+
+(define %follow-read
+  (case-lambda
+    [(read) (read)]
+    [(read prompt) (read prompt)]
+    [(read prompt keymaps)
+     (let ([client (web:current-client)])
+       (when (and client keymaps)
+         (%wait-for-read! client (%waiting-of client) keymaps)))
+     (read prompt keymaps)]))
 
 (define (%named-key? key) (member key '("RET" "SPC" "TAB" "ESC" "DEL")))
 
@@ -131,8 +170,8 @@
        (%key<? (substring a 2 (string-length a)) (substring b 2 (string-length b)))]
       [else (string<? a b)])))
 
-(define (%following client keys)
-  (let ([start (string-append keys " ")] [found (make-hashtable string-hash string=?)])
+(define (%following keys keymaps)
+  (let ([start (if keys (string-append keys " ") "")] [found (make-hashtable string-hash string=?)])
     (for-each
       (lambda (decided)
         (for-each
@@ -143,20 +182,27 @@
                   (unless (hashtable-contains? found key)
                     (hashtable-set! found key (and (string=? key rest) (cdr binding))))))))
           (cdr decided)))
-      (keys:active-bindings client))
-    (let-values ([(following commands) (hashtable-entries found)])
-      (list-sort (lambda (a b) (%key<? (car a) (car b)))
-                 (map cons (vector->list following) (vector->list commands))))))
+      (keys:bindings-in keymaps))
+    (%in-key-order found)))
 
-(define (%label client prefix)
+;; Left out, since they only type a count for the command after them.
+(define (%counting? command) (and (memq command (list keys:digit-argument keys:negative-argument)) #t))
+
+(define (%in-key-order found)
+  (let-values ([(following bound) (hashtable-entries found)])
+    (list-sort (lambda (a b) (%key<? (car a) (car b)))
+               (filter (lambda (f) (not (%counting? (cdr f))))
+                       (map cons (vector->list following) (vector->list bound))))))
+
+(define (%label prefix keymaps)
   (let ([label (tables:ref labels prefix #f)])
     (cond
       [(string? label) label]
       [label (assertion-violation 'which-key:labels "not a string" label)]
       [else
-       (or (let ([keymap (keys:lookup client prefix)])
+       (or (let ([keymap (keys:lookup-in keymaps prefix)])
              (and (tables:table? keymap)
-                  (not (memq keymap (keys:active-keymaps client)))
+                  (not (memq keymap keymaps))
                   (tables:documentation keymap)))
            "prefix")])))
 
@@ -164,11 +210,14 @@
   (sealed #t)
   (fields (immutable key %entry-key) (immutable text %entry-text) (immutable label? %entry-label?)))
 
-(define (%entry-of client keys following)
+(define (%entry-of keys keymaps following)
   (let ([key (car following)] [command (cdr following)])
     (if command
         (%make-entry key (symbol->string (commands:command-name command)) #f)
-        (%make-entry key (string-append "+" (%label client (string-append keys " " key))) #t))))
+        (%make-entry key (string-append "+" (%label (if keys (string-append keys " " key) key) keymaps)) #t))))
+
+(define (%entries keys keymaps)
+  (map (lambda (f) (%entry-of keys keymaps f)) (%following keys keymaps)))
 
 (define (%draw-entry e)
   (let ([key (%entry-key e)])
@@ -184,20 +233,37 @@
 (define (%longest strings)
   (fold-left (lambda (n s) (fxmax n (string-length s))) 0 strings))
 
+(define (%draw-popup header entries)
+  (if (null? entries)
+      '()
+      (haml
+        (:div.which-key
+          ([style "--which-key-key-size:" (%longest (map %entry-key entries))
+                  ";--which-key-text-size:" (%longest (map %entry-text entries))])
+          header
+          (:ul.which-key-keys (map %draw-entry entries))))))
+
+(define (%prefix-header keys) (haml (:header.which-key-prefix (:kbd keys))))
+
+;; The popup covers the prompt line, where the read's prompt shows, so it
+;; shows the prompt itself.
+(define (%read-header prompt keys)
+  (cond
+    [prompt (haml (:header.which-key-prompt (keys:prompt-text prompt) (when keys (haml (:kbd keys)))))]
+    [keys (%prefix-header keys)]
+    [else '()]))
+
 (define (%popup client)
-  (let ([keys (keys:pending client)] [w (eq-hashtable-ref %clients client #f)])
-    (if (and keys w (%waiting-ready w) (%extends? keys (%waiting-ready w))
-             (tables:table? (keys:lookup client keys)))
-        (let ([entries (map (lambda (f) (%entry-of client keys f)) (%following client keys))])
-          (if (null? entries)
-              '()
-              (haml
-                (:div.which-key
-                  ([style "--which-key-key-size:" (%longest (map %entry-key entries))
-                          ";--which-key-text-size:" (%longest (map %entry-text entries))])
-                  (:header.which-key-prefix (:kbd keys))
-                  (:ul.which-key-keys (map %draw-entry entries))))))
-        '())))
+  (let ([keys (keys:pending client)] [read (keys:reading-keymaps client)] [w (eq-hashtable-ref %clients client #f)])
+    (cond
+      [read
+       (if (and w (eq? read (%waiting-read-ready w)))
+           (%draw-popup (%read-header (keys:reading-prompt client) keys) (%entries keys read))
+           '())]
+      [(and keys w (%waiting-ready w) (%extends? keys (%waiting-ready w))
+            (tables:table? (keys:lookup client keys)))
+       (%draw-popup (%prefix-header keys) (%entries keys (keys:active-keymaps client)))]
+      [else '()])))
 
 ;; The wrapper is drawn even with no popup, so showing or hiding one
 ;; morphs only the popup.
@@ -206,5 +272,6 @@
 
 (tables:set! web:stylesheets 'which-key "which-key/which-key.css")
 (advice-add! keys:press! %follow-keys)
+(advice-add! keys:read-key-sequence %follow-read)
 (advice-add! layout:screen %add-popup)
 (hooks:add! web:client-removed %forget-client!)

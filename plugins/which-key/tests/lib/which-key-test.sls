@@ -32,7 +32,8 @@
     [(client)
      (let ([shown (%one-of (test-user:screen client) "which-key")])
        (and shown
-            (cons (test-user:element-text (%one-of shown "which-key-prefix"))
+            (cons (let ([header (or (%one-of shown "which-key-prefix") (%one-of shown "which-key-prompt"))])
+                    (and header (test-user:element-text header)))
                   (map %entry (test-user:elements shown "which-key-entry")))))]))
 
 (define (shows?) (and (popup) #t))

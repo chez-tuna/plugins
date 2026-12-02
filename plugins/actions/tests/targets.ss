@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (hooks) (tables) (keys) (commands) (buffers) (document) (views)
+(import (tuna) (test) (test-user) (test-runner) (web) (hooks) (tables) (keys) (commands) (buffers) (document) (views)
         (layout) (files) (auto-mode) (modes) (prog) (syntax) (kill-ring) (editing) (ask) (minibuffer) (completion)
         (completion-list) (completion-popup) (layout-float) (help) (file-picker) (browse-url) (chez-scheme)
         (chez-scheme-completion) (dired) (shell-commands) (actions) (actions-test acting))
@@ -36,6 +36,36 @@
     (check-equal? "Act on user_id: " (actions-test/acting:action-prompt))
     (check-equal? '() (actions-test/acting:press! "w"))
     (check-equal? '("user_id") (kill-ring:current))))
+
+(define (drawn-as-target client)
+  (map test-user:element-text
+       (filter (lambda (e) (equal? "actions.target" (test-user:element-attribute e "data-face")))
+               (test-user:elements-with (test-user:screen client) "data-face"))))
+
+(test "while C-. waits for its key, the target's place is drawn in actions:target, to the client acting only, and C-. again draws the next"
+  (let ([notes (scheme-buffer "drawn.ss" "(f user_id)\n")] [other (test-user:open-client)])
+    (actions-test/acting:at! notes "user_id" 2)
+    (test-user:press! "C-.")
+    (check-equal? '(("user_id") ()) (list (drawn-as-target (test-user:client)) (drawn-as-target other)))
+    (test-user:press! "C-.")
+    (check-equal? '("(f user_id)") (drawn-as-target (test-user:client)))
+    (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
+    (check-equal? '() (drawn-as-target (test-user:client)))
+    (web:close-client! other)))
+
+(define (read-by-line read-action keymaps target)
+  (ask:line "Action: ")
+  (values actions:copy #f))
+
+(test "a prompter that advice puts in actions:read-action's place keeps the target drawn while it reads"
+  (let ([notes (scheme-buffer "advised.ss" "(g item)\n")])
+    (actions-test/acting:at! notes "item" 2)
+    (advice-add! actions:read-action read-by-line)
+    (test-user:press! "C-.")
+    (check-equal? '("item") (drawn-as-target (test-user:client)))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g"))
+    (check-equal? '() (drawn-as-target (test-user:client)))
+    (advice-remove! actions:read-action read-by-line)))
 
 (test "a Tuna name is a name wherever it is written, and h describes it by its export"
   (let ([bs (actions-test/acting:show! (files:visit (plugin-source "buffers")))])

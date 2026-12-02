@@ -196,6 +196,23 @@
   "Visits PATH, read from files:recent-files, and shows its buffer in the selected view."
   (find-file path))
 
+(define (%read-recent-to-forget)
+  (let ([recent (files:recent-files)])
+    (when (null? recent)
+      (error 'file-picker:forget-recent-file "the list is empty"))
+    (completion:read "Forget recent file: "
+      (list (completion:source
+              (candidates (list->vector (map (lambda (path) (cons (files:abbreviated-path path) path)) recent)))
+              (in-order)
+              (category completion:file-category))))))
+
+;; The history too, since a name in it ranks first in the next file read.
+(commands:define-command (forget-recent-file [path (%read-recent-to-forget)])
+  "Takes PATH off files:recent-files, with files:forget-recent!, and off file-picker:file-name-history, as typed or as files:abbreviated-path writes it."
+  (files:forget-recent! path)
+  (let ([written (list path (files:abbreviated-path path))])
+    (saved:set! file-name-history (remp (lambda (entry) (member entry written)) (file-name-history)))))
+
 (define (%from folder)
   (let ([n (string-length folder)])
     (lambda (path)
@@ -307,4 +324,6 @@
 (keys:bind! keys:global "C-x 4 f" find-file-other-view)
 (keys:bind! keymap "C-x C-d" switch-folder)
 (keys:bind! completion:file-action-keymap "f" find-file)
+(keys:bind! completion:file-action-keymap "o" find-file-other-view)
+(keys:bind! completion:file-action-keymap "\\" forget-recent-file)
 (hooks:add! completion:target-finders file-name-target -10)

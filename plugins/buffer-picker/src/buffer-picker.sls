@@ -1,5 +1,5 @@
 #!tuna
-(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (hooks) (options) (saved))
+(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved))
 
 (saved:define-saved buffer-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -135,9 +135,31 @@
   (buffers:kill! buffer)
   (void))
 
+;; The buffer is read first, as Embark's embark-rename-buffer reads it,
+;; so an action on a buffer chosen anywhere renames that buffer.
+(define (%read-rename)
+  (let ([b (read-buffer "Rename buffer: " buffer-history (%current-buffer))])
+    (values b (ask:line (string-append "Rename " (buffers:name b) " to: ") (buffers:name b)))))
+
+(commands:define-command (rename-buffer [(buffer name) (%read-rename)] [unique? (commands:prefix-argument)])
+  "Gives BUFFER the name NAME, which no other buffer may have; with UNIQUE?, NAME or the first of NAME<2>, NAME<3> and so on not in use."
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'buffer-picker:rename-buffer "not a buffer" buffer))
+  (unless (string? name)
+    (assertion-violation 'buffer-picker:rename-buffer "not a string" name))
+  (when (string=? name "")
+    (error 'buffer-picker:rename-buffer "Empty string is invalid as a buffer name"))
+  (let ([other (buffers:find name)])
+    (cond
+      [(or (not other) (eq? other buffer)) (buffers:rename! buffer name)]
+      [unique? (buffers:rename! buffer (buffers:free-name name))]
+      [else (error 'buffer-picker:rename-buffer (format "Buffer name ‘~a’ is in use" name))])))
+
 (hooks:add! excluded internal-buffer?)
 (keys:bind! keys:global "C-x b" switch-to-buffer)
 (keys:bind! keys:global "C-x 4 b" switch-to-buffer-other-view)
 (keys:bind! keys:global "C-x k" kill-buffer)
 (keys:bind! completion:buffer-action-keymap "b" switch-to-buffer)
 (keys:bind! completion:buffer-action-keymap "k" kill-buffer)
+(keys:bind! completion:buffer-action-keymap "o" switch-to-buffer-other-view)
+(keys:bind! completion:buffer-action-keymap "r" rename-buffer)

@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (timers) (options) (keys) (tables) (commands) (buffers) (document) (views)
         (layout) (files) (completion) (completion-list) (buffer-picker) (file-picker) (save-place)
-        (completion-test sessions) (completion-test picking))
+        (saved) (completion-test sessions) (completion-test picking))
 
 (define (home name) (string-append (getenv "HOME") "/" name))
 
@@ -47,6 +47,27 @@
   (test-user:press! "RET")
   (check (completion-test/picking:session))
   (check-equal? '() (completion-test/picking:quit!)))
+
+(test "file-picker:forget-recent-file reads a recent file, a match required, and takes it off the list"
+  (write! "d.txt" "d\n")
+  (buffers:kill! (files:visit (home "d.txt")))
+  (test-runner:wait-until (lambda () (member (home "d.txt") (files:recent-files))))
+  (saved:set! file-picker:file-name-history (append (list "~/d.txt" (home "d.txt")) (file-picker:file-name-history)))
+  (keys:bind! keys:global "C-c f" file-picker:forget-recent-file)
+  (test-user:press! "C-c f")
+  (check-equal? "Forget recent file: " (question))
+  (check-equal? '("~/d.txt" "~/b.txt" "~/a.txt") (completion-test/picking:choices))
+  (test-user:type! "zzz")
+  (test-user:press! "RET")
+  (check (completion-test/picking:session))
+  (test-user:press! "M-DEL")
+  (test-user:type! "~/d")
+  (check-equal? '("~/d.txt") (completion-test/picking:choices))
+  (completion-test/picking:press-until-ended! "RET" file-picker:forget-recent-file)
+  (check-equal? #f (member (home "d.txt") (files:recent-files)))
+  (check-equal? '() (filter (lambda (entry) (member entry (list "~/d.txt" (home "d.txt")))) (file-picker:file-name-history)))
+  (check-equal? (list (home "b.txt") (home "a.txt")) (filter (lambda (p) (member p (list (home "a.txt") (home "b.txt")))) (files:recent-files)))
+  (keys:unbind! keys:global "C-c f"))
 
 (test "RET visits the file chosen and shows it in the selected view, at its saved place"
   (test-user:press! "C-c r")

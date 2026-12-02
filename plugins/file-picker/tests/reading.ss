@@ -200,5 +200,7 @@
     (check-equal? '() (completion-test/picking:quit!))
     (check-equal? (list #f #t) (list (minibuffer:current-prompt) (eq? before (views:buffer (layout:selected-view)))))))
 
-(test "f finds a file chosen in any read of file names"
-  (check (eq? file-picker:find-file (keys:lookup-in (list completion:file-action-keymap) "f"))))
+(test "f, o and \\ act on a file chosen in any read of file names"
+  (check (eq? file-picker:find-file (keys:lookup-in (list completion:file-action-keymap) "f")))
+  (check (eq? file-picker:find-file-other-view (keys:lookup-in (list completion:file-action-keymap) "o")))
+  (check (eq? file-picker:forget-recent-file (keys:lookup-in (list completion:file-action-keymap) "\\"))))

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (keys) (jobs) (buffers) (views) (layout) (layout-split)
+(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (keys) (commands) (jobs) (buffers) (views) (layout) (layout-split)
         (files) (minibuffer) (completion) (completion-list) (buffer-picker) (completion-test sessions) (minibuffer-test reading) (minibuffer-test screen) (completion-test picking))
 
 (define (check-eq? a b) (check (eq? a b)))
@@ -412,9 +412,49 @@
     (test-user:press! "RET")
     (check-equal? (list '(("src" #f) ("newer" #f)) #f) (list (views-shown) (eq? start (view))))))
 
-(test "b and k act on a buffer chosen in any read of buffers"
+(test "b, k, o and r act on a buffer chosen in any read of buffers"
   (check-eq? buffer-picker:switch-to-buffer (keys:lookup-in (list completion:buffer-action-keymap) "b"))
-  (check-eq? buffer-picker:kill-buffer (keys:lookup-in (list completion:buffer-action-keymap) "k")))
+  (check-eq? buffer-picker:kill-buffer (keys:lookup-in (list completion:buffer-action-keymap) "k"))
+  (check-eq? buffer-picker:switch-to-buffer-other-view (keys:lookup-in (list completion:buffer-action-keymap) "o"))
+  (check-eq? buffer-picker:rename-buffer (keys:lookup-in (list completion:buffer-action-keymap) "r")))
+
+(test "buffer-picker:rename-buffer reads a buffer, the current one by default, then its new name, the old one by default"
+  (only! "notes" "other")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (let ([r (minibuffer-test/reading:start! (lambda () (commands:run buffer-picker:rename-buffer)))])
+    (check-equal? "notes" (completion-test/picking:selected))
+    (test-user:press! "RET")
+    (check-equal? "Rename notes to: " (minibuffer-test/screen:question))
+    (test-user:type! "jots")
+    (test-user:press! "RET")
+    (minibuffer-test/reading:result r))
+  (check-equal? '("jots" "other") (sort string<? (order)))
+  (let ([r (minibuffer-test/reading:start! (lambda () (commands:run buffer-picker:rename-buffer)))])
+    (test-user:press! "RET")
+    (test-user:press! "RET")
+    (minibuffer-test/reading:result r))
+  (check-equal? '("jots" "other") (sort string<? (order))))
+
+(test "buffer-picker:rename-buffer refuses a name another buffer has, and an empty name; with UNIQUE?, it takes the first free name after it"
+  (only! "notes" "other" "other<2>")
+  (check-raises (test-runner:raised-with 'buffer-picker:rename-buffer "Buffer name ‘other’ is in use")
+                (buffer-picker:rename-buffer (buffers:find "notes") "other" #f))
+  (check-raises (test-runner:raised-with 'buffer-picker:rename-buffer "Empty string is invalid as a buffer name")
+                (buffer-picker:rename-buffer (buffers:find "notes") "" #f))
+  (check-equal? '("notes" "other" "other<2>") (sort string<? (order)))
+  (buffer-picker:rename-buffer (buffers:find "notes") "other" #t)
+  (check-equal? '("other" "other<2>" "other<3>") (sort string<? (order))))
+
+(test "C-u before buffer-picker:rename-buffer makes the name unique"
+  (only! "notes" "other")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (keys:bind! keys:global "C-c n" buffer-picker:rename-buffer)
+  (test-user:press! "C-u C-c n")
+  (test-user:press! "RET")
+  (test-user:type! "other")
+  (completion-test/picking:press-until-ended! "RET" buffer-picker:rename-buffer)
+  (check-equal? '("other" "other<2>") (sort string<? (order)))
+  (keys:unbind! keys:global "C-c n"))
 
 (test "a location whose line is #f visits its file and shows it where the visit put it, both when chosen and in a preview"
   (let* ([path (home-file "noline.txt" "one\ntwo\nthree\n")]

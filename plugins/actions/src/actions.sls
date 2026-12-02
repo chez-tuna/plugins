@@ -1,6 +1,6 @@
 #!tuna
 (import (completion) (minibuffer) (keys) (commands) (views) (layout) (editing) (sexp) (comment) (kill-ring) (web) (ask)
-        (buffers) (browse-url) (hooks) (options) (tables))
+        (buffers) (browse-url) (faces) (hooks) (options) (tables))
 
 (options:define-option quit-after-action? #t boolean?
   "Whether an action quits the read whose candidate it acts on; C-u before C-. or C-; reverses it once.")
@@ -9,6 +9,8 @@
   "Maps a category to the command actions:act-default runs on a target of that category, in place of choosing a read's target as RET does, or of the RET binding of the target's keymaps.")
 
 (tables:define-table general-keymap "The actions on every target, searched after the target's category's keymaps.")
+
+(define target 'actions.target)
 
 (define (%read-session)
   (let ([s (completion:current-session)])
@@ -78,34 +80,67 @@
 
 (define (%make-quit) (make-cancelled #f))
 
+(define-record-type (%drawn %make-drawn %drawn?)
+  (sealed #t)
+  (fields (immutable task %drawn-task) (immutable view %drawn-view) (immutable buffer %drawn-buffer)
+          (immutable target %drawn-target)))
+
+;; Weak, since a client's entry is only looked at while its task runs.
+(define %drawn-targets (make-weak-eq-hashtable))
+
+;; The entry is drawn only while the task that made it runs, so a quit, a
+;; raise or a stop of act, which end its task, end the drawing too.
+(define (%target-spans view client start end)
+  (let ([d (eq-hashtable-ref %drawn-targets client #f)])
+    (if (and d (eq? view (%drawn-view d)) (eq? (views:buffer view) (%drawn-buffer d))
+             (not (eq? (task-state (%drawn-task d)) 'done)))
+        (let* ([t (%drawn-target d)]
+               [s (fxmax start (completion:target-start t))] [e (fxmin end (completion:target-end t))])
+          (if (fx< s e) (list (list s e (list (cons 'face (list target faces:highlight))))) '()))
+        '())))
+
+;; The target is drawn around the prompter, not inside it, so a prompter
+;; that advice puts in read-action's place draws it too.
+(define (%read-drawing-target keymaps t)
+  (let ([client (web:current-client)] [view (views:current)])
+    (if (and client view (completion:target-start t))
+        (let ([d (%make-drawn (current-task) view (views:buffer view) t)])
+          (eq-hashtable-set! %drawn-targets client d)
+          (let-values ([(command prefix) (read-action keymaps t)])
+            (when (eq? (eq-hashtable-ref %drawn-targets client #f) d)
+              (eq-hashtable-delete! %drawn-targets client))
+            (values command prefix)))
+        (read-action keymaps t))))
+
+(define (%last-key sequence) (car (last-pair (keys:sequence-keys sequence))))
+
 ;; A read returns quit keys as data, so one cancels here, and says so, as
 ;; a quit key does outside a read. Once a prefix argument is begun, a digit
 ;; goes on typing it even where the keymaps bind the digit, as after C-u.
-;; Before the first key the client's own keymaps give C-u, M-<digit> and
-;; M--, which the target's keymaps do not bind.
-(define (read-action keymaps text)
+;; The client's own keymaps give one key, C-u, M-<digit> or M--, which
+;; the target's keymaps do not bind.
+(define (read-action keymaps target)
   (unless (and (list? keymaps) (for-all tables:table? keymaps))
     (assertion-violation 'actions:read-action "not a list of keymaps" keymaps))
-  (unless (string? text)
-    (assertion-violation 'actions:read-action "not a string" text))
-  (let ([client (web:current-client)] [question (string-append "Act on " text ": ")])
-    (let loop ([prefix #f] [begun? #f] [typed #f])
-      (let* ([key (keys:read-key question)] [name (and (string? key) key)])
+  (unless (completion:target? target)
+    (assertion-violation 'actions:read-action "not a target" target))
+  (let ([client (web:current-client)] [question (string-append "Act on " (completion:target-text target) ": ")])
+    (let loop ([prefix #f] [begun? #f])
+      (let* ([searched (if begun? (cons keys:universal-argument-keymap keymaps) keymaps)]
+             [sequence (keys:read-key-sequence question searched)])
         (cond
-          [(not name) (errorf 'actions:read-action "~a is not an action" (keys:event-key key))]
-          [(member name (keys:quit-keys))
+          [(not (string? sequence)) (errorf 'actions:read-action "~a is not an action" (keys:event-key sequence))]
+          [(member (%last-key sequence) (keys:quit-keys))
            (ask:message "Quit")
            (raise (%make-quit))]
-          [(and (not typed) (string=? name "RET")) (values act-default prefix)]
+          [(string=? sequence "RET") (values act-default prefix)]
           [else
-           (let* ([sequence (if typed (string-append typed " " name) name)]
-                  [found (keys:lookup-in (if (and begun? (not typed)) (cons keys:universal-argument-keymap keymaps) keymaps)
-                                         sequence)]
-                  [prefix-command (find %prefix-command? (list found (and (not found) (not typed) (keys:lookup client name))))])
+           (let* ([found (keys:lookup-in searched sequence)]
+                  [one-key? (null? (cdr (keys:sequence-keys sequence)))]
+                  [prefix-command (find %prefix-command? (list found (and (not found) one-key? (keys:lookup client sequence))))])
              (cond
-               [prefix-command (loop (keys:prefix-after prefix-command sequence prefix) #t #f)]
+               [prefix-command (loop (keys:prefix-after prefix-command sequence prefix) #t)]
                [(commands:command? found) (values (or (keys:command-remapping client found) found) prefix)]
-               [(tables:table? found) (loop prefix begun? sequence)]
                [else (errorf 'actions:read-action "~a is not an action" sequence)]))])))))
 
 (define (%check-read who s)
@@ -211,7 +246,7 @@
 (define (%choose-action targets first)
   (let loop ([i first])
     (let ([t (%nth targets i)])
-      (let-values ([(command prefix) (read-action (%keymaps (completion:target-category t)) (completion:target-text t))])
+      (let-values ([(command prefix) (%read-drawing-target (%keymaps (completion:target-category t)) t)])
         (if (eq? command act)
             (loop (fx+ i (parameterize ([commands:prefix-argument prefix]) (commands:prefix-number))))
             (values t command prefix))))))
@@ -249,6 +284,8 @@
   "Pushes TEXT on the kill ring."
   (kill-ring:push! (list text)))
 
+;; Above search's matches, as Embark's target overlay is above isearch's.
+(tables:set! views:span-sources %target-spans 1001)
 (keys:bind! keys:global "C-." act)
 (keys:bind! keys:global "C-;" act-default)
 (keys:bind! general-keymap "C-." act)

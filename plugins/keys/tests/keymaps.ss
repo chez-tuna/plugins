@@ -261,7 +261,14 @@
           (check-equal? (list (cons "C-c z b" second-command)) (cdr (assq decided-g clicked)))
           (check-equal? (map car typed) (keys:active-keymaps client))
           (check-equal? typed (keys:active-bindings client #f))
-          (check-equal? (keys:active-keymaps client posn) (map car clicked)))))))
+          (check-equal? (keys:active-keymaps client posn) (map car clicked))
+          (check-equal? typed (keys:bindings-in (keys:active-keymaps client)))
+          (check-equal? (list (cons decided-g (list (cons "C-c z a" second-command) (cons "C-c z b" second-command))))
+                        (keys:bindings-in (list decided-g))))))))
+
+(test "bindings-in refuses what is not a list of keymaps"
+  (for-each (lambda (bad) (check-raises (test-runner:raised-with 'keys:bindings-in "not a list of keymaps") (keys:bindings-in bad)))
+            (list 'x (list 'x))))
 
 (test "lookup-in looks keys up in the keymaps given by press!'s one rule, a prefix keymap included, and checks its arguments"
   (tables:define-table in-first)

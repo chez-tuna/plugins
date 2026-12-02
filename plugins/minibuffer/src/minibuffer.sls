@@ -842,11 +842,6 @@
 (define (%hide-echo-area hidden?)
   (or (and (bottom-prompt) #t) (hidden?)))
 
-(define (%keys-prompt-text prompt)
-  (if (string? prompt)
-      prompt
-      (apply string-append (map (lambda (part) (if (string? part) part (cdr part))) prompt))))
-
 ;; A key read's prompt is the reading client's, and the echo area that
 ;; would show it is hidden while a prompt takes its place; Embark adds its
 ;; indicator to the minibuffer's prompt for the same reason.
@@ -855,7 +850,7 @@
     (if (and p prompt (eq? view (shown-in p)) (echo-area:hidden?))
         (let ([q (car (prompt-parts (prompt-node p)))])
           (list (list (fx+ (document:node-start q) 1) (fx- (document:node-end q) 1)
-                      (list (cons 'before (%keys-prompt-text prompt))))))
+                      (list (cons 'before (keys:prompt-text prompt))))))
         '())))
 
 ;; Cleared before the key's command runs, as the echo area's message is,

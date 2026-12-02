@@ -44,7 +44,34 @@
   "Records the next key, read with a prompt that shows text."
   (got! (keys:read-key (list "Key for " (cons #f "x") ": "))))
 
+(tables:define-table named-keymap "Named by a read.")
+
+(commands:define-command (named-command) "Does nothing." (void))
+
+(keys:bind! named-keymap "z k" named-command)
+(keys:bind! named-keymap "q" named-command)
+
+(commands:define-command (read-naming-keymaps)
+  "Records the next key sequence, read with a prompt in named-keymap."
+  (got! (keys:read-key-sequence "Keys: " (list named-keymap))))
+
 (keys:bind! keys:global "C-c k" read-one)
+(keys:bind! keys:global "C-c n" read-naming-keymaps)
+
+(commands:define-command (wait-then-read-named)
+  "Waits for go, then records the next key sequence, read in named-keymap."
+  (suspend (lambda (resume) (set! go resume)))
+  (got! (keys:read-key-sequence "Keys: " (list named-keymap))))
+
+(define named-reader #f)
+
+(commands:define-command (read-named-until-cancelled)
+  "Records its task, then reads a key sequence in named-keymap, recording a cancel."
+  (set! named-reader (current-task))
+  (got! (quit-or (lambda () (keys:read-key-sequence "Keys: " (list named-keymap))))))
+
+(keys:bind! keys:global "C-c m" wait-then-read-named)
+(keys:bind! keys:global "C-c c" read-named-until-cancelled)
 (keys:bind! keys:global "C-c s" read-sequence)
 (keys:bind! keys:global "C-x C-f" visit)
 (keys:bind! keys:global "C-c w" wait-then-read)
@@ -146,7 +173,25 @@
   (test-user:settle)
   (check-equal? '(#f "C-c w") (list (keys:pending (test-user:client)) (keys:reading (test-user:client))))
   (test-user:press! "C-f")
-  (check-equal? '("C-f") (take-got!)))
+  (check-equal? '("C-f") (take-got!))
+  (test-user:press! "C-c m C-x")
+  (go void)
+  (test-user:settle)
+  (check-equal? (list #f "C-c m" (list named-keymap))
+                (list (keys:pending (test-user:client)) (keys:reading (test-user:client)) (keys:reading-keymaps (test-user:client))))
+  (test-user:press! "q")
+  (check-equal? '("q") (take-got!)))
+
+(test "a sequence read in its reader's keymaps that is cancelled mid-sequence leaves no pending keys"
+  (test-user:press! "C-c c z")
+  (check-equal? "z" (keys:pending (test-user:client)))
+  (cancel-task named-reader)
+  (test-user:settle)
+  (check-equal? '(quit) (take-got!))
+  (check-equal? #f (keys:pending (test-user:client)))
+  (test-user:press! "C-c k")
+  (test-user:press! "y")
+  (check-equal? '(("y" #f "C-c k")) (take-got!)))
 
 (test "a read's prompt is given by reading-prompt while the read waits, and by prompt before a temporary keymap's"
   (tables:define-table prompted-temporary "prompted")
@@ -173,6 +218,47 @@
   (check-equal? '("Key for " (#f . "x") ": ") (keys:reading-prompt (test-user:client)))
   (test-user:press! "y")
   (check-equal? '("y") (take-got!)))
+
+(test "a sequence read in keymaps its reader gives finishes by them, pending gives its keys typed, and reading-keymaps the keymaps, to its client only"
+  (let* ([one (test-user:client)] [two (test-user:open-client)])
+    (check-equal? #f (keys:reading-keymaps one))
+    (test-user:press! "C-c n")
+    (check-equal? (list (list named-keymap) #f #f) (list (keys:reading-keymaps one) (keys:reading-keymaps two) (keys:pending one)))
+    (test-user:press! "z")
+    (check-equal? '("z" ()) (list (keys:pending one) (take-got!)))
+    (test-user:press! "k")
+    (check-equal? '(("z k") #f #f) (list (take-got!) (keys:pending one) (keys:reading-keymaps one)))
+    (test-user:press! "C-c n")
+    (test-user:press! "C-x")
+    (check-equal? '("C-x") (take-got!))
+    (test-user:press! "C-c n")
+    (test-user:press! "q")
+    (check-equal? '("q") (take-got!))
+    (test-user:press! "C-c s")
+    (check-equal? #f (keys:reading-keymaps one))
+    (test-user:press! "C-x")
+    (check-equal? "C-x" (keys:pending one))
+    (test-user:press! "C-f")
+    (check-equal? '("C-x C-f") (take-got!))
+    (web:close-client! two)))
+
+(test "a read of one key takes no keymaps, and a sequence read refuses what is not a list of keymaps or #f"
+  (check-raises (lambda (c) (and (message-condition? c) (string=? "incorrect number of arguments ~s to ~s" (condition-message c))))
+                (keys:read-key "Key: " (list named-keymap)))
+  (for-each
+    (lambda (bad)
+      (check-raises (test-runner:raised-with 'keys:read-key-sequence "not a list of keymaps or #f")
+                    (keys:read-key-sequence "Keys: " bad)))
+    (list named-keymap (list 'x) 'x))
+  (check-equal? '(keys:reading-keymaps "not on the main thread")
+                (keys-test:on-thread (lambda () (keys:reading-keymaps (test-user:client))))))
+
+(test "keys:prompt-text gives a keys prompt's text, its shown text with it, without faces"
+  (check-equal? "Key: " (keys:prompt-text "Key: "))
+  (check-equal? "Key for x: " (keys:prompt-text (list "Key for " (cons #f "x") ": ")))
+  (check-equal? "Act on foo: " (keys:prompt-text (list "Act on " (cons 'isearch.fail "foo") ": ")))
+  (for-each (lambda (bad) (check-raises (test-runner:raised-with 'keys:prompt-text "not a prompt") (keys:prompt-text bad)))
+            (list #f '() 'x)))
 
 (test "a read refuses what is no prompt, and needs the main thread and a command a key ran"
   (for-each

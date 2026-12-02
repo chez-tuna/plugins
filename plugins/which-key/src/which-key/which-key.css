@@ -27,8 +27,13 @@
     line-height: var(--tuna-line-height-code);
   }
 
-  .which-key-prefix {
+  .which-key-prefix,
+  .which-key-prompt {
     margin-block-end: var(--tuna-space-2);
+  }
+
+  .which-key-prompt {
+    font-family: var(--tuna-font-ui);
   }
 
   /* The sizes are character counts from the server, which hold only in the code font. */
