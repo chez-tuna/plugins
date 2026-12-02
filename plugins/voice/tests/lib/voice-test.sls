@@ -29,7 +29,7 @@
 
 (define (start-failing input on-result on-end) (jobs:start failing input on-result on-end))
 
-;; voice:model names a file that is not the default, so it is never
+;; voice:model names a file, not an artifact, so it is never
 ;; downloaded; the scripted recogniser reads nothing from it.
 (define (use-model-file!)
   (let ([file (string-append (getenv "HOME") "/model.gguf")])

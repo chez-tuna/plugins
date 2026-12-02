@@ -1,223 +1,112 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (options) (buffers) (runs) (processes) (ask) (voice) (voice-test))
+(import (tuna) (test) (test-runner) (test-user) (options) (tables) (processes) (ask) (downloads) (voice) (voice-test))
 
 (override-set! voice:%start-recognizer voice-test:start-scripted)
 
 (define home (getenv "HOME"))
 (define laptop (test-user:client))
-(define phone (test-user:open-client))
-
-(define folder (string-append home "/.cache/tuna/voice/"))
-(define stored (string-append folder "nemotron-3.5-asr-streaming-0.6b-q8_0-07a08a3a405d.gguf"))
-(define part (string-append stored ".part"))
-(define older (string-append folder "nemotron-3.5-asr-streaming-0.6b-q8_0-000000000000.gguf"))
-(define question "Download the speech model nemotron (984 MB) from huggingface.co into ~/.cache/tuna/voice/? ")
 
 (define (write-file! path text)
   (call-with-output-file path (lambda (p) (put-string p text)) 'truncate))
 
 (define (read-file path) (call-with-input-file path get-string-all))
 
-(define (delete! path) (when (file-exists? path) (delete-file path)))
-
-(define (sha256 text)
-  (let-values ([(status output errors) (processes:run "sha256sum" '() text)])
+(define (sha256 path)
+  (let-values ([(status output errors) (processes:run "sha256sum" (list path))])
     (substring (utf8->string output) 0 64)))
 
-;; No test downloads the model: the download's address and hash are
-;; replaced by a local file's.
+(test "the default model is the pinned nemotron, an artifact of downloads"
+  (check-equal? 'voice:default-model voice:default-model)
+  (check-equal? voice:default-model (options:default voice:model))
+  (check-equal? '("the speech model nemotron" "07a08a3a405d")
+    (list (downloads:artifact-title voice:default-model) (downloads:artifact-version voice:default-model))))
+
+;; No test downloads the model: its artifact's address and hash are a
+;; local file's.
 (define source (string-append home "/source.gguf"))
-(define fifo (string-append home "/fifo"))
-(define source-url #f)
-(define source-hash #f)
-(define commands '())
+(write-file! source "the model")
 
-(define (serve! path hash) (set! source-url (string-append "file://" path)) (set! source-hash hash))
+(tables:set! downloads:artifacts voice:default-model
+  (downloads:artifact "the speech model nemotron" "07a08a3a405d"
+    [any (downloads:file (string-append "file://" source) (sha256 source) 9 "nemotron-3.5-asr-streaming-0.6b-q8_0.gguf")]))
 
-(advice-add! runs:start
-  (lambda (next name command . rest)
-    (if (and (equal? name "*voice download*") (list? command) (fx= 7 (length command))
-             (not (equal? source-url (list-ref command 4))))
-        (begin
-          (set! commands (append commands (list command)))
-          (apply next name (list (list-ref command 0) (list-ref command 1) (list-ref command 2) (list-ref command 3)
-                                 source-url (list-ref command 5) source-hash)
-                 rest))
-        (apply next name command rest))))
+(define stored (string-append home "/.cache/tuna/downloads/voice:default-model/07a08a3a405d/nemotron-3.5-asr-streaming-0.6b-q8_0.gguf"))
 
 (define asked '())
 (define told '())
 (define answer #f)
-(define waiting '())
 
-(options:set! ask:y-or-n-reader
-  (lambda (q)
-    (set! asked (append asked (list q)))
-    (if (eq? answer 'wait)
-        (suspend (lambda (resume) (set! waiting (append waiting (list resume)))))
-        answer)))
-
-(options:set! ask:message-writer
-  (lambda (text)
-    (unless (and (fx>= (string-length text) 16) (string=? "*voice download*" (substring text 0 16)))
-      (set! told (append told (list text))))))
+(options:set! ask:y-or-n-reader (lambda (q) (set! asked (append asked (list q))) answer))
+(options:set! ask:message-writer (lambda (text) (set! told (append told (list text)))))
 
 (define (take-asked!) (let ([a asked]) (set! asked '()) a))
 (define (take-told!) (let ([t told]) (set! told '()) t))
 (define (wait-told text) (test-runner:wait-until (lambda () (member text told))))
 
-(define (feed-fifo! text)
-  (let-values ([(status output errors) (processes:run "/bin/sh" (list "-c" "printf '%s' \"$1\" > \"$0\"" fifo text))])
-    (unless (eqv? status 0) (errorf 'feed-fifo! "~a" (utf8->string errors)))))
-
 (define (listen client) (voice:listen-for-text client (lambda (text) (void)) (lambda (end) (void))))
 
-(test "the default model, missing, is asked about: no answers nothing, and no microphone opens"
+(test "the default model missing, listen-for-text returns #f, opens no microphone, and downloads asks; a no is told after voice's prefix"
   (set! answer #f)
   (check-equal? #f (listen laptop))
-  (check-equal? (list question) (take-asked!))
-  (check-equal? '() (take-told!))
-  (check-equal? #f (buffers:find "*voice download*"))
+  (wait-told "Voice input could not start: the speech model nemotron was not downloaded")
+  (check-equal? (list (format "Download the speech model nemotron 07a08a3a405d from file://~a (0 MB) into ~~/.cache/tuna/downloads/? " source))
+                (take-asked!))
+  (check-equal? '("Voice input could not start: the speech model nemotron was not downloaded") (take-told!))
   (check-equal? '() (voice-test:calls-named laptop "voice-start")))
 
-(test "yes downloads it in *voice download*, from its pinned address to its pinned name; no microphone opens, and dictation does not start once it is there"
-  (write-file! source "the model")
-  (serve! source (sha256 "the model"))
+(test "a yes downloads the model into downloads' folder; dictation does not start once it is there, and the next listening uses it"
   (set! answer #t)
   (check-equal? #f (listen laptop))
-  (check-equal? (list question) (take-asked!))
-  (check-equal? '("Downloading the speech model; see *voice download*") told)
-  (check-equal? (list (list "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/nemotron-3.5-asr-streaming-0.6b-q8_0.gguf"
-                            stored "ba2f13eccd4a5245be728f77e6149bd6a4fdcdd133ff2e08ac6005bcef7a99f1"))
-                (map (lambda (c) (list (list-ref c 4) (list-ref c 5) (list-ref c 6))) commands))
-  (check (buffers:buffer? (buffers:find "*voice download*")))
-  (wait-told "Downloaded the speech model")
-  (check-equal? '("Downloading the speech model; see *voice download*" "Downloaded the speech model") (take-told!))
+  (wait-told "Downloaded the speech model nemotron 07a08a3a405d")
+  (check-equal? '("Downloading the speech model nemotron 07a08a3a405d…" "Downloaded the speech model nemotron 07a08a3a405d") (take-told!))
   (check-equal? "the model" (read-file stored))
-  (check (not (file-exists? part)))
   (check-equal? '() (voice-test:calls-named laptop "voice-start"))
+  (take-asked!)
   (let ([l (listen laptop)])
     (check (voice:listening? l))
-    (check-equal? '() (take-asked!))
+    (check-equal? '(() ()) (list (take-asked!) (take-told!)))
     (voice:stop! l)))
 
-(test "with an older pin's file there the question says Update, and the download deletes that file"
-  (delete! stored)
-  (write-file! older "old model")
-  (set! answer #t)
-  (listen laptop)
-  (check-equal? (list "Update the speech model nemotron (984 MB) from huggingface.co into ~/.cache/tuna/voice/? ") (take-asked!))
-  (wait-told "Downloaded the speech model")
+(test "voice:model may name another artifact, which is downloaded the same way; a refusal of downloads is told after voice's prefix"
+  (tables:set! downloads:artifacts 'test:model
+    (downloads:artifact "the test model" "1" [any (downloads:file (string-append "file://" source) (sha256 source) 9 "model.gguf")]))
+  (options:set! voice:model 'test:model)
+  (options:set! downloads:when-missing (downloads:missing never))
+  (check-equal? #f (listen laptop))
+  (wait-told "Voice input could not start: the test model is not downloaded; downloads:fetch fetches it")
   (take-told!)
-  (check (file-exists? stored))
-  (check (not (file-exists? older))))
-
-(test "while the download runs, a listening tells so and asks nothing"
-  (delete! stored)
-  (let-values ([(status output errors) (processes:run "mkfifo" (list fifo))]) (check-equal? 0 status))
-  (serve! fifo (sha256 "slow model"))
-  (set! answer #t)
-  (listen laptop)
-  (take-asked!)
+  (options:set! downloads:when-missing (downloads:missing always))
+  (check-equal? #f (listen laptop))
+  (wait-told "Downloaded the test model 1")
   (take-told!)
-  (check-equal? #f (listen phone))
+  (let ([l (listen laptop)])
+    (check (voice:listening? l))
+    (voice:stop! l))
   (check-equal? '() (take-asked!))
-  (check-equal? '("The speech model is still downloading; see *voice download*") (take-told!))
-  (feed-fifo! "slow model")
-  (wait-told "Downloaded the speech model")
-  (take-told!)
-  (check-equal? "slow model" (read-file stored)))
+  (options:unset! downloads:when-missing voice:model))
 
-(test "when two devices both answer yes, the second answer finds the download going and only tells so"
-  (delete! stored)
-  (serve! fifo (sha256 "the model"))
-  (set! answer 'wait)
-  (let ([before (length commands)] [first (spawn-task (lambda (restore) (listen laptop)))]
-        [second (spawn-task (lambda (restore) (listen phone)))])
-    (test-runner:wait-until (lambda () (fx= (length waiting) 2)))
-    (check-equal? (list question question) (take-asked!))
-    (let ([resumes waiting])
-      (set! waiting '())
-      ((car resumes) (lambda () #t))
-      (test-runner:wait-until (lambda () (memq 'done (map task-state (list first second)))))
-      ((cadr resumes) (lambda () #t))
-      (check-equal? '(#f #f) (map test-runner:join (list first second))))
-    (feed-fifo! "the model")
-    (wait-told "Downloaded the speech model")
-    (check-equal? '("Downloading the speech model; see *voice download*"
-                    "The speech model is still downloading; see *voice download*"
-                    "Downloaded the speech model")
-                  (take-told!))
-    (check-equal? (fx+ before 1) (length commands))))
-
-(test "a failed download says so, and keeps its .part"
-  (delete! stored)
-  (write-file! part "the mo")
-  (serve! (string-append home "/nothing") (sha256 "the model"))
-  (set! answer #t)
-  (listen laptop)
-  (wait-told "Downloading the speech model failed; see *voice download*")
-  (take-told!)
-  (check (not (file-exists? stored)))
-  (check-equal? "the mo" (read-file part)))
-
-(define (size path)
-  (let ([text (and (file-exists? path) (read-file path))])
-    (if (string? text) (string-length text) 0)))
-
-(test "a stopped download says it failed, and keeps its .part, which the next download resumes"
-  (delete! part)
-  (serve! fifo (sha256 "unused"))
-  ;; curl writes what it reads in blocks, so the writer sends more than
-  ;; one before it stalls.
-  (let ([writer (processes:start "/bin/sh" (list "-c" "exec 3>\"$0\"; head -c 300000 /dev/zero | tr '\\0' a >&3; sleep 60" fifo)
-                  (lambda (bytes end) (void)))])
-    (listen laptop)
-    (test-runner:wait-until (lambda () (fx> (size part) 0)))
-    (runs:stop (buffers:find "*voice download*"))
-    (wait-told "Downloading the speech model failed; see *voice download*")
-    (processes:stop! writer))
-  (take-told!)
-  (let* ([kept (read-file part)] [n (string-length kept)])
-    (check (fx> n 0))
-    (check (for-all (lambda (c) (char=? c #\a)) (string->list kept)))
-    (write-file! source (string-append (make-string n #\X) "del"))
-    (serve! source (sha256 (string-append kept "del")))
-    (listen laptop)
-    (wait-told "Downloaded the speech model")
-    (take-told!)
-    (check-equal? (string-append kept "del") (read-file stored))))
-
-(test "a .part already whole is resumed to nothing and kept"
-  (delete! stored)
-  (write-file! part "the model")
-  (write-file! source "the model")
-  (serve! source (sha256 "the model"))
-  (listen laptop)
-  (wait-told "Downloaded the speech model")
-  (take-told!)
-  (check-equal? "the model" (read-file stored)))
-
-(test "a download whose SHA-256 is wrong deletes its .part and says so"
-  (delete! stored)
-  (serve! source (sha256 "another model"))
-  (listen laptop)
-  (wait-told "The downloaded speech model has the wrong SHA-256; see *voice download*")
-  (take-told!)
-  (check (not (file-exists? stored)))
-  (check (not (file-exists? part))))
-
-(test "without curl or sha256sum on the PATH nothing is asked, and the user is told which"
-  (delete! stored)
-  (take-asked!)
-  (let ([path (getenv "PATH")] [bin (string-append home "/bin")] [curl (processes:program-path "curl")])
+(test "a listening while the model downloads is told that it is still downloading, and opens no microphone"
+  (let* ([gate (string-append home "/gate")] [log (string-append home "/curl.log")] [bin (string-append home "/gated-curl")]
+         [before (getenv "PATH")])
     (mkdir bin)
-    (putenv "PATH" bin)
+    (write-file! (string-append bin "/curl")
+      (format "#!/bin/sh\necho start >> '~a'\nwhile [ ! -e '~a' ]; do sleep 0.02; done\nexec '~a' \"$@\"\n"
+        log gate (processes:program-path "curl")))
+    (chmod (string-append bin "/curl") #o755)
+    (putenv "PATH" (string-append bin ":" before))
+    (tables:set! downloads:artifacts 'test:slow-model
+      (downloads:artifact "the slow test model" "1" [any (downloads:file (string-append "file://" source) (sha256 source) 9 "model.gguf")]))
+    (options:set! voice:model 'test:slow-model)
+    (set! answer #t)
+    (voice-test:forget-page-calls! laptop)
     (check-equal? #f (listen laptop))
-    (let-values ([(status output errors) (processes:run "/bin/ln" (list "-s" curl (string-append bin "/curl")))])
-      (check-equal? 0 status))
+    (test-runner:wait-until (lambda () (file-exists? log)))
     (check-equal? #f (listen laptop))
-    (putenv "PATH" path)
-    (check-equal? '() (take-asked!))
-    (check-equal? '("Downloading the speech model needs curl, which is not on the PATH"
-                    "Downloading the speech model needs sha256sum, which is not on the PATH")
-                  (take-told!))))
+    (wait-told "The slow test model 1 is still downloading")
+    (write-file! gate "")
+    (wait-told "Downloaded the slow test model 1")
+    (putenv "PATH" before)
+    (check-equal? '("Downloading the slow test model 1…" "The slow test model 1 is still downloading" "Downloaded the slow test model 1")
+                  (take-told!))
+    (check-equal? '() (voice-test:calls-named laptop "voice-start"))
+    (take-asked!)
+    (options:unset! voice:model)))

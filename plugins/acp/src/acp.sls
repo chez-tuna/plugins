@@ -1,5 +1,5 @@
 #!tuna
-(import (jsonrpc) (processes) (json-rpc) (hooks) (tables) (saved))
+(import (jsonrpc) (processes) (downloads) (json-rpc) (hooks) (tables) (saved))
 
 (define %self (current-owner))
 
@@ -36,12 +36,12 @@
 
 (define-record-type (%agent %make-agent agent?)
   (sealed #t)
-  (fields title command environment config-options session-meta))
+  (fields title command environment config-options session-meta download))
 
 (define (%config-options? v)
   (and (list? v) (for-all (lambda (pair) (and (pair? pair) (string? (car pair)) (string? (cdr pair)))) v)))
 
-(define (%check-and-make-agent title command environment config-options session-meta)
+(define (%check-and-make-agent title command environment config-options session-meta download)
   (define who 'acp:agent)
   (unless (string? title)
     (assertion-violation who "not a string" title))
@@ -51,11 +51,13 @@
     (assertion-violation who "not an association list of variable names and values" environment))
   (unless (%config-options? config-options)
     (assertion-violation who "not an association list of configuration option ids and values" config-options))
-  (%make-agent title command environment config-options session-meta))
+  (unless (or (not download) (equal? (car command) (downloads:artifact-program download)))
+    (assertion-violation who "the command's program is not the artifact's program" command download))
+  (%make-agent title command environment config-options session-meta download))
 
 (define-syntax agent
   (lambda (x)
-    (define names '(environment config-options session-meta))
+    (define names '(environment config-options session-meta download))
     (syntax-case x ()
       [(_ title command [name value] ...)
        (for-all identifier? #'(name ...))
@@ -74,7 +76,7 @@
                              (map (lambda (n)
                                     (cond
                                       [(assq n pairs) => cdr]
-                                      [(eq? n 'session-meta) #'#f]
+                                      [(memq n '(session-meta download)) #'#f]
                                       [else #''()]))
                                   names))])
               #'(%check-and-make-agent title command argument ...))]))]
@@ -102,7 +104,16 @@
 (define (claude-session-meta)
   '(("claudeCode" . (("options" . (("thinking" . (("type" . "adaptive") ("display" . "summarized")))))))))
 
-(define-agent claude "Claude" '("claude-agent-acp") [session-meta (claude-session-meta)])
+(downloads:define-artifact claude-adapter "Claude's ACP adapter and Claude Code" "0.114.0"
+  [program "claude-agent-acp"]
+  [linux-x86_64
+   (downloads:archive "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.114.0/claude-agent-acp-linux-x64.tar.gz"
+     "330fdfdccb85218f0d301589cb0743a40685578092b7fc67e21601bc6a017ad1" 240819985 526949096 "claude-agent-acp")]
+  [linux-aarch64
+   (downloads:archive "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.114.0/claude-agent-acp-linux-arm64.tar.gz"
+     "bca4bd38c506ee625bb9b596c97cd943618ea242df36bd8d4a781b9c610379a0" 237010408 509850184 "claude-agent-acp")])
+
+(define-agent claude "Claude" '("claude-agent-acp") [session-meta (claude-session-meta)] [download claude-adapter])
 
 (define-record-type (%mode %make-mode mode?)
   (sealed #t)
@@ -178,7 +189,7 @@
   (make-link link? link-agent link-connection link-connection-set! link-ready? link-ready?-set!
    link-takes-prompts? link-takes-prompts?-set! link-steers? link-steers?-set! link-can-close? link-can-close?-set!
    link-can-fork? link-can-fork?-set! link-login-text link-login-text-set!
-   link-waiters link-waiters-set! link-holds link-holds-set! link-stopped? link-stopped?-set!
+   link-waiters link-waiters-set! link-holds link-holds-set! link-stopped? link-stopped?-set! link-ran link-ran-set!
    make-session session-record? %session-agent %session-directory %session-id %session-id-set!
    %session-title %session-title-set! %session-activity %session-activity-set!
    %session-last-stop %session-last-stop-set! %session-link %session-link-set!
@@ -200,11 +211,11 @@
     (sealed #t)
     (fields agent (mutable connection) (mutable ready?) (mutable takes-prompts?) (mutable steers?)
             (mutable can-close?) (mutable can-fork?) (mutable login-text) (mutable waiters) (mutable holds)
-            (mutable stopped?))
+            (mutable stopped?) (mutable ran))
     (protocol
       (lambda (new)
         (lambda (agent)
-          (new agent #f #f #f #f #f #f #f '() 0 #f)))))
+          (new agent #f #f #f #f #f #f #f '() 0 #f #f)))))
 
   (define-record-type (%session make-session session-record?)
     (sealed #t)
@@ -642,6 +653,10 @@
 (define (%link-running? link)
   (and link (not (link-stopped? link)) (link-connection link) (jsonrpc:running? (link-connection link)) #t))
 
+;; A link whose program is still being downloaded has no connection yet.
+(define (%link-live? link)
+  (and link (not (link-stopped? link)) (or (not (link-connection link)) (jsonrpc:running? (link-connection link))) #t))
+
 (define (%running-link agent-name)
   (find (lambda (link) (and (eq? (link-agent link) agent-name) (not (link-stopped? link)))) %links))
 
@@ -661,22 +676,39 @@
   (call-as-owner %self
     (lambda () (jsonrpc:request-async (link-connection link) method params on-result on-error))))
 
+(define (%start-program! link a program directory)
+  (link-connection-set! link
+    (call-as-owner %self
+      (lambda ()
+        (jsonrpc:start (%agent-title a) (cons program (cdr (%agent-command a))) (%handlers link)
+          (processes:options [directory directory] [environment (%agent-environment a)])
+          (jsonrpc:framing lines)))))
+  (%send-async! link "initialize"
+    '(("protocolVersion" . 1)
+      ("clientCapabilities" . (("fs" . (("readTextFile" . #f) ("writeTextFile" . #f))) ("terminal" . #f)
+                               ("session" . (("cursors" . ())))))
+      ("clientInfo" . (("name" . "tuna") ("title" . "Tuna") ("version" . "1"))))
+    (lambda (result) (%initialized! link result))
+    (lambda (e) (unless (jsonrpc:ended? e) (%initialize-refused! link e)))))
+
+;; Asking and downloading pause, so they run in a task of acp's; the
+;; sessions may all close meanwhile, which stops the link.
+(define (%fetch-and-start! link a directory)
+  (let ([program (guard (c [(not (cancelled? c))
+                            (%end-link! link (format "~a could not start: ~a" (%agent-title a) (%message-of c)))
+                            #f])
+                   (downloads:fetch! (%agent-download a)))])
+    (when (and program (not (link-stopped? link)))
+      (unless (equal? program (processes:program-path (car (%agent-command a))))
+        (link-ran-set! link program))
+      (%start-program! link a program directory))))
+
 (define (%start-link! agent-name directory)
   (let* ([a (tables:ref agents agent-name #f)] [link (make-link agent-name)])
     (set! %links (cons link %links))
-    (link-connection-set! link
-      (call-as-owner %self
-        (lambda ()
-          (jsonrpc:start (%agent-title a) (%agent-command a) (%handlers link)
-            (processes:options [directory directory] [environment (%agent-environment a)])
-            (jsonrpc:framing lines)))))
-    (%send-async! link "initialize"
-      '(("protocolVersion" . 1)
-        ("clientCapabilities" . (("fs" . (("readTextFile" . #f) ("writeTextFile" . #f))) ("terminal" . #f)
-                                 ("session" . (("cursors" . ())))))
-        ("clientInfo" . (("name" . "tuna") ("title" . "Tuna") ("version" . "1"))))
-      (lambda (result) (%initialized! link result))
-      (lambda (e) (unless (jsonrpc:ended? e) (%initialize-refused! link e))))
+    (if (%agent-download a)
+        (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%fetch-and-start! link a directory)))))
+        (%start-program! link a (car (%agent-command a)) directory))
     link))
 
 (define (%link-for! agent-name directory)
@@ -698,9 +730,8 @@
       (link-waiters-set! link '())
       (for-each (lambda (thunk) (thunk)) waiters))))
 
-(define (%initialize-refused! link e)
-  (let ([text (format "~a refused to start: ~a" (%title-of (link-agent link)) (%message-of e))]
-        [sessions (%sessions-of link)])
+(define (%end-link! link text)
+  (let ([sessions (%sessions-of link)])
     (%stop-link! link)
     (for-each
       (lambda (s)
@@ -709,6 +740,9 @@
         (%changed! s))
       sessions)
     (%release-waiters! link)))
+
+(define (%initialize-refused! link e)
+  (%end-link! link (format "~a refused to start: ~a" (%title-of (link-agent link)) (%message-of e))))
 
 ;; A link that stops before it is ready still runs its waiters, each of
 ;; which checks that the link runs, so a task waiting for it is told.
@@ -744,15 +778,16 @@
         [else (loop (fx- i 1) count)]))))
 
 (define (%exit-text link status)
-  (let ([title (%title-of (link-agent link))])
+  (let ([title (%title-of (link-agent link))]
+        [ran (let ([program (link-ran link)]) (if program (format " It ran ~a." program) ""))])
     (cond
       [(condition? status)
-       (format "~a could not start: ~a. Its command is ~s, in acp:agents." title (%message-of status)
-               (let ([a (tables:ref agents (link-agent link) #f)]) (and a (%agent-command a))))]
-      [(and (fixnum? status) (fx< status 0)) (format "~a was ended by signal ~a." title (fx- 0 status))]
+       (format "~a could not start: ~a. Its command is ~s, in acp:agents.~a" title (%message-of status)
+               (let ([a (tables:ref agents (link-agent link) #f)]) (and a (%agent-command a))) ran)]
+      [(and (fixnum? status) (fx< status 0)) (format "~a was ended by signal ~a.~a" title (fx- 0 status) ran)]
       [else
        (let ([errors (processes:error-output (jsonrpc:connection-process (link-connection link)))])
-         (string-append (format "~a exited with status ~a." title status)
+         (string-append (format "~a exited with status ~a.~a" title status ran)
                         (if (and errors (fx> (bytevector-length errors) 0))
                             (string-append "\n" (%last-lines (utf8->string errors) 20))
                             "")))])))
@@ -1113,7 +1148,7 @@
 
 (define (restart! s)
   (%check-session 'acp:restart! s)
-  (when (%link-running? (%session-link s))
+  (when (%link-live? (%session-link s))
     (%refuse 'acp:restart! (format "~a is running" (%title s))))
   (unless (%session-id s)
     (%refuse 'acp:restart! (format "~a made no session to load" (%title s))))

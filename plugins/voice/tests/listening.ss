@@ -127,7 +127,7 @@
     (check (eq? (car reported) (car ends))))
   (override-set! voice:%start-recognizer voice-test:start-scripted))
 
-(test "voice:model naming a missing file that is not the default raises, and starts nothing"
+(test "voice:model naming a missing file raises, and starts nothing"
   (options:set! voice:model "/nowhere/model.gguf")
   (voice-test:forget-page-calls! laptop)
   (check-raises (test-runner:raised-with 'voice:listen-for-text "No speech model at /nowhere/model.gguf")

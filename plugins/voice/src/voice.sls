@@ -1,5 +1,5 @@
 #!tuna
-(import (web) (jobs) (runs) (processes) (ask) (hooks) (options) (tables))
+(import (web) (jobs) (downloads) (ask) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -9,21 +9,9 @@
   (unless (fx= (get-thread-id) %main-thread)
     (assertion-violation who "not on the main thread")))
 
-(define-record-type (%model %make-model %model?)
-  (sealed #t)
-  (fields (immutable title %model-title) (immutable name %model-name) (immutable revision %model-revision)
-          (immutable bytes %model-bytes) (immutable sha256 %model-sha256) (immutable url %model-url)))
-
-(define %text-model
-  (%make-model "nemotron" "nemotron-3.5-asr-streaming-0.6b-q8_0" "07a08a3a405d20c5434b9a1442f6e6cf571f57ad" 983696512
-    "ba2f13eccd4a5245be728f77e6149bd6a4fdcdd133ff2e08ac6005bcef7a99f1"
-    "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/nemotron-3.5-asr-streaming-0.6b-q8_0.gguf"))
-
-(define %folder "~/.cache/tuna/voice/")
-
-;; The name carries the pinned revision, so a new pin downloads again.
-(define (%stored-name m)
-  (string-append (%model-name m) "-" (substring (%model-revision m) 0 12) ".gguf"))
+(downloads:define-artifact default-model "the speech model nemotron" "07a08a3a405d"
+  [any (downloads:file "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/nemotron-3.5-asr-streaming-0.6b-q8_0.gguf"
+         "ba2f13eccd4a5245be728f77e6149bd6a4fdcdd133ff2e08ac6005bcef7a99f1" 983696512 "nemotron-3.5-asr-streaming-0.6b-q8_0.gguf")])
 
 (define (%home-relative? path)
   (and (fx>= (string-length path) 2) (char=? (string-ref path 0) #\~) (char=? (string-ref path 1) #\/)))
@@ -34,12 +22,13 @@
       path))
 
 ;; Chez counts ~user/ as absolute too, but only ~/ is expanded here.
-(options:define-option model (string-append %folder (%stored-name %text-model))
+(options:define-option model default-model
   (lambda (v)
-    (and (string? v)
-         (or (%home-relative? v)
-             (and (path-absolute? v) (not (char=? (string-ref v 0) #\~))))))
-  "The speech model file, absolute or starting with ~/. Only the default is downloaded when missing.")
+    (or (symbol? v)
+        (and (string? v)
+             (or (%home-relative? v)
+                 (and (path-absolute? v) (not (char=? (string-ref v 0) #\~)))))))
+  "The speech model: a file, absolute or starting with ~/, or the name of a downloads artifact, downloaded when missing.")
 
 (options:define-option language #f (lambda (v) (or (not v) (and (string? v) (fx> (string-length v) 0))))
   "A language hint for the speech model, such as \"en\", or #f to leave it to the model.")
@@ -103,83 +92,25 @@
   (when (and (not (%listening-ended? l)) (pair? v) (eq? (car v) 'text))
     (call-as-owner (%listening-owner l) (lambda () ((%listening-on-text l) (cdr v))))))
 
-(define %run-name "*voice download*")
-
-(define %download #f)
-
-(define (%url-host url)
-  (let* ([start (let ([i (let loop ([i 0]) (cond [(fx>= (fx+ i 2) (string-length url)) #f]
-                                                   [(string=? "://" (substring url i (fx+ i 3))) i]
-                                                   [else (loop (fx+ i 1))]))])
-                  (if i (fx+ i 3) 0))]
-         [end (let loop ([i start]) (if (or (fx= i (string-length url)) (char=? (string-ref url i) #\/)) i (loop (fx+ i 1))))])
-    (substring url start end)))
-
-(define (%older-files m)
-  (let* ([folder (%expand %folder)] [prefix (string-append (%model-name m) "-")] [current (%stored-name m)]
-         [size (fx+ (string-length prefix) 12 5)])
-    (if (file-directory? folder)
-        (map (lambda (name) (string-append folder name))
-             (filter (lambda (name)
-                       (and (fx= (string-length name) size)
-                            (not (string=? name current))
-                            (string=? prefix (substring name 0 (string-length prefix)))
-                            (string=? ".gguf" (substring name (fx- size 5) size))))
-                     (directory-list folder)))
-        '())))
-
-(define (%question m)
-  (format "~a the speech model ~a (~a MB) from ~a into ~a? " (if (null? (%older-files m)) "Download" "Update")
-    (%model-title m) (exact (round (/ (%model-bytes m) 1000000))) (%url-host (%model-url m)) %folder))
-
-;; Positional parameters carry the address and paths, so nothing in them
-;; is read by the shell. A complete .part resumed gets HTTP 416, which
-;; curl takes as already downloaded. A resumed download keeps what it
-;; had, so one whose hash is wrong must go, or every resume would keep it.
-(define %download-script
-  "set -ex
-mkdir -p \"$(dirname \"$2\")\"
-curl --fail --location --continue-at - --output \"$2.part\" \"$1\"
-if ! echo \"$3  $2.part\" | sha256sum --check --status; then rm -f \"$2.part\"; exit 3; fi
-mv \"$2.part\" \"$2\"")
-
-(define (%cannot-download)
-  (cond
-    [%download (format "The speech model is still downloading; see ~a" %run-name)]
-    [(not (processes:program-path "curl")) "Downloading the speech model needs curl, which is not on the PATH"]
-    [(not (processes:program-path "sha256sum")) "Downloading the speech model needs sha256sum, which is not on the PATH"]
-    [else #f]))
-
-(define (%start-download! m file)
-  (let ([b (call-as-owner %self
-             (lambda ()
-               (runs:start %run-name
-                 (list "/bin/sh" "-c" %download-script "voice-download" (%model-url m) file (%model-sha256 m)))))])
-    (set! %download b)
-    (ask:message (format "Downloading the speech model; see ~a" %run-name))))
-
-(define (%download-ended buffer end)
-  (when (eq? buffer %download)
-    (set! %download #f)
-    (cond
-      [(eqv? end 0)
-       (for-each delete-file (%older-files %text-model))
-       (ask:message "Downloaded the speech model")]
-      [(eqv? end 3) (ask:message (format "The downloaded speech model has the wrong SHA-256; see ~a" %run-name))]
-      [else (ask:message (format "Downloading the speech model failed; see ~a" %run-name))])))
+;; listen-for-text returns at once, so the fetch, which asks and waits,
+;; runs in a task of its own.
+(define (%fetch-model! name)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (guard (c [(downloads:not-fetched? c)
+                     (ask:message (string-append "Voice input could not start: " (condition-message c)))])
+            (downloads:fetch! name)))))))
 
 (define (%model-file who)
-  (let ([file (%expand (model))])
-    (cond
-      [(file-exists? file) file]
-      [(not (string=? (model) (options:default model))) (error who (format "No speech model at ~a" (model)))]
-      [(%cannot-download) => (lambda (text) (ask:message text) #f)]
-      [(ask:y-or-n? (%question %text-model))
-       (cond
-         [(file-exists? file) #f]
-         [(%cannot-download) => (lambda (text) (ask:message text) #f)]
-         [else (%start-download! %text-model file) #f])]
-      [else #f])))
+  (let ([m (model)])
+    (if (symbol? m)
+        (or (downloads:path m) (begin (%fetch-model! m) #f))
+        (let ([file (%expand m)])
+          (unless (file-exists? file)
+            (error who (format "No speech model at ~a" m)))
+          file))))
 
 (define (%check-listening who l)
   (unless (%listening? l)
@@ -271,4 +202,3 @@ mv \"$2.part\" \"$2\"")
 (tables:set! web:upload-handlers "voice" %upload)
 (tables:set! web:input-handlers "voice-problem" %problem)
 (hooks:add! web:client-removed %client-removed)
-(hooks:add! runs:ended %download-ended)
