@@ -73,6 +73,11 @@
   (metrics:record! brief '() 1/3)
   (check-equal? 0.3333333333333333 (cdr (metrics:latest brief '()))))
 
+(test "a metric's name is its exported name, its module's prefix and its own"
+  (check-equal? 'metrics-test/first:load (metrics:name metrics-test/first:load))
+  (check-equal? 'metrics-test/second:load (metrics:name metrics-test/second:load))
+  (check-raises assertion-violation? (metrics:name 'load)))
+
 (test "two modules may give a metric the same name; they are two metrics"
   (check (not (eq? metrics-test/first:load metrics-test/second:load)))
   (check-equal? 'ratio (metrics:unit metrics-test/first:load))
@@ -203,3 +208,63 @@
   (check-equal? #f (metrics:latest configured '()))
   (options:unset! metrics:retention)
   (check-raises assertion-violation? (options:set! metrics:retention '((hourly 1)))))
+
+(define gauge-labels '(("a") ("b")))
+(define (gauge time data)
+  (for-each (lambda (labels) (metrics:record! gauged labels 1.0 time)) gauge-labels))
+(sampler:define-source gauges ticking (lambda () #f) gauge)
+(metrics:define-metric gauged (unit count) (labels name) (source gauges))
+
+(define (all-breaks m labels) (metrics:breaks m labels -inf.0 +inf.0))
+
+(test "a source started again after a stop breaks every series of its metrics once, at the time it started"
+  (let ([o '(viewer breaks)])
+    (call-as-owner o (lambda () (sampler:want gauges 3600)))
+    (test-runner:wait-until (lambda () (metrics:latest gauged '("b"))))
+    (check-equal? '(() ()) (map (lambda (l) (all-breaks gauged l)) gauge-labels))
+    (call-as-owner o (lambda () (sampler:unwant gauges)))
+    (let ([stopped (timeseries-now)])
+      (call-as-owner o (lambda () (sampler:want gauges 3600)))
+      (let ([wanted (timeseries-now)])
+        (reading-after gauges)
+        (for-each
+          (lambda (labels)
+            (let ([breaks (all-breaks gauged labels)])
+              (check-equal? 1 (length breaks))
+              (check (<= stopped (car breaks) wanted))))
+          gauge-labels)))
+    (call-as-owner o (lambda () (sampler:unwant gauges)))))
+
+(test "a series a reading leaves without a point breaks once at that reading, however long it is absent; the others do not"
+  (let ([o '(viewer absent)] [before (map (lambda (l) (all-breaks gauged l)) gauge-labels)])
+    (call-as-owner o (lambda () (sampler:want gauges 3600)))
+    (reading-after gauges)
+    (set! gauge-labels '(("a")))
+    (reading-after gauges)
+    (let ([absent (sampler:last-time gauges)])
+      (reading-after gauges)
+      (set! gauge-labels '(("a") ("b")))
+      (reading-after gauges)
+      (let ([a (all-breaks gauged '("a"))] [b (all-breaks gauged '("b"))])
+        (check-equal? (+ (length (cadr before)) 2) (length b))
+        (check-equal? absent (car (last-pair b)))
+        (check-equal? (+ (length (car before)) 1) (length a))
+        (check-equal? (list absent) (metrics:breaks gauged '("b") absent absent))
+        (check-equal? b (list-sort < b))))
+    (call-as-owner o (lambda () (sampler:unwant gauges)))))
+
+(test "breaks are pruned with their series' points; a metric with no source has none"
+  (let ([o '(viewer pruned)])
+    (call-as-owner o (lambda () (sampler:want ticks 3600)))
+    (reading-after ticks)
+    (call-as-owner o (lambda () (sampler:unwant ticks)))
+    (call-as-owner o (lambda () (sampler:want ticks 3600)))
+    (reading-after ticks)
+    (check-equal? 1 (length (all-breaks filled '("a"))))
+    (timers:sleep 1.2)
+    (reading-after ticks)
+    (check-equal? '() (all-breaks filled '("a")))
+    (call-as-owner o (lambda () (sampler:unwant ticks))))
+  (metrics:record! build-duration '("breaks") 1.0)
+  (check-equal? '() (all-breaks build-duration '("breaks")))
+  (check-equal? '() (all-breaks gauged '("nobody"))))

@@ -89,6 +89,7 @@
 (use-plugin project-commands)
 (use-plugin server)
 (use-plugin proced)
+(use-plugin charts)
 
 ;;; Programming
 (use-plugin prog)

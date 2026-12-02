@@ -28,7 +28,7 @@
 (define-record-type (%series %make-series %series?)
   (nongenerative)
   (sealed #t)
-  (fields points order (mutable dropped)))
+  (fields points order kept (mutable dropped) (mutable breaks) (mutable present?) (mutable absent?)))
 
 (define %metrics (make-hashtable equal-hash equal?))
 (define %order '())
@@ -45,6 +45,11 @@
 
 (define (%check-metric who m)
   (unless (metric? m) (assertion-violation who "not a metric" m)))
+
+(define (%exported-name module name)
+  (if (member module '((init) (repl)))
+      name
+      (string->symbol (format "~{~a~^/~}:~a" module name))))
 
 (define (%check-labels who m labels)
   (unless (and (list? labels) (= (length labels) (length (%metric-label-names m))) (plain-data:plain-data? labels))
@@ -124,12 +129,26 @@
       (apply make-timeseries (if raw (cadr raw) 0)
              (map (lambda (l) (make-tier (cadr l) (caddr l))) (filter (lambda (l) (eq? (car l) 'step)) levels)))
       (%metric-next m)
-      0)))
+      (apply max (map (lambda (l) (if (eq? (car l) 'raw) (cadr l) (caddr l))) levels))
+      0 '() #f #f)))
 
 (define (%prune! m labels series now)
   (timeseries-prune! (%series-points series) now)
-  (unless (timeseries-latest (%series-points series))
-    (hashtable-delete! (%metric-series m) labels)))
+  (if (timeseries-latest (%series-points series))
+      (let ([oldest (- now (%series-kept series))])
+        (%series-breaks-set! series (filter (lambda (t) (>= t oldest)) (%series-breaks series))))
+      (hashtable-delete! (%metric-series m) labels)))
+
+(define (%break! series time)
+  (%series-breaks-set! series (cons time (%series-breaks series)))
+  (%series-absent?-set! series #t))
+
+(define (%for-each-series-of source proc)
+  (for-each
+    (lambda (m)
+      (when (eq? (%metric-source m) source)
+        (vector-for-each proc (hashtable-values (%metric-series m)))))
+    %order))
 
 (define (%prune-all! m)
   (let ([now (timeseries-now)])
@@ -177,15 +196,33 @@
           #f]
          [else
           (timeseries-add! points time value)
+          (%series-present?-set! series #t)
+          (%series-absent?-set! series #f)
           (%kept! m)
           (recorded m labels value time)
           (unless (%metric-source m) (%prune-all! m))
           #t]))]))
 
+;; A series that was already broken off when the reading came, as one
+;; with no point since its source started, breaks no second time.
+(define (%note-absences! source time)
+  (%for-each-series-of source
+    (lambda (series)
+      (cond
+        [(%series-present? series) (%series-present?-set! series #f)]
+        [(not (%series-absent? series)) (%break! series time)]))))
+
+(define (%source-started source time)
+  (%for-each-series-of source
+    (lambda (series)
+      (%series-present?-set! series #f)
+      (%break! series time))))
+
 ;; After each reading of a source, its drops are reported once and the
 ;; series of its metrics are pruned, so history stays bounded while
 ;; nobody reads it.
 (define (%after-reading source time)
+  (%note-absences! source time)
   (let ([drops (hashtable-ref %drops source 0)])
     (hashtable-delete! %drops source)
     (cond
@@ -227,12 +264,24 @@
                     (map (lambda (labels series) (cons labels (%series-order series)))
                          (vector->list keys) (vector->list all-series))))))
 
+(define (breaks m labels from to)
+  (%check-main-thread 'metrics:breaks)
+  (%check-metric 'metrics:breaks m)
+  (unless (real? from) (assertion-violation 'metrics:breaks "not a time" from))
+  (unless (real? to) (assertion-violation 'metrics:breaks "not a time" to))
+  (let ([series (%series-now m labels)])
+    (if series
+        (reverse (filter (lambda (t) (<= from t to)) (%series-breaks series)))
+        '())))
+
 (define (dropped m labels)
   (%check-metric 'metrics:dropped m)
   (let ([series (hashtable-ref (%metric-series m) labels #f)])
     (if series (%series-dropped series) 0)))
 
 (define (source m) (%check-metric 'metrics:source m) (%metric-source m))
+
+(define (name m) (%check-metric 'metrics:name m) (%exported-name (%metric-module m) (%metric-name m)))
 
 (define (unit m) (%check-metric 'metrics:unit m) (%metric-unit m))
 
@@ -243,6 +292,7 @@
 (define (all) %order)
 
 (hooks:add! sampler:sampled %after-reading)
+(hooks:add! sampler:started %source-started)
 
 (record-writer (record-type-descriptor %metric)
   (lambda (m p wr) (fprintf p "#<metric ~s ~a>" (%metric-module m) (%metric-name m))))

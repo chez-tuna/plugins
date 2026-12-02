@@ -467,10 +467,15 @@
     (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
       (and (pair? signals) (field signals "client"))))
 
+  ;; Datastar keeps a controller for each method and URL it may cancel,
+  ;; and never lets one go, so a URL that names each screen would keep one
+  ;; per screen; no two screens share a URL, so there is nothing to cancel.
   (define (screen-element n through content)
     (haml
       (:main ([id "screen"] [data-count n] [data-through through]
-              [data-init (post (format "/applied?count=~a" n)) "; el.removeAttribute('data-init')"])
+              [data-init (post (format "/applied?count=~a" n)
+                               (fetch-options [request-cancellation (request-cancellation disabled)]))
+                         "; el.removeAttribute('data-init')"])
         (raw-html content))))
 
   ;; Datastar's framing adds 16 bytes, its data prefix and a newline, to
@@ -919,7 +924,7 @@
     (parameterize ([json-escape-html? #t])
       (json->string
         (list (cons "imports"
-                    (cons* '("datastar" . "/web/datastar.js") '("tuna" . "/web/tuna.js")
+                    (cons* '("datastar" . "/web/datastar-rocket.js") '("tuna" . "/web/tuna.js")
                            (map (lambda (module) (cons (symbol->string (car module)) (cdr module))) modules)))))))
 
   ;; The first screen comes inside the page, so the browser paints no
@@ -934,7 +939,7 @@
           (:meta ([name "color-scheme"] [content "light dark"]))
           (title-element title-text)
           (:script ([type "importmap"]) (import-map modules))
-          (:script ([type "module"] [src "/web/datastar.js"]))
+          (:script ([type "module"] [src "/web/datastar-rocket.js"]))
           (:script ([type "module"] [src "/web/tuna.js"]))
           (map link-element styles)
           (map (lambda (module) (haml (:script ([type "module"] [src (cdr module)])))) modules)

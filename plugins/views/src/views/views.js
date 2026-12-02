@@ -1950,8 +1950,9 @@ function sendMove(view) {
   const place = placeFor(view, p.grid, target, x, y);
   if (place === null) return false;
   state.sent = ++reports;
-  sendMouse(view, "move", place, { modifiers: [], report: state.sent, ...pointer(p.reference, { clientX: x, clientY: y }),
-                                   ...namedField(p.named) });
+  const at = { clientX: x, clientY: y };
+  sendMouse(view, "move", place, { modifiers: [], report: state.sent, ...pointer(p.reference, at),
+                                   ...namedField(partAgain(p, at)) });
   return true;
 }
 
@@ -1964,6 +1965,20 @@ function keymapsField(keymaps) {
 function namedPart(target, view) {
   const named = target.closest("[data-part]");
   return named !== null && view.contains(named) ? named.getAttribute("data-part") : null;
+}
+
+// Only the code that drew an element can turn a place into a part, as a
+// chart turns it into the time under the pointer.
+function askedPart(target, reference, at) {
+  const { x, y } = pointer(reference, at);
+  const ask = new CustomEvent("tuna-part", { bubbles: true, composed: true, detail: { x, y, part: null } });
+  target.dispatchEvent(ask);
+  return ask.detail.part ?? null;
+}
+
+function partAgain(p, at) {
+  if (p.asked === null || !p.asked.isConnected) return p.named;
+  return askedPart(p.asked, p.reference, at) ?? p.named;
 }
 
 function namedField(named) {
@@ -1979,7 +1994,7 @@ function release(event) {
   sendMouse(p.view, p.dragging ? "drag" : "click", place ?? {},
     { button: p.button, clicks: p.clicks, modifiers: modifierNames(event), ...keymapsField(p.keymaps),
       ...(inView ? pointer(p.reference, event) : {}), ...partField(p.bar, event.clientX, event.clientY),
-      ...namedField(p.named) });
+      ...namedField(partAgain(p, event)) });
 }
 
 // Tuna numbers the buttons as Emacs does on X: the left, middle and
@@ -2017,9 +2032,11 @@ document.addEventListener("mousedown", (event) => {
   const keymaps = keymapsOf(event.target, view);
   const reference = referenceOf(event.target, view, grid);
   const bar = event.target.closest(".view-scroll-bar");
-  const named = bar === null ? namedPart(event.target, view) : null;
+  const part = bar === null ? askedPart(event.target, reference, event) : null;
+  const asked = part === null ? null : event.target;
+  const named = bar !== null ? null : part ?? namedPart(event.target, view);
   press = { view, x: event.clientX, y: event.clientY, clicks: event.detail, button, mask: buttonMasks[event.button],
-            keymaps, grid, reference, dragging: false, pending: null, repeat: null, bar, named };
+            keymaps, grid, reference, dragging: false, pending: null, repeat: null, bar, named, asked };
   const fields = { button, clicks: event.detail, modifiers: modifierNames(event), ...keymapsField(keymaps),
                    ...pointer(reference, event), ...partField(bar, event.clientX, event.clientY), ...namedField(named) };
   const place = placeFor(view, grid, event.target, event.clientX, event.clientY) ?? {};

@@ -49,7 +49,7 @@
 (test "the page, Tuna's page module and Datastar are served, and nothing else; the page is never cached"
   (check-equal? '((200 "text/javascript; charset=utf-8") (200 "text/javascript; charset=utf-8") (200 "text/html; charset=utf-8")
                   (404 "text/plain") (404 "text/plain") (404 "text/plain") (404 "text/plain") (404 "text/plain"))
-    (map fetch '("/web/tuna.js" "/web/datastar.js" "/" "/nothing" "/web/nothing.js" "/web/../web.sls" "/web/%2e%2e/web.sls"
+    (map fetch '("/web/tuna.js" "/web/datastar-rocket.js" "/" "/nothing" "/web/nothing.js" "/web/../web.sls" "/web/%2e%2e/web.sls"
                  "/files/1/x.css")))
   (check-equal? "no-store" (web-test/http:header (web-test/http:get "/") "cache-control")))
 

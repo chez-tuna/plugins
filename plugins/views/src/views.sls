@@ -634,12 +634,14 @@
   ;; counting its placements, since its page may hold the last one. The
   ;; view's element keeps its size, so the cells that fit it are kept for
   ;; body-size until the page reports again: a display right after a
-  ;; preview asks how big the view is.
+  ;; preview asks how big the view is. Only the size is kept, since the
+  ;; facts hold anchors into the buffer the view leaves, which may die.
   (define (forget-measured! v)
     (forget-items! v)
     (for-each-client-view
       (lambda (c cs)
-        (when (client-view-facts cs) (client-view-sized-set! cs (client-view-facts cs)))
+        (let ([f (client-view-facts cs)])
+          (when f (client-view-sized-set! cs (cons (facts-columns f) (facts-rows f)))))
         (client-view-measured-set! cs #f)
         (client-view-facts-set! cs #f)
         (client-view-wanted-set! cs initial-wanted)
@@ -3343,9 +3345,11 @@
           (primary-moved! v)))))
 
   (define (body-size-in v c)
-    (let* ([cs (hashtable-ref (view-record-clients v) c #f)] [f (and cs (or (client-view-facts cs) (client-view-sized cs)))])
-      (if (and f (fx> (facts-columns f) 0) (fx> (facts-rows f) 0))
-          (values (facts-columns f) (facts-rows f))
+    (let* ([cs (hashtable-ref (view-record-clients v) c #f)]
+           [f (and cs (client-view-facts cs))]
+           [size (if f (cons (facts-columns f) (facts-rows f)) (and cs (client-view-sized cs)))])
+      (if (and size (fx> (car size) 0) (fx> (cdr size) 0))
+          (values (car size) (cdr size))
           (values #f #f))))
 
   ;; View atoms: the first atom drawn in a batch that names a view draws
@@ -3682,6 +3686,11 @@
           (reset-view! v #f)))
       (hashtable-ref by-buffer buffer '()))
     (for-each (lambda (v) (forget-in-history! v buffer)) views)
+    ;; A view left showing no buffer draws nothing, so its index would
+    ;; keep the dead buffer until it shows another.
+    (let-values ([(vs indexes) (hashtable-entries fold-indexes)])
+      (vector-for-each (lambda (v i) (when (eq? (fold-index-buffer i) buffer) (eq-hashtable-delete! fold-indexes v)))
+                       vs indexes))
     (eq-hashtable-delete! movers buffer)
     (eq-hashtable-delete! left-points buffer)
     (eq-hashtable-delete! left-places buffer)

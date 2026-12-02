@@ -1,7 +1,9 @@
 #!tuna
-(import (jobs) (timers) (owned) (hooks))
+(import (jobs) (timers) (owned) (hooks) (timeseries))
 
 (hooks:define-hook sampled "Called with a source and the time of its reading, after its on-sample procedure returned.")
+
+(hooks:define-hook started "Called with a source and the time when its job starts reading after none ran: at its first want, a restart, or a failure cleared.")
 
 ;; A source's job and timer belong to the module that defined it; its
 ;; wants live in owned, keyed by the defining module's name and the
@@ -52,14 +54,15 @@
 ;; A value or an end from a job that is no longer the source's, such as
 ;; the last value of a job a restart stopped, is not this source's news.
 (define (%start-job! s)
-  (let ([started (box #f)])
-    (set-box! started
+  (let ([job (box #f)])
+    (set-box! job
       (%as-definer s
         (lambda ()
           (jobs:start (%source-worker s) ((%source-input s))
-            (lambda (v) (%reading-done! s (unbox started) v))
-            (lambda (ended) (%job-ended! s (unbox started) ended))))))
-    (%source-job-set! s (unbox started))))
+            (lambda (v) (%reading-done! s (unbox job) v))
+            (lambda (ended) (%job-ended! s (unbox job) ended))))))
+    (%source-job-set! s (unbox job))
+    (started s (timeseries-now))))
 
 (define (%read! s)
   (cond

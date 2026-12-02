@@ -372,3 +372,9 @@
 
 (test "arguments are checked"
   (check-raises (raised? 'document:length "not a document" '(5)) (document:length 5)))
+
+(test "a node names the document it is of"
+  (let* ([a (document:from-datum '(chat:reply () "a"))] [b (document:from-datum '(chat:reply () "a"))])
+    (check (eq? a (document:node-document (document:token a 0))))
+    (check (not (eq? a (document:node-document (document:token b 0)))))
+    (check-raises assertion-violation? (document:node-document 'node))))

@@ -115,7 +115,7 @@
   (let ([script (cadr (web-test/http:head-files))])
     (check-equal? '(200 "text/javascript; charset=utf-8" "export const loaded = true;\n")
                   (file (substring script 0 (- (string-length script) 4))))
-    (check-equal? (list "/web/datastar.js" "/web/tuna.js" script) (filter values (head-sources)))))
+    (check-equal? (list "/web/datastar-rocket.js" "/web/tuna.js" script) (filter values (head-sources)))))
 
 ;; A file is checked for a change at most once a second.
 (test "a script file changed on disk makes connected pages reload too, disconnected at once, so the screen that found the change is not sent"

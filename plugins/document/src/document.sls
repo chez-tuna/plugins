@@ -4,7 +4,7 @@
           document:unit document:offset document:position document:text-position document:line document:line-start
           document:column document:column-position
           document:enclosing document:node? document:atom? document:node-kind
-          document:node-attribute document:node-start document:node-end document:in-line?
+          document:node-attribute document:node-start document:node-end document:node-document document:in-line?
           document:for-each-child document:grapheme-boundary?
           document:slice document:open-start document:open-end document:replace document:repeat
           document:same-tokens? document:freeze
@@ -1250,6 +1250,10 @@
   (define (document:node-start n)
     (check-node 'document:node-start n)
     (node-start n))
+
+  (define (document:node-document n)
+    (check-node 'document:node-document n)
+    (node-document n))
 
   ;; A slice can leave a node open; its end stands for the closing.
   (define (node-closing n)
