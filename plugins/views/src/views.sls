@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (document) (web) (haml) (keys) (commands) (faces) (hooks) (options) (tables) (timers) (saved) (plain-data))
+(import (buffers) (document) (web) (haml) (keys) (commands) (faces) (hooks) (options) (tables) (timers) (saved) (plain-data)
+        (plugins))
 
 (define %self (current-owner))
 
@@ -115,7 +116,7 @@
    bounds-of live-folds folds-holding open-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    scroll-to-place! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch scroll-report mouse-item posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch scroll-report mouse-item posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-x posn-record-y posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state
    view-client scroll-page! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -143,13 +144,13 @@
             (mutable folds) (mutable narrowing) (mutable options) (mutable states)
             (mutable saved?) (mutable host) (mutable dropped?) (mutable shown-count)
             (mutable items) (mutable items-key) (mutable drawn) (mutable next-item) (mutable leader) (mutable edge)
-            (mutable previous) (mutable next) (mutable preview))
+            (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?))
     (protocol
       (lambda (new)
         (lambda (id name buffer place folds narrowing saved?)
           (new id name buffer '() place #f (make-eq-hashtable)
                folds narrowing '() '() saved? #f #f 0 (make-eqv-hashtable) #f 0 1 #f 'top
-               '() '() #f)))))
+               '() '() #f #f)))))
 
   ;; A place is an intent the page carries out in its own geometry: a
   ;; position, the item holding SPOT at the top with FRACTION of its
@@ -699,6 +700,9 @@
   (define (drop-view! v)
     (let ([b (view-record-buffer v)])
       (when (and b (buffers:live? b)) (note-left! v b)))
+    (forget-view! v))
+
+  (define (forget-view! v)
     (set! history-dirty? #t)
     (let ([all (remq v views)])
       (call-with-cancellation-masked
@@ -3370,7 +3374,7 @@
                         (when original (copy-place! original v))
                         (hashtable-set! copies (cons key k) v)
                         v))]
-                 [id (or (find-view id) (new-view id))]
+                 [id (or (claim! (find-view id)) (new-view id))]
                  [else
                   (or (hashtable-ref copies (cons key 0) #f)
                       (let ([v (new-view #f)]) (hashtable-set! copies (cons key 0) v) v))])])
@@ -3511,6 +3515,18 @@
         (saved:set! state now))
       (set! dirty? #f)))
 
+  ;; Every plugin that restores a view finds it by number while the start
+  ;; loads its configuration, so a restored view that none has found by
+  ;; then is no one's, and kept, it would be saved again at every restart.
+  ;; It showed nothing in this start, so it leaves its buffer no last point.
+  (define (claim! v)
+    (when v (view-record-unclaimed?-set! v #f))
+    v)
+
+  (define (drop-unclaimed loaded)
+    (loaded)
+    (for-each forget-view! (filter view-record-unclaimed? views)))
+
   (define (restore!)
     (let ([saved (state)])
       (unless (null? saved)
@@ -3521,6 +3537,7 @@
               (unless (find-view id)
                 (let ([v (make-view-record id name #f (datum-place place) folds narrowing #t)])
                   (view-record-cursors-set! v (map (lambda (c) (make-cursor-record v (car c) (cdr c) #f)) cursors))
+                  (view-record-unclaimed?-set! v #t)
                   (add-view! v)
                   (for-each
                     (lambda (o)
@@ -4088,7 +4105,7 @@
 (define (find id)
   (unless (and (fixnum? id) (fx> id 0))
     (assertion-violation 'views:find "not a view number" id))
-  (find-view id))
+  (claim! (find-view id)))
 
 (define (showing buffer)
   (unless (buffers:buffer? buffer)
@@ -4866,3 +4883,4 @@
 (hooks:add! buffers:after-edit note-edit)
 (hooks:add! buffers:killed note-kill)
 (advice-add! batch-ended after-batch)
+(advice-add! plugins:configuration-loaded drop-unclaimed)
