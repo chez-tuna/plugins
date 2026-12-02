@@ -77,10 +77,10 @@
   (test-user:press! "C-g")
   (check-equal? '(cancelled quit) waiting))
 
-(test "a quit key stops a command that runs without pausing at the first quit, which the command reports before after-command runs"
+(test "a quit key stops a command that runs without pausing at the first quit, unreported, and after-command runs"
   (let* ([events '()]
          [note-end (lambda (command) (set! events (cons command events)))]
-         [keep (lambda (next c) (set! events (cons (if (cancelled? c) (list 'cancelled (cancelled-reason c)) c) events)))])
+         [keep (lambda (next c) (set! events (cons c events)))])
     (set! spinning #f)
     (hooks:add! commands:after-command note-end)
     (advice-add! report keep)
@@ -93,7 +93,7 @@
     (test-user:press! "C-c s")
     (advice-remove! report keep)
     (hooks:remove! commands:after-command note-end)
-    (check-equal? (list '(cancelled quit) spin keys:keyboard-quit) (reverse events))))
+    (check-equal? (list spin keys:keyboard-quit) (reverse events))))
 
 (test "a quit key typed to a command that reads a key is the key it reads, as in a browser"
   (test-user:show! "|")

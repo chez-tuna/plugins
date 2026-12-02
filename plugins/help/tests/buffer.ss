@@ -2,7 +2,7 @@
         (tables) (commands) (keys) (editing) (help) (help-test) (help-test harpo))
 
 (define (report-messages thunk)
-  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (if (cancelled? c) 'cancelled (condition-message c)) reported)))])
+  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (condition-message c) reported)))])
     (advice-add! report keep)
     (thunk)
     (advice-remove! report keep)

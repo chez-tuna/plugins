@@ -197,7 +197,7 @@
   (let ([before (views:buffer (layout:selected-view))])
     (test-user:press! "C-x C-f")
     (test-user:type! "ab")
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? (list #f #t) (list (minibuffer:current-prompt) (eq? before (views:buffer (layout:selected-view)))))))
 
 (test "f finds a file chosen in any read of file names"

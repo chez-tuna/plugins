@@ -59,7 +59,6 @@
 
 (define (message-of c)
   (cond
-    [(cancelled? c) 'quit]
     [(and (format-condition? c) (irritants-condition? c)) (apply format (condition-message c) (condition-irritants c))]
     [(message-condition? c) (condition-message c)]
     [else c]))

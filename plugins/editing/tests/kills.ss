@@ -169,7 +169,7 @@
   (test-user:press! "RET")
   (check-equal? '("a1b2" ((3 #f) (5 #f))) (editing-test/scene:state))
   (test-user:press! "C-g M-y")
-  (check-equal? '(#t) (map cancelled? (test-runner:reports-during (lambda () (test-user:press! "C-g")))))
+  (check-equal? '() (test-runner:reports-during (lambda () (test-user:press! "C-g"))))
   (check-equal? '("a1b2" ((3 #f) (5 #f)) #f) (append (editing-test/scene:state) (list (minibuffer-test/reading:prompt)))))
 
 (test "C-u 2 M-y goes two kills further, and C-y after M-y yanks the kill M-y left current"

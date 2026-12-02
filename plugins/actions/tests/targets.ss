@@ -18,7 +18,7 @@
   (let loop ([n count] [seen '()])
     (if (= n 0)
         (begin
-          (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+          (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
           (reverse seen))
         (let ([p (actions-test/acting:action-prompt)])
           (test-user:press! "C-.")
@@ -129,7 +129,7 @@
 (test "a numeric argument before C-. starts that many targets on"
   (test-user:press! "C-u 1 C-.")
   (check-equal? "Act on (buffers:insert! b piece): " (actions-test/acting:action-prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g")))
+  (check-equal? '() (actions-test/acting:quit-action-read! "C-g")))
 
 (define noted #f)
 
@@ -261,7 +261,7 @@
   (check-equal? "Act on see src/notes.txt and https://: " (actions-test/acting:action-prompt))
   (test-user:press! "|")
   (check-equal? "Shell command on region: \n" (actions-test/acting:prompt-text))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (views:set-mark! (actions-test/acting:view) #f))
 
 (tables:define-table test-keymap)
@@ -275,7 +275,7 @@
     (check-equal? '() (actions-test/acting:press! "p"))
     (check-equal? 'quit (actions-test/acting:result r))
     (check-equal? "Then: \n" (actions-test/acting:prompt-text))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g"))))
 
 (test "the commands that act on the region when there is one are marked, so as actions they act on the target: d duplicates the list in place"
   (check-equal? '(#t #t #t #t #t #t #t #t #t #t #t)
@@ -298,7 +298,7 @@
     (actions-test/acting:at! column-0 "x))" 2)
     (test-user:press! "C-.")
     (check-equal? "Act on (let ()\n(define x 1)\nx): " (actions-test/acting:action-prompt))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))))
+    (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))))
 
 (test "with no lexer, nothing is an expression or a form"
   (let ([plain (actions-test/acting:show! (buffers:make "plain" "(f (g x))\n"))])

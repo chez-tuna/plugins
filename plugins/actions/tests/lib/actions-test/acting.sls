@@ -34,12 +34,9 @@
       [(cancelled? (cadr outcome)) 'quit]
       [else (raise (cadr outcome))])))
 
-;; A quit command, and the command an action quits, end by a cancel that
-;; is reported, so each test names the reports its keys cause.
 (define (reports-during thunk)
   (map (lambda (c)
          (cond
-           [(cancelled? c) 'quit]
            [(and (format-condition? c) (irritants-condition? c))
             (apply format (condition-message c) (condition-irritants c))]
            [(message-condition? c) (condition-message c)]
@@ -49,6 +46,20 @@
 (define (press! keys) (reports-during (lambda () (test-user:press! keys))))
 
 (define (action-prompt) (keys:reading-prompt (test-user:client)))
+
+;; A quit reports nothing, so these check that the keys ended what they
+;; quit: the prompt waiting before them, or the read of an action.
+(define (quit-read! keys)
+  (let* ([p (prompt)] [reported (press! keys)])
+    (unless (and p (not (eq? p (prompt))))
+      (assertion-violation 'actions-test/acting:quit-read! "the keys left the prompt waiting" keys))
+    reported))
+
+(define (quit-action-read! keys)
+  (let* ([asking (action-prompt)] [reported (press! keys)])
+    (unless (and asking (not (action-prompt)))
+      (assertion-violation 'actions-test/acting:quit-action-read! "the keys left the action's read waiting" keys))
+    reported))
 
 (define (view) (layout:selected-view))
 

@@ -20,7 +20,7 @@
 
 (define (choices) (completion-test/picking:choices))
 
-(define (quit!) (check-equal? '(cancelled) (completion-test/picking:quit!)))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (src-element)
   (let ([id (number->string (views:id src))])

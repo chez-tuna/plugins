@@ -10,7 +10,7 @@
 
 (define (choices) (completion-test/picking:choices))
 
-(define (quit!) (check-equal? '(cancelled) (completion-test/picking:quit!)))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (here)
   (let ([b (views:buffer (view))])
@@ -128,8 +128,7 @@
       (check-equal? "a.txt:2:two a" (kill-ring:text (kill-ring:current)))
       (kill-ring:push! (list "other"))
       (test-user:press! "C-.")
-      (check-equal? '(cancelled) (map (lambda (c) (if (cancelled? c) 'cancelled c))
-                                      (test-runner:reports-during (lambda () (test-user:press! "w")))))
+      (check-equal? '() (test-runner:reports-during (lambda () (test-user:press! "w"))))
       (check-equal? "a.txt:2:two a" (kill-ring:text (kill-ring:current)))
       (test-user:press! "M-s r")
       (test-user:type! "any#b")

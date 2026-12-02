@@ -41,7 +41,7 @@
 (test "C-g at the question saves and evaluates nothing, and says Quit"
   (let ([logged (length (eval-test:log-tail 1000))])
     (test-user:press! "C-c C-k")
-    (check-equal? '(cancelled) (eval-test:reports-during (lambda () (test-user:press! "C-g"))))
+    (check-equal? '() (eval-test:reports-during (lambda () (test-user:press! "C-g"))))
     (check-equal? (list #t (+ logged 1) "Quit") (list (buffers:modified? notes) (length (eval-test:log-tail 1000)) (message))))
   (files:save-buffer notes))
 

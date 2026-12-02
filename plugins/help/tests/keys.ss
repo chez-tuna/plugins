@@ -2,7 +2,7 @@
         (echo-area) (completion) (help) (help-test) (help-test harpo))
 
 (define (report-messages thunk)
-  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (if (cancelled? c) 'cancelled (condition-message c)) reported)))])
+  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (condition-message c) reported)))])
     (advice-add! report keep)
     (thunk)
     (advice-remove! report keep)
@@ -77,14 +77,14 @@
   (let ([before (help-test:title)])
     (for-each
       (lambda (keys)
-        (check-equal? '(cancelled) (report-messages (lambda () (test-user:press! "C-h k") (test-user:press! keys))))
+        (check-equal? '() (report-messages (lambda () (test-user:press! "C-h k") (test-user:press! keys))))
         (check-equal? before (help-test:title)))
       '("C-g" "C-x C-g" "ESC"))
     (check-equal? "Quit" (echo-area:current-message))))
 
 (test "a quit key cancels C-h c, which says Quit and nothing about a binding"
   (let ([before (help-test:title)])
-    (check-equal? '(cancelled) (report-messages (lambda () (test-user:press! "C-h c") (test-user:press! "C-g"))))
+    (check-equal? '() (report-messages (lambda () (test-user:press! "C-h c") (test-user:press! "C-g"))))
     (check-equal? (list "Quit" before) (list (echo-area:current-message) (help-test:title)))))
 
 (test "C-h k and C-h c ask with a prompt, which the reading keys give"
@@ -92,7 +92,7 @@
   (check-equal? "Describe the following key or mouse click: " (keys:reading-prompt (test-user:client)))
   (test-user:press! "C-x")
   (check-equal? '("Describe the following key or mouse click: " "C-x") (list (keys:reading-prompt (test-user:client)) (keys:pending (test-user:client))))
-  (report-messages (lambda () (test-user:press! "C-g")))
+  (test-user:press! "C-g")
   (test-user:press! "C-h c")
   (check-equal? "Describe the following key or mouse click: " (keys:reading-prompt (test-user:client)))
   (test-user:press! "C-c h")

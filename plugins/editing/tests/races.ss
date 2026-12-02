@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (options) (web) (keys) (views) (buffers) (kill-ring) (undo)
+(import (tuna) (test) (test-user) (test-runner) (options) (web) (commands) (keys) (views) (buffers) (kill-ring) (undo)
         (editing) (editing-test scene)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
@@ -9,16 +9,21 @@
     "the mark is not set, so there is no region"))
 
 ;; A user's C-g reaches Tuna on the server's thread while keys run, so a
-;; quit lands inside whatever key's command is running then, which reports
-;; it. How many land in a given time depends on the machine's load, so the
-;; storm goes on until enough? of the number reported says enough have.
-(define (storm! quit! enough? thunk)
+;; quit lands inside whatever key's command is running then, which ends
+;; unreported. How many land in a given time depends on the machine's
+;; load, so the storm goes on until enough? of the quits counted says
+;; enough have.
+(define (storm! quit! enough? commands thunk)
   (let* ([quitting #t] [stopped #f] [quits 0] [others '()]
-         [note-report (lambda (next c)
-                        (cond
-                          [(not (cancelled? c)) (set! others (cons (editing-test/scene:condition-text c) others))]
-                          [(eq? 'quit (cancelled-reason c)) (set! quits (+ quits 1))]))])
+         [note-report (lambda (next c) (set! others (cons (editing-test/scene:condition-text c) others)))]
+         [count-quits (lambda (next . args)
+                        (with-exception-handler
+                          (lambda (c)
+                            (when (and (cancelled? c) (eq? 'quit (cancelled-reason c))) (set! quits (+ quits 1)))
+                            (raise-continuable c))
+                          (lambda () (apply next args))))])
     (advice-add! report note-report)
+    (for-each (lambda (command) (advice-add! command count-quits)) commands)
     (fork-task
       (lambda (restore)
         (let loop ()
@@ -35,8 +40,15 @@
     (set! quitting #f)
     (test-runner:wait-until (lambda () stopped))
     (test-user:settle)
+    (for-each (lambda (command) (advice-remove! command count-quits)) commands)
     (advice-remove! report note-report)
     others))
+
+(define (commands-of keys)
+  (fold-left (lambda (acc key)
+               (let ([found (keys:lookup (test-user:client) key)])
+                 (if (and (commands:command? found) (not (memq found acc))) (cons found acc) acc)))
+             '() keys))
 
 (define (press-quit!) (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t))))
 
@@ -61,10 +73,9 @@
         (buffers:with-buffer storm (options:set-local! undo:limit (greatest-fixnum)))
         (check-equal? '()
           (remp (lambda (m) (member m refusals))
-                (storm! press-quit! (lambda (quits) (> quits 10))
-                  (lambda ()
-                    (for-each test-user:press!
-                      '("a" "S-<left>" "b" "C-SPC" "M-b" "M-w" "C-y" "M-y" "C-k" "C-y" "DEL" "M-f" "C-t" "M-u" "C-n" "C-a"))))))
+                (let ([keys '("a" "S-<left>" "b" "C-SPC" "M-b" "M-w" "C-y" "M-y" "C-k" "C-y" "DEL" "M-f" "C-t" "M-u" "C-n" "C-a")])
+                  (storm! press-quit! (lambda (quits) (> quits 10)) (commands-of keys)
+                    (lambda () (for-each test-user:press! keys))))))
         (check (on-stops? storm))
         (let ([other (views:make storm)])
           (views:set-mark! other 2)
@@ -86,6 +97,7 @@
         (remp (lambda (m) (equal? m "Stale click: what was clicked is gone"))
               (storm! (let ([test-task (current-task)]) (lambda () (when (request-quit! test-task) (set! requests (+ requests 1)))))
                       (lambda (quits) (> requests 30))
+                      '()
                       (lambda ()
                         (let ([v (editing-test/scene:view)])
                           (test-user:press-button! v 3) (test-user:move-pointer! 9) (test-user:release-button! 12)

@@ -4,7 +4,7 @@
 (define (view) (layout:selected-view))
 
 (define (reports-during thunk)
-  (map (lambda (c) (if (cancelled? c) 'cancelled (list (condition-who c) (condition-message c)))) (test-runner:reports-during thunk)))
+  (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
 (define (press-reporting! keys) (reports-during (lambda () (test-user:press! keys))))
 

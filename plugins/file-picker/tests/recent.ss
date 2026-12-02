@@ -38,7 +38,7 @@
   (check-equal? '("~/b.txt" "~/a.txt") (completion-test/picking:choices))
   (check-equal? "Find recent file: " (question))
   (check-equal? (list completion:file-category) (completion:session-categories (completion-test/picking:session)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "a match is required: RET on an input that names no recent file ends nothing"
   (test-user:press! "C-c r")
@@ -46,7 +46,7 @@
   (check-equal? '() (completion-test/picking:choices))
   (test-user:press! "RET")
   (check (completion-test/picking:session))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "RET visits the file chosen and shows it in the selected view, at its saved place"
   (test-user:press! "C-c r")
@@ -63,7 +63,7 @@
   (test-user:press! "C-c r")
   (check-equal? '("~/a.txt" "~/b.txt") (completion-test/picking:choices))
   (check (member (home "c.txt") (files:recent-files)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "file-picker:preview-delay is 0 by default; set, the selection shows the file in the selected view once it has rested that long, as a temporary visit, and a quit puts back what was shown"
   (check-equal? 0 (file-picker:preview-delay))
@@ -75,7 +75,7 @@
     (test-runner:wait-until (lambda () (equal? (home "a.txt") (shown))))
     (check (>= (- (real-time) started) 400))
     (check (files:temporary? (views:buffer v)))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? scratch (views:buffer v)))
   (check-equal? #f (files:buffer-visiting (home "a.txt")))
   (options:unset! file-picker:preview-delay))
@@ -102,7 +102,7 @@
           (check-equal? (list completion:buffer-category completion:location-category) (completion:session-categories s))
           (test-user:type! "f ")
           (check-equal? "Recent files" (completion:narrowed (completion-test/picking:session))))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (buffers:kill! b)))))
 
 (test "choosing a recent file there visits it and shows it at its place"
@@ -124,7 +124,7 @@
       (let ([s (completion-test/picking:session)])
         (completion-test/picking:choices)
         (check-equal? '("Buffers") (remove-duplicates (map (lambda (m) (completion:title s m)) (completion-test/sessions:matches s)))))
-      (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+      (check-equal? '() (completion-test/picking:quit!)))))
 
 (test "file-picker:recent-files given paths offers those alone, in their order, less those a buffer visits"
   (write! "c.txt" "c\n")
@@ -136,7 +136,7 @@
     (test-user:press! "C-x b")
     (test-user:type! "f ")
     (check-equal? '("~/a.txt" "~/c.txt") (completion-test/picking:choices))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (options:unset! buffer-picker:sources)
     (buffers:kill! b))
   (check-raises assertion-violation? (file-picker:recent-files #f (list 'a.txt))))
@@ -150,6 +150,6 @@
   (test-user:press! "C-x b")
   (test-user:type! "f ")
   (check-equal? '("a.txt" "c.txt") (completion-test/picking:choices))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (options:unset! buffer-picker:sources)
   (check-raises assertion-violation? (file-picker:recent-files #f (list (home "a.txt")) 'home)))

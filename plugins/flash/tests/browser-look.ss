@@ -125,6 +125,11 @@
     (or (exists (lambda (a) (attribute s a "data-flash-label")) around)
         (< (apply * (map (lambda (a) (opacity s a)) around)) 1))))
 
+(define (quit! page)
+  (check (flash-test:prompt (test-browser:client page)))
+  (check-equal? '() (test-runner:reports-during (lambda () (test-browser:press! page "C-g"))))
+  (check-equal? #f (flash-test:prompt (test-browser:client page))))
+
 (test "a jump moves no text, draws every label at full opacity over the text, and dims the rest, its matches underlined in their own colour, light and dark"
   (for-each
     (lambda (page)
@@ -151,7 +156,7 @@
           (let ([drawn (label-colours s)])
             (check-equal? '() (filter (lambda (c) (or (equal? (car c) "rgba(0, 0, 0, 0)") (equal? (car c) (cadr c)))) drawn))
             (set! colours (cons drawn colours))))
-        (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! page "C-g")))))
+        (quit! page)
         (test-browser:wait-for-applied page)
         (let ([s (shot-of page)])
           (check-equal? '() (moved before (geometry s)))
@@ -168,7 +173,7 @@
         (check-equal? 1 (length atoms))
         (check (label-drawn? s (car atoms)))
         (check (full-opacity? s (car atoms))))
-      (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! page "C-g"))))))
+      (quit! page))
     (list light dark)))
 
 (test "a label in a terminal's faint cell is at full opacity, and output during a jump is searched at the next character"
@@ -189,7 +194,7 @@
     (test-browser:press! light "x")
     ;; The shell echoes the command, so the output brings two matches.
     (check-equal? 3 (length (labels-in (shot-when light (lambda (s) (= 3 (length (labels-in s right))))) right)))
-    (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! light "C-g")))))))
+    (quit! light)))
 
 (define tall-table
   (apply string-append "| Name | Value |\n|------|-------|\n"
@@ -209,7 +214,7 @@
          [bottom (+ (rectangle-y (box-of s view)) (rectangle-height (box-of s view)))])
     (check-equal? 1 (length (labels-in s right)))
     (check (for-all (lambda (i) (< (rectangle-y (box-of s i)) bottom)) (labels-in s right))))
-  (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! light "C-g"))))))
+  (quit! light))
 
 (test "with the rainbow on and Modus, ten labels take ten backgrounds, each with text unlike it, in other colours in dark than in light"
   (flash-test/rainbow:check-rainbow! light dark))

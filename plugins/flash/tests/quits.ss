@@ -67,12 +67,11 @@
 (test "a quit that reaches Tuna in one batch with characters before it quits the jump after they joined the pattern"
   (flash-test:show! start)
   (flash-test:press! "C-c ; f")
-  (let ([reports (test-runner:reports-during
-                   (lambda ()
-                     (test-user:press-together! (flash-test:user) "o x C-g")
-                     (test-runner:wait-until (lambda () (not (flash-test:prompt)))))
-                   1)])
-    (check (for-all cancelled? reports)))
+  (check-equal? '()
+    (test-runner:reports-during
+      (lambda ()
+        (test-user:press-together! (flash-test:user) "o x C-g")
+        (test-runner:wait-until (lambda () (not (flash-test:prompt)))))))
   (check-equal? (list start "Quit") (list (flash-test:text) (echo-area:current-message))))
 
 (test "a jump whose task is stopped ends: no mark, keymap or source of it remains"

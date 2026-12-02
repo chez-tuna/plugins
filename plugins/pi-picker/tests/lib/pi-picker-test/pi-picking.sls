@@ -40,7 +40,7 @@
     (and b (let ([t (text b)]) (substring t 0 (- (string-length t) 1))))))
 
 (define (reports-during thunk)
-  (map (lambda (c) (cond [(cancelled? c) 'quit] [(message-condition? c) (condition-message c)] [else c])) (test-runner:reports-during thunk)))
+  (map (lambda (c) (if (message-condition? c) (condition-message c) c)) (test-runner:reports-during thunk)))
 
 (define (press! keys) (reports-during (lambda () (test-user:press! keys))))
 

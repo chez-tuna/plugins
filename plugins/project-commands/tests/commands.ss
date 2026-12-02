@@ -46,7 +46,7 @@
   (test-user:press! "C-x p f")
   (test-user:type! "deep/b")
   (check-equal? '() (completion-test/picking:choices))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (options:unset! completion:styles))
 
 (test "C-x p f previews the selected file in the selected view, and a quit puts the view back"
@@ -57,7 +57,7 @@
     (check-equal? '("lib/deep/b.ss") (completion-test/picking:choices))
     (test-runner:wait-until (lambda () (equal? (path "src/app/lib/deep/b.ss") (files:path (views:buffer v)))))
     (check (views:previewing? v)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (check-equal? (path "src/app/lib/a.ss") (shown-path)))
 
 (test "what code passes is checked"
@@ -129,7 +129,7 @@
   (check-equal? "Switch to buffer: " (question))
   (test-user:type! "p ")
   (check-equal? (list "Project" '()) (list (completion:narrowed (completion-test/picking:session)) (completion-test/picking:choices)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (options:unset! buffer-picker:sources)
   (check-raises assertion-violation? (project-commands:current-project-buffers 'view))
   (check-raises assertion-violation? (project-commands:current-project-recent-files 'view)))
@@ -146,7 +146,7 @@
                     (test-user:press! "C-x b")
                     (test-user:type! "p ")
                     (let ([rows (titled-choices)])
-                      (check-equal? '(cancelled) (completion-test/picking:quit!))
+                      (check-equal? '() (completion-test/picking:quit!))
                       rows))])
       (let ([rows (p-rows)])
         (check (member '("Recent files" . "libs/lib/lib.ss") rows))
@@ -235,7 +235,7 @@
   (test-user:press! "RET")
   (check-equal? "Find file in ~/notes/: " (question))
   (check-equal? '("n.txt" "proj/.project" "proj/p.txt") (list-sort string<? (completion-test/picking:choices)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (files:visit (path "notes/proj/p.txt"))
   (visit! "notes/n.txt")
   (test-user:press! "C-x p b")

@@ -1,12 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (completion) (views) (buffers) (layout) (modes) (hooks) (options) (tables) (saved) (commands) (keys)
-        (editing) (help) (help-test) (help-test harpo))
-
-(define (cancels-during thunk)
-  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (if (cancelled? c) 'cancelled c) reported)))])
-    (advice-add! report keep)
-    (thunk)
-    (advice-remove! report keep)
-    reported))
+        (editing) (help) (help-test) (help-test harpo) (completion-test picking))
 
 (test-user:show! "|(help-test/harpo:squeeze 3) help-test/harpo:honk\n")
 
@@ -134,7 +127,7 @@
   (layout:select! notes-view)
   (test-user:press! keys)
   (let ([shown (map test-user:element-text (test-user:elements (test-user:screen) "minibuffer-question"))])
-    (check-equal? '(cancelled) (cancels-during (lambda () (test-user:press! "C-g"))))
+    (check-equal? '() (completion-test/picking:quit!))
     shown))
 
 (test "C-h f, v and o ask for a name, C-h x for a command to describe, C-h w for a command's keys and C-h a for a command by its words"
@@ -159,10 +152,10 @@
     (matched "help:%scop")
     (test-user:press! "RET")
     (check-equal? before (help-test:title))
-    (check-equal? '(cancelled) (cancels-during (lambda () (test-user:press! "C-g"))))
+    (check-equal? '() (completion-test/picking:quit!))
     (test-user:press! "C-h x")
     (test-user:type! "help:%fol")
     (matched "help:%fol")
     (test-user:press! "RET")
     (check-equal? before (help-test:title))
-    (check-equal? '(cancelled) (cancels-during (lambda () (test-user:press! "C-g"))))))
+    (check-equal? '() (completion-test/picking:quit!))))

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (options) (commands) (keys) (minibuffer) (completion) (transient) (transient-test) (minibuffer-test screen))
+(import (tuna) (test) (test-user) (test-runner) (options) (commands) (keys) (minibuffer) (completion) (transient) (transient-test) (minibuffer-test screen) (completion-test picking))
 
 (define ran '())
 
@@ -50,7 +50,7 @@
 
 (test "C-g at the question leaves the level as it was and the menu open"
   (test-user:press! "C-c l C-x l")
-  (check (cancelled? (car (test-runner:reports-during (lambda () (test-user:press! "C-g"))))))
+  (check-equal? '() (completion-test/picking:quit!))
   (check-equal? '("Limit" ("- n" "Limit" "-n256") ("= p" "First parent" "--first-parent") ("x" "Rare")) (car (transient-test:menu)))
   (test-user:press! "C-g"))
 

@@ -26,5 +26,5 @@
 
 (define (quit!)
   (let ([reported (completion-test/picking:quit!)])
-    (unless (equal? '(cancelled) reported)
-      (assertion-violation 'outline-picker-test/reading:quit! "C-g did not end the read with one cancel" reported))))
+    (unless (and (null? reported) (not (session)))
+      (assertion-violation 'outline-picker-test/reading:quit! "C-g reported, or did not end the read" reported))))

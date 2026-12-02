@@ -46,7 +46,7 @@
   (check-equal? '("end of defaults") (minibuffer-test/screen:report-messages (lambda () (test-user:press! "M-n"))))
   (test-user:press! "M-p")
   (check-equal? "" (minibuffer-test/reading:input))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "a number that is not whole is refused, as Emacs's forward-line refuses it"
   (test-user:show! "one\ntw|o\nthree\n")
@@ -92,5 +92,5 @@
   (test-user:type! "2:x")
   (test-user:press! "RET")
   (check-equal? (list "" " [Please enter a number]") (list (minibuffer-test/reading:input) (minibuffer-test/screen:bracket)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (check-equal? '("2:x" "2:9" "1:" "3:2") (list-head (line-picker:goto-line-history) 4)))

@@ -1,12 +1,12 @@
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (hooks) (tables) (saved) (commands) (keys) (buffers) (views) (layout) (layout-split)
         (editing) (echo-area) (undo) (minibuffer) (completion) (files) (chez-scheme) (chez-scheme-completion) (eval)
-        (eval-test))
+        (eval-test) (completion-test picking))
 
 (define (message) (echo-area:current-message))
 
 (eval-test:show! (buffers:make "notes" "alpha\n"))
 
-(define (quit!) (eval-test:reports-during (lambda () (test-user:press! "C-g"))))
+(define (quit!) (completion-test/picking:quit!))
 
 (test "RET ends the prompt only when its input reads as one expression; otherwise the prompt says why and point goes where reading stopped"
   (test-user:press! "M-:")
@@ -36,7 +36,7 @@
 (test "C-g closes the prompt, evaluates nothing and says Quit, and the history does not gain the input"
   (test-user:press! "M-:")
   (test-user:type! "(+ 1")
-  (check-equal? '(cancelled) (quit!))
+  (check-equal? '() (quit!))
   (check-equal? '(#f "Quit" ("(+ 1 2)" "1 ;; one")) (list (eval-test:prompt) (message) (eval:expression-history))))
 
 (test "M-p recalls the newest input first, from M-:'s own history, which other prompts' inputs do not reach and which is saved"
@@ -49,7 +49,7 @@
   (check-equal? '((minibuffer:previous-history "beginning of history"))
     (eval-test:reports-during (lambda () (test-user:press! "M-p"))))
   (check-equal? "1 ;; one" (eval-test:input))
-  (check-equal? '(cancelled) (quit!))
+  (check-equal? '() (quit!))
   (check (saved:saved? eval:expression-history)))
 
 (define (wait-for-matches)
@@ -76,7 +76,7 @@
   (wait-for-matches)
   (test-user:press! "TAB")
   (check-equal? "'greet:text" (eval-test:input))
-  (check-equal? '(cancelled) (quit!)))
+  (check-equal? '() (quit!)))
 
 (define (open-other-prompt!)
   (spawn-task (lambda (restore) (views:call-with-view (eval-test:view) (lambda () (minibuffer:read "Other: ")))))
@@ -108,11 +108,11 @@
   (check-equal? '(#t started) (reverse calls))
   (test-user:press! "C-c C-c")
   (check-equal? '(#t started key) (reverse calls))
-  (check-equal? '(cancelled) (quit!))
+  (check-equal? '() (quit!))
   (hooks:remove! eval:expression-prompt-started add-own)
   (open-other-prompt!)
   (check-equal? '((#f "C-c C-c is undefined"))
-    (map (lambda (r) (if (pair? r) r 'cancelled)) (eval-test:reports-during (lambda () (test-user:press! "C-c C-c")))))
+    (eval-test:reports-during (lambda () (test-user:press! "C-c C-c"))))
   (check-equal? '(#t started key started) (reverse calls))
   (check-equal? '() (quit!))
   (hooks:remove! minibuffer:prompt-started note-started))

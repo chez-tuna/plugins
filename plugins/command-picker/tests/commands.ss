@@ -8,7 +8,7 @@
   (test-user:press! keys)
   (test-user:type! text)
   (let ([found (completion-test/picking:choices)])
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     found))
 
 (define (bracket)
@@ -30,7 +30,7 @@
   (test-user:press! "RET")
   (check-equal? " [No match]" (bracket))
   (check (minibuffer:current-prompt))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "M-x leaves out private commands and those marked for no mode"
   (test-user:show! "|")

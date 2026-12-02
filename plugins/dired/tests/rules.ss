@@ -2,8 +2,7 @@
         (layout-split) (editing) (echo-area) (minibuffer) (completion) (files) (undo) (dired) (dired-test))
 
 (define (reports-during thunk)
-  (map (lambda (c) (if (cancelled? c) 'cancelled (list (condition-who c) (condition-message c))))
-       (eval-test/caught-reports:during thunk)))
+  (map (lambda (c) (list (condition-who c) (condition-message c))) (eval-test/caught-reports:during thunk)))
 
 (dired-test:touch! "src/b.txt" "bee\n")
 (dired-test:touch! "src/A.txt" "a\n")

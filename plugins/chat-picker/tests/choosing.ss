@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (buffers) (views) (layout) (files) (completion) (completion-list) (pi) (chat)
-        (pi-chat) (chat-picker) (test-pi) (chat-picker-test picking))
+        (pi-chat) (chat-picker) (test-pi) (chat-picker-test picking) (completion-test picking))
 
 (define home (getenv "HOME"))
 
@@ -25,7 +25,7 @@
                       (list "*pi: tuna*" '(shadow . "~/src/tuna/") '(shadow . "idle")))
                 (chat-picker-test/picking:rows))
   (check (eq? (chat:buffer other) (views:buffer (car (layout:views)))))
-  (check-equal? '(quit) (chat-picker-test/picking:press! "C-g"))
+  (check-equal? '() (completion-test/picking:quit!))
   (check (eq? (chat:buffer chat) (views:buffer (chat-picker-test/picking:view))))
   (test-user:press! "C-c a s")
   (chat-picker-test/picking:settled)

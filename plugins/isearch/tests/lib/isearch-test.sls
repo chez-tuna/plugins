@@ -65,14 +65,12 @@
                 (test-user:elements-with e "data-face"))
            '()))]))
 
-;; Keys that end a search by cancelling it raise &cancelled, which the
-;; command's report carries.
 (define cancelling!
   (case-lambda
     [(keys) (cancelling! (test-user:client) keys)]
     [(client keys)
-     (let ([reports (test-runner:reports-during (lambda () (test-user:press! client keys)))])
-       (and (pair? reports) (for-all cancelled? reports)))]))
+     (and (null? (test-runner:reports-during (lambda () (test-user:press! client keys))))
+          (not (isearch:current client)))]))
 
 ;; A key runs in a task of its own, which an options:with binding of the
 ;; test's task does not reach.

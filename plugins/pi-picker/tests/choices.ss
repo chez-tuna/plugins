@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (completion) (completion-list)
-        (minibuffer) (pi) (chat) (pi-chat) (pi-picker) (test-pi) (pi-picker-test pi-picking))
+        (minibuffer) (pi) (chat) (pi-chat) (pi-picker) (test-pi) (pi-picker-test pi-picking) (completion-test picking))
 
 (define chat (pi-picker-test/pi-picking:started (getenv "HOME")))
 
@@ -57,7 +57,7 @@
     (test-user:press! "RET")
     (pi-picker-test/pi-picking:settled)
     (check-equal? '("Second" "") (pi-picker-test/pi-picking:texts))
-    (check-equal? '(quit) (pi-picker-test/pi-picking:press! "C-g"))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? #f (member "fork" (list-tail (test-pi:request-types f) before))))
   (chat:set-prompt! chat ""))
 
@@ -95,7 +95,7 @@
   (test-user:press! "RET")
   (pi-picker-test/pi-picking:settled)
   (check-equal? '("" 3) (list (minibuffer:input (minibuffer:current-prompt)) (length (pi-picker-test/pi-picking:texts))))
-  (check-equal? '(quit) (pi-picker-test/pi-picking:press! "C-g")))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "pi-picker:select-thinking-level reads the model's levels in Pi's order, the current one first; /thinking takes a level"
   (test-pi:answer! f "get_available_thinking_levels" (lambda (r) '(("levels" . #("off" "low" "medium" "high")))))

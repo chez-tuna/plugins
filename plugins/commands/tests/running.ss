@@ -125,20 +125,19 @@
     (check-equal? 1 (length reported)))
   (check-equal? (list (list 'before execute execute broken) '(broken) (list 'after broken broken broken)) (take-events!)))
 
-(test "a quit is reported, and after-command runs"
-  (let* ([main (current-task)]
+(test "a quit is not reported; after-command runs, and run returns no values"
+  (let* ([main (current-task)] [missed #f]
          [quitter (fork-task
                     (lambda (restore)
                       (let ([deadline (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 30))])
                         (let loop ()
                           (cond
                             [spinning (cancel-task main)]
-                            [(time>? (current-time 'time-monotonic) deadline) (cancel-task main 'missed)]
+                            [(time>? (current-time 'time-monotonic) deadline) (set! missed #t) (cancel-task main 'missed)]
                             [else (chez:sleep (make-time 'time-duration 1000000 0)) (loop)])))))]
-         [reported (test-runner:reports-during (lambda () (commands:run spin)))])
-    (check-equal? 1 (length reported))
-    (check (cancelled? (car reported)))
-    (check-equal? #f (cancelled-reason (car reported))))
+         [reported (test-runner:reports-during (lambda () (check-equal? '() (run-values (lambda () (commands:run spin))))))])
+    (check-equal? '() reported)
+    (check-equal? #f missed))
   (check-equal? (list (list 'before spin spin broken) (list 'after spin spin broken)) (take-events!)))
 
 (test "a warning is reported and the command goes on"
@@ -173,6 +172,20 @@
     (advice-remove! report always-failing))
   (check-equal? (list (list 'before odd odd inner) (list 'after odd odd inner) (list 'before odd odd odd) (list 'after odd odd odd))
                 (take-events!)))
+
+(test "a cancel landing while report handles a raise ends the run unreported; after-command runs once"
+  (let* ([seen '()]
+         [cancelling (lambda (next c)
+                       (set! seen (cons c seen))
+                       (if (eq? c 'oops) (raise (make-cancelled 'mid-report)) (next c)))]
+         [reported (test-runner:reports-during
+                     (lambda ()
+                       (advice-add! report cancelling)
+                       (check-equal? '() (run-values (lambda () (commands:run odd))))
+                       (advice-remove! report cancelling)))])
+    (check-equal? '(oops) seen)
+    (check-equal? '() reported))
+  (check-equal? (list (list 'before odd odd odd) (list 'after odd odd odd)) (take-events!)))
 
 (test "a command's values are run's values"
   (check-equal? '(1 2) (run-values (lambda () (commands:run two)))))

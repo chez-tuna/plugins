@@ -116,12 +116,15 @@
   ;; kept last command comes from it.
   ;; The raise is reported where it was raised, before the stack unwinds,
   ;; as the core reports one no handler takes; a warning goes on to the
-  ;; caller's handler, which reports it and lets the command continue.
+  ;; caller's handler, which reports it and lets the command continue. A
+  ;; cancel, such as a quit, ends the run unreported, as the core ends a
+  ;; cancelled task: it stops the command on purpose and is no fault.
   ;; with-exception-handler runs its handler with the handlers outside
   ;; it, so a cancel landing while the handler reports would escape to the
   ;; caller. The only handler of a fresh exception state takes a raise from
-  ;; report, or a cancel landing while it reports, too; that one is reported
-  ;; as well, but no third, so a report that always raises cannot loop.
+  ;; report, or a cancel landing while it reports, too; a raise from report
+  ;; is reported as well, but no third, so a report that always raises
+  ;; cannot loop.
   (define (call-outermost command thunk)
     (let ([o (make-outermost last #f #f)] [started? #f] [results #f] [reporting #f])
       (parameterize ([current-command command] [current-outermost o])
@@ -144,9 +147,10 @@
                            (call-in-exception-state caller (lambda () (raise-continuable c)))]
                           [else
                            (unless results (set! results '()))
-                           (case reporting
-                             [(#f) (set! reporting 'raise) (report c)]
-                             [(raise) (set! reporting 'report) (report c)])
+                           (unless (cancelled? c)
+                             (case reporting
+                               [(#f) (set! reporting 'raise) (report c)]
+                               [(raise) (set! reporting 'report) (report c)]))
                            (set! reporting #f)
                            (k)])))
                     (lambda () (set! results (call-with-values thunk list))))))))

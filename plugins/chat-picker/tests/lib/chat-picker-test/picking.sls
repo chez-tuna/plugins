@@ -35,7 +35,6 @@
 
 (define (message-of c)
   (cond
-    [(cancelled? c) 'quit]
     [(message-condition? c) (condition-message c)]
     [else c]))
 

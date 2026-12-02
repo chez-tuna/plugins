@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (tables) (options) (buffers) (views) (layout) (modes) (commands)
-        (files) (processes) (runs) (next-error) (compilation-errors) (command-picker) (shell-commands) (shell-commands-test) (minibuffer-test screen))
+        (files) (processes) (runs) (next-error) (compilation-errors) (command-picker) (shell-commands) (shell-commands-test) (minibuffer-test screen) (completion-test picking))
 
 (define run shell-commands-test:run)
 
@@ -68,7 +68,7 @@
   (test-user:type! "shell-commands:recompile")
   (test-user:press! "RET")
   (check-equal? "echo bar" (shell-commands-test:input))
-  (check (for-all cancelled? (test-runner:reports-during (lambda () (test-user:press! "C-g"))))))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "with no run in the build's buffer, the folder is the current buffer's"
   (buffers:kill! (compilation))

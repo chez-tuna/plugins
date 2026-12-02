@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (buffers) (document) (views) (layout) (layout-split) (files) (projects)
-        (minibuffer) (file-picker) (jump-history) (kill-ring) (ask) (echo-area) (hooks) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+        (minibuffer) (file-picker) (jump-history) (kill-ring) (ask) (echo-area) (hooks) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test) (completion-test picking))
 
 (define home (getenv "HOME"))
 
@@ -78,7 +78,7 @@
   (chat:show! e)
   (test-user:press! "C-x C-f")
   (check-equal? "~/proj/" (minibuffer:input (minibuffer:current-prompt)))
-  (check-equal? '(quit) (chat-test:press! "C-g")))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "a chat started in a folder written with .. gives its buffer the folder without it, and two chats of one folder name differ"
   (let* ([up (chat-test/fake-talks:start 'echo (at "proj/sub/.."))] [ub (chat:buffer up)])

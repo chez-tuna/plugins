@@ -211,5 +211,5 @@
     (go! slow 1 2)
     (test-user:press! "M-g i")
     (test-runner:wait-until (lambda () asked?))
-    (quit!)
+    (check-equal? '() (test-runner:reports-during (lambda () (completion-test/picking:press-until-ended! "C-g" outline-picker:entry))))
     (check-equal? '("slow.txt" 1 2) (here))))

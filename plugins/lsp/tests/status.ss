@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (buffers) (document) (views) (layout)
-        (files) (xref) (completion) (completion-list) (status-line) (lsp) (lsp-test servers) (minibuffer-test screen))
+        (files) (xref) (completion) (completion-list) (status-line) (lsp) (lsp-test servers) (minibuffer-test screen) (completion-test picking))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -104,7 +104,7 @@
   (check (pair? (views:showing (jsonrpc-events (symbol->string style)))))
   (test-user:press! "C-c k")
   (check-equal? "Connection: " (minibuffer-test/screen:question))
-  (check-equal? '(cancelled) (lsp-test/servers:reports-during (lambda () (test-user:press! "C-g")))))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "what a server writes to its standard error goes to its events log"
   (lsp:notify (car (lsp:buffer-connections a)) "fake/stderr" '(("line" . "warming up")))

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (buffers) (document) (views)
-        (layout) (files) (minibuffer) (completion) (completion-list) (diagnostics) (docs-at-point) (lsp) (lsp-test servers) (minibuffer-test screen))
+        (layout) (files) (minibuffer) (completion) (completion-list) (diagnostics) (docs-at-point) (lsp) (lsp-test servers) (minibuffer-test screen) (completion-test picking))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -114,7 +114,7 @@
   (check-equal? '("quickfix" "refactor.inline" "refactor.extract" "refactor.rewrite" "source.organizeImports") (choices))
   (test-user:type! "refactor.extract")
   (lsp-test/servers:press-until-prompt! "RET")
-  (check-equal? '(cancelled) (lsp-test/servers:reports-during (lambda () (test-user:press! "C-g"))))
+  (check-equal? '() (completion-test/picking:quit!))
   (check-equal? '#("refactor.extract") (lsp-test/servers:ref (lsp-test/servers:last-of "types" "textDocument/codeAction") "params" "context" "only")))
 
 (test "a connection that a reconnect replaces while the code-action hint asks the others gives the hint nothing, and the hint does not fail"

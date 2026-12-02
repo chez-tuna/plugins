@@ -33,9 +33,8 @@
 ;; quitter's last request may come after the stress ends, so one guard
 ;; holds from before the quitter starts until well after it stops: a quit
 ;; landing between two guards would end the test. A quit that lands in
-;; work after a batch is reported, as the kernel reports one, so the
-;; reports of quits are counted with the quits and any other report
-;; passes on.
+;; the work after a batch is reported there, so the reports of quits are
+;; counted with the quits and any other report passes on.
 (define (stress! going? step)
   (let* ([quits 0] [quitting #t] [stopped #f] [forked #f] [k 0]
          [count-quits (lambda (next c) (if (cancelled? c) (set! quits (+ quits 1)) (next c)))])

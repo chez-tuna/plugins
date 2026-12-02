@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (views) (layout) (commands) (files) (processes)
-        (projects) (completion) (command-picker) (grep) (runs) (shell-commands) (shell-commands-test))
+        (projects) (completion) (command-picker) (grep) (runs) (shell-commands) (shell-commands-test) (completion-test picking))
 
 (define ended shell-commands-test:ended)
 
@@ -17,7 +17,7 @@
   (test-user:type! text)
   (test-runner:wait-until (lambda () (let ([s (session)]) (and s (not (completion:session-busy? s)) (pair? (texts s))))))
   (let ([found (texts (session))])
-    (check (for-all cancelled? (test-runner:reports-during (lambda () (test-user:press! "C-g")))))
+    (check-equal? '() (completion-test/picking:quit!))
     found))
 
 (for-each shell-commands-test:folder! '("src" "src/x" "proj" "proj/sub"))

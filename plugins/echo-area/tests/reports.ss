@@ -81,7 +81,7 @@
 
 (test "a quit shows Quit once, as when C-g quits a paused command"
   (test-user:press! "C-c w")
-  (check (for-all cancelled? (reports-during (lambda () (test-user:press! "C-g") (test-user:settle)))))
+  (check-equal? '() (reports-during (lambda () (test-user:press! "C-g") (test-user:settle))))
   (check-equal? '("Quit" "Quit") (list (echo-area:current-message) (echo-area-test:last-logged)))
   (test-user:press! "C-g")
   (check-equal? "Quit [2 times]" (echo-area-test:last-logged)))

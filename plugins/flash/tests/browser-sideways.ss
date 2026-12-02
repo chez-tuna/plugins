@@ -40,7 +40,9 @@
   (labelled-names))
 
 (define (quit!)
-  (check (for-all cancelled? (test-runner:reports-during (lambda () (test-browser:press! page "C-g")))))
+  (check (flash-test:prompt (test-browser:client page)))
+  (check-equal? '() (test-runner:reports-during (lambda () (test-browser:press! page "C-g"))))
+  (check-equal? #f (flash-test:prompt (test-browser:client page)))
   (test-browser:wait-for-applied page))
 
 (define (column) (let-values ([(column line) (views:hscroll v (test-browser:client page))]) column))

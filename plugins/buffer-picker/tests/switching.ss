@@ -51,7 +51,7 @@
           (test-user:press! "C-x b")
           (completion-test/picking:choices)
           (check-equal? (list "other" #t) (list (buffers:name (views:buffer v)) (views:previewing? v)))
-          (check-equal? '(cancelled) (completion-test/picking:quit!))
+          (check-equal? '() (completion-test/picking:quit!))
           (check-equal? (list "notes" 3 #f) (list (shown-name) (views:point v) (views:previewing? v)))
           (check-equal? history (views:previous-buffers v)))))))
 
@@ -63,7 +63,7 @@
       (let ([before (order)])
         (test-user:press! "C-x b")
         (completion-test/picking:choices)
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (check-equal? before (order))))))
 
 (test "a view that shows no buffer still previews in C-x b and quits cleanly"
@@ -74,7 +74,7 @@
       (buffers:make "back" "b\n")
       (test-user:press! "C-x b")
       (completion-test/picking:choices)
-      (check-equal? '(cancelled) (completion-test/picking:quit!))
+      (check-equal? '() (completion-test/picking:quit!))
       (buffers:kill! (buffers:find "*Messages*"))
       (test-user:press! "C-x b RET")
       (check-equal? "back" (shown-name)))))
@@ -100,7 +100,7 @@
     (views:set-buffer! right (buffers:find "three"))
     (test-user:press! "C-x b")
     (check-equal? '("one" "three" "two") (completion-test/picking:choices))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (layout:delete-part! (layout:view-node right))))
 
 (test "buffer-picker:buffers given buffers offers those alone, in C-x b's order whatever the order given, the current one last only when given"
@@ -111,12 +111,12 @@
       (lambda ()
         (test-user:press! "C-x b")
         (check-equal? '("three" "one" "two") (completion-test/picking:choices))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))))
+        (check-equal? '() (completion-test/picking:quit!))))
     (with-sources (list (given '("one" "three")))
       (lambda ()
         (test-user:press! "C-x b")
         (check-equal? '("three" "one") (completion-test/picking:choices))
-        (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+        (check-equal? '() (completion-test/picking:quit!)))))
   (check-raises assertion-violation? (buffer-picker:buffers #f (list "one"))))
 
 (test "C-x b leaves out a buffer whose name starts with a space; SPC first lists it among the excluded buffers, and RET shows it"
@@ -137,7 +137,7 @@
   (test-user:press! "C-x b")
   (check-equal? '((#\b . "Buffers") (#\space . "Excluded buffers") (#\* . "Modified buffers"))
     (completion:narrow-characters (completion-test/picking:session)))
-  (check-equal? '(cancelled) (completion-test/picking:quit!)))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "an entry of buffer-picker:excluded that answers true keeps a buffer out of C-x b and C-x k, and lists it among the excluded buffers"
   (only! "notes" "log")
@@ -147,10 +147,10 @@
     (check-equal? '("notes") (remove "*Messages*" (completion-test/picking:choices)))
     (test-user:press! "SPC")
     (check (member "log" (completion-test/picking:choices)))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (test-user:press! "C-x k")
     (check-equal? '("notes") (remove "*Messages*" (completion-test/picking:choices)))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (hooks:remove! buffer-picker:excluded log?)))
 
 (test "buffer-picker:internal-buffer? is buffer-picker:excluded's own entry: with it removed, C-x b lists internal buffers"
@@ -163,7 +163,7 @@
     (call-as-owner mover (lambda () (hooks:remove! buffer-picker:excluded buffer-picker:internal-buffer?)))
     (test-user:press! "C-x b")
     (check (member " hidden" (completion-test/picking:choices)))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (call-as-owner mover (lambda () (hooks:add! buffer-picker:excluded buffer-picker:internal-buffer?)))))
 
 (test "the excluded buffers preview nothing, even given the view"
@@ -177,7 +177,7 @@
           (test-user:type! "hidd")
           (check-equal? '(" hidden") (completion-test/picking:choices))
           (check-equal? (list "notes" #f) (list (buffers:name (views:buffer v)) (views:previewing? v))))
-        (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+        (check-equal? '() (completion-test/picking:quit!)))))
   (check-raises assertion-violation? (buffer-picker:excluded-buffers 'view)))
 
 (test "* SPC in C-x b lists the modified buffers that visit a file, in C-x b's order, and RET shows the one chosen"
@@ -209,7 +209,7 @@
           (test-user:type! "* ")
           (check-equal? '("modified-p.txt") (completion-test/picking:choices))
           (check-equal? (list "modified-p.txt" #t) (list (buffers:name (views:buffer v)) (views:previewing? v))))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (check-equal? "notes" (shown-name))
         (buffers:set-modified! m #f)))))
 
@@ -297,14 +297,14 @@
       (test-user:press! "C-x b")
       (test-user:type! "b ")
       (check-equal? (list "b " #f) (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/picking:session))))
-      (check-equal? '(cancelled) (completion-test/picking:quit!))))
+      (check-equal? '() (completion-test/picking:quit!))))
   (with-sources (list buffer-picker:buffers notes-source)
     (lambda ()
       (test-user:press! "C-x b")
       (completion-test/picking:choices)
       (test-user:type! "b ")
       (check-equal? (list "" "Buffers") (list (minibuffer-test/reading:input) (completion:narrowed (completion-test/picking:session))))
-      (check-equal? '(cancelled) (completion-test/picking:quit!)))))
+      (check-equal? '() (completion-test/picking:quit!)))))
 
 (test "with completion:any-order as the styles, C-x b matches the words of its input in any order"
   (only! "notes" "other notes")
@@ -312,7 +312,7 @@
   (test-user:press! "C-x b")
   (test-user:type! "notes other")
   (check-equal? '("other notes") (completion-test/picking:choices))
-  (check-equal? '(cancelled) (completion-test/picking:quit!))
+  (check-equal? '() (completion-test/picking:quit!))
   (options:unset! completion:styles))
 
 (test "C-x 4 b shows the buffer chosen in another view, which it selects; on the selected view's own buffer that is a second view of it"
@@ -351,7 +351,7 @@
         (check-equal? '(("src" #f) ("newer" #t)) (views-shown))
         (test-user:press! "C-n")
         (check-equal? '(("src" #f) ("older" #t)) (views-shown))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (check-equal? (list '(("src" #f)) #t) (list (views-shown) (eq? start (view))))
         (test-user:press! "C-x 4 b")
         (completion-test/picking:choices)
@@ -369,7 +369,7 @@
         (completion-test/picking:choices)
         (check-equal? (list '("Switch to buffer: ") '(("src" #f) ("newer" #t)))
                       (list (minibuffer-test/screen:questions) (views-shown)))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (check-equal? (list '("Name: ") '(("src" #f))) (list (minibuffer-test/screen:questions) (views-shown)))
         (check-equal? 'cancelled (minibuffer-test/reading:quit! outer))))))
 
@@ -386,7 +386,7 @@
         (test-user:press! "C-x 4 b")
         (completion-test/picking:choices)
         (check-equal? '(#f "back") (names))
-        (check-equal? '(cancelled) (completion-test/picking:quit!))
+        (check-equal? '() (completion-test/picking:quit!))
         (check-equal? 1 (length (names))))
       (buffers:kill! (buffers:find "*Messages*")))))
 
@@ -395,7 +395,7 @@
     (test-user:press! "C-x 4 b")
     (completion-test/picking:choices)
     (check-equal? '(("src" #f)) (views-shown))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? '(("src" #f)) (views-shown))
     (test-user:press! "C-x 4 b")
     (completion-test/picking:choices)

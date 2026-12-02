@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (completion) (completion-list) (echo-area) (pi) (chat)
-        (transient) (pi-chat) (pi-picker) (pi-menu) (test-pi) (pi-menu-test menus))
+        (transient) (pi-chat) (pi-picker) (pi-menu) (test-pi) (pi-menu-test menus) (completion-test picking))
 
 (define home (getenv "HOME"))
 
@@ -80,7 +80,7 @@
   (test-runner:wait-until pi-menu-test/menus:session)
   (check-equal? #f (pi-menu-test/menus:menu))
   (check-equal? '("p/m1") (pi-menu-test/menus:texts))
-  (check-equal? '(quit) (pi-menu-test/menus:press! "C-g")))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "Pi's commands are menus by source, each shown above the chat's menu, so C-g comes back to it"
   (test-user:press! "C-c C-p x")

@@ -8,7 +8,7 @@
 (define plain (merge-drawn "--ff-only" "--no-ff" "--strategy="))
 
 (define (report-messages thunk)
-  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (if (cancelled? c) 'cancelled (condition-message c)) reported)))])
+  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (condition-message c) reported)))])
     (advice-add! report keep)
     (thunk)
     (advice-remove! report keep)
@@ -79,7 +79,9 @@
   (test-user:press! "- s RET")
   (check-equal? plain (transient-test:menu))
   (test-user:press! "- s")
-  (check-equal? '(cancelled) (report-messages (lambda () (test-user:press! "C-g"))))
+  (check (minibuffer:current-prompt))
+  (check-equal? '() (report-messages (lambda () (test-user:press! "C-g"))))
+  (check-equal? #f (minibuffer:current-prompt))
   (check-equal? plain (transient-test:menu)))
 
 (test "the command chosen reads the arguments set when it was chosen, and the menu has closed"

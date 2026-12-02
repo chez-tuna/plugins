@@ -36,14 +36,12 @@
 
 (define (view) (layout:selected-view))
 
-;; Keys that quit a jump raise &cancelled in the command that started it,
-;; which the command's report carries.
 (define quitting!
   (case-lambda
     [(keys) (quitting! %user keys)]
     [(client keys)
-     (let ([reports (test-runner:reports-during (lambda () (test-user:press! client keys)))])
-       (and (pair? reports) (for-all cancelled? reports)))]))
+     (and (null? (test-runner:reports-during (lambda () (test-user:press! client keys))))
+          (not (prompt client)))]))
 
 (define show!
   (case-lambda

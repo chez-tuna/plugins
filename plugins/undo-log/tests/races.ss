@@ -41,12 +41,18 @@
 (test "quits landing in typing, undo and redo, in the hooks that record them and in the log's bookkeeping leave a tree that matches the text"
   (let* ([storm (visited "storm.txt" "storm\n")]
          [quitting #t] [stopped #f] [quits 0] [rounds 0] [stressed (current-task)] [until (+ (real-time) 1500)]
-         [count-quits (lambda (next c) (if (cancelled? c) (set! quits (+ quits 1)) (next c)))]
+         [refusals 0]
          [refused? (lambda (c)
                      (and (message-condition? c)
                           (member (condition-message c) '("no further undo information" "no further redo information"))))]
-         [count-refusals (lambda (next c) (unless (refused? c) (next c)))])
-    (advice-add! report count-quits)
+         [count-refusals (lambda (next c) (if (refused? c) (set! refusals (+ refusals 1)) (next c)))]
+         ;; A quit ends a run unreported, with no values; so does a
+         ;; refusal, which is reported.
+         [run! (lambda (command . args)
+                 (let ([refused refusals])
+                   (when (and (null? (call-with-values (lambda () (apply undo-log-test/edits:run-in storm command args)) list))
+                              (= refused refusals))
+                     (set! quits (+ quits 1)))))])
     (advice-add! report count-refusals)
     ;; A user's quit cancels the main thread's running task from another
     ;; thread, landing up to a thousand calls after it is asked for, so the
@@ -66,17 +72,16 @@
                     (set! stopped #t))))))
         (let loop ()
           (when (< (real-time) until)
-            (undo-log-test/edits:run-in storm undo-log-test/edits:type "s")
-            (undo-log-test/edits:run-in storm undo-log-test/edits:insert 1 "i")
-            (undo-log-test/edits:run-in storm undo:undo 1)
-            (undo-log-test/edits:run-in storm undo:redo 1)
+            (run! undo-log-test/edits:type "s")
+            (run! undo-log-test/edits:insert 1 "i")
+            (run! undo:undo 1)
+            (run! undo:redo 1)
             (set! rounds (+ rounds 1))
             (loop)))
         (set! quitting #f)
         (spin-until (lambda () stopped))
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
     (advice-remove! report count-refusals)
-    (advice-remove! report count-quits)
     (check (> rounds 30))
     (check (> quits 30))
     (let ([final (list (text storm) (undo-log-test/edits:states storm) (car (undo:history storm)))])

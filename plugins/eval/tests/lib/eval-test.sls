@@ -68,10 +68,7 @@
     (map (lambda (k) (completion:text s (completion:matches-ref ms k))) (iota (completion:matches-count ms)))))
 
 (define (reports-during thunk)
-  (map (lambda (c)
-         (if (cancelled? c)
-             'cancelled
-             (list (and (who-condition? c) (condition-who c)) (and (message-condition? c) (condition-message c)))))
+  (map (lambda (c) (list (and (who-condition? c) (condition-who c)) (and (message-condition? c) (condition-message c))))
        (eval-test/caught-reports:during thunk)))
 
 ;; A command that pauses, as to save a file, goes on after the keys have

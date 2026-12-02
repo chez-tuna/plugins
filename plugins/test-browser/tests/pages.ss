@@ -15,9 +15,6 @@
 
 (define (texts selector) (test-browser:call (lambda () (map element-text (page-query page selector)))))
 
-(define (reports-during thunk)
-  (map (lambda (c) (if (cancelled? c) (list 'cancelled (cancelled-reason c)) (condition-message c))) (test-runner:reports-during thunk)))
-
 (test "a page opened is a client of web, and has applied its first screen when open returns"
   (let* ([before (web:clients)] [other (test-browser:open)] [added (remp (lambda (c) (memq c before)) (web:clients))])
     (check-equal? 1 (length added))
@@ -42,7 +39,7 @@
   (check-equal? '("M-x ") (texts ".minibuffer-question")))
 
 (test "a quit key typed at a prompt is read as a key, whose binding ends the prompt; the page shows it gone and Quit"
-  (check-equal? '((cancelled #f)) (reports-during (lambda () (test-browser:press! page "C-g"))))
+  (check-equal? '() (test-runner:reports-during (lambda () (test-browser:press! page "C-g"))))
   (check-equal? '() (texts ".minibuffer-question"))
   (check-equal? '("Quit") (texts ".echo-area-message")))
 

@@ -72,8 +72,8 @@
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
     (values quits rounds)))
 
-;; A quit that lands in a key's task is reported there, not caught by the
-;; stress's guard, so both count.
+;; A quit that lands in the work after a batch is reported there, not
+;; caught by the stress's guard, so both count.
 (test "quits landing in messages, the flush of reports, clearing by keys and the log's trimming leave both buffers well formed"
   (options:set! echo-area:log-max 50)
   (let* ([quits 0] [rounds 0]

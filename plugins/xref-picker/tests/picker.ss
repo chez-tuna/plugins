@@ -13,7 +13,7 @@
 
 (define (session) (completion-test/picking:session))
 
-(define (quit!) (check-equal? '(cancelled) (completion-test/picking:quit!)))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (open?) (map (lambda (name) (and (buffers:find name) #t)) '("defs.txt" "twice.txt")))
 

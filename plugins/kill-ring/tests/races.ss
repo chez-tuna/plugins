@@ -50,8 +50,8 @@
   (options:with ([kill-ring:max 50])
     (let* ([quitting #t] [stopped #f] [quits 0] [stressed (current-task)] [until (+ (real-time) 1500)]
            [count-quits (lambda (next c) (if (cancelled? c) (set! quits (+ quits 1)) (next c)))])
-      ;; A quit landing in a hook entry or in advice is reported instead of
-      ;; reaching the guard.
+      ;; A quit landing in the work after a batch is reported there instead
+      ;; of reaching the guard.
       (advice-add! report count-quits)
       ;; A user's quit cancels the main thread's running task from another
       ;; thread, landing up to a thousand calls after it is asked for, so the

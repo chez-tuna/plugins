@@ -57,7 +57,7 @@
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
     (values quits rounds)))
 
-;; A quit that lands in a task a click started is reported there, not
+;; A quit that lands in the work after a batch is reported there, not
 ;; caught by the stress's guard, so both count. A click posted while a
 ;; split or a deletion is pending can name a window gone by the time it is
 ;; handled, so stale clicks are the stress's reports too.

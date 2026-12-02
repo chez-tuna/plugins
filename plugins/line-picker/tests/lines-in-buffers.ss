@@ -45,7 +45,7 @@
   (let ([s (session)])
     (map (lambda (m) (list (completion:title s m) (completion:text s m))) (completion-test/sessions:matches s))))
 
-(define (quit!) (check-equal? '(cancelled) (completion-test/picking:quit!)))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (choose! keys) (completion-test/picking:press-until-ended! keys line-picker:lines-in-buffers))
 

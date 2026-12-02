@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (commands) (keys) (buffers) (document) (views)
         (layout) (layout-split) (editing) (files) (minibuffer) (completion) (completion-list) (jump-history) (xref) (xref-test words)
-        (minibuffer-test screen))
+        (minibuffer-test screen) (completion-test picking))
 
 (define (raised? who message)
   (lambda (c)
@@ -8,7 +8,7 @@
          (message-condition? c) (string=? message (condition-message c)))))
 
 (define (reports-during thunk)
-  (map (lambda (c) (if (cancelled? c) 'cancelled (list (condition-who c) (condition-message c)))) (test-runner:reports-during thunk)))
+  (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
 ;; A command may pause past test-user:settle, as when it visits a file,
 ;; so a test that needs it done waits for its end.
@@ -21,9 +21,7 @@
   (test-user:press! keys)
   (test-runner:wait-until (lambda () (memq command ended))))
 
-;; The kernel reports the end of a command quit while it waits.
-(define (quit!)
-  (check-equal? '(cancelled) (reports-during (lambda () (test-user:press! "C-g")))))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (view) (layout:selected-view))
 

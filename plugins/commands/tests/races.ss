@@ -60,7 +60,7 @@
   (check-equal? (list (list 'waiting 'resumed waiting forking)) (take-events!))
   (check (eq? waiting (commands:last-command))))
 
-(test "a raise or a cancel reaching a paused command is reported when it resumes, and its run ends"
+(test "a raise reaching a paused command is reported when it resumes, a cancel is not, and either ends its run"
   (set! ended '())
   (let* ([paused (start-waiting)]
          [reported (test-runner:reports-during
@@ -73,8 +73,7 @@
                      (lambda ()
                        (cancel-task paused 'stop)
                        (check-equal? '() (call-with-values (lambda () (test-runner:join paused)) list))))])
-    (check-equal? 1 (length reported))
-    (check (cancelled? (car reported))))
+    (check-equal? '() reported))
   (check-equal? '() (take-events!))
   (check-equal? (list waiting waiting) ended))
 
@@ -106,16 +105,14 @@
   (let loop ([i 0]) (if (< i n) (loop (+ i 1)) (set! runs (+ runs 1)))))
 
 (test "quits landing in runs, hooks and bookkeeping leave nothing running, and a run then calls each hook once"
-  (let* ([quitting #t] [stopped #f] [quits-reported 0] [quits-caught 0] [stressed (current-task)] [until (+ (real-time) 1500)]
-         [count-quits (lambda (next c) (if (cancelled? c) (set! quits-reported (+ quits-reported 1)) (next c)))])
-    (advice-add! report count-quits)
+  (let* ([quitting #t] [stopped #f] [quits-in-runs 0] [quits-caught 0] [stressed (current-task)] [until (+ (real-time) 1500)])
     ;; A user's quit cancels the main thread's running task from another
     ;; thread, landing up to a thousand calls after it is asked for, so the
     ;; one guard holds from before the first until after the last has
     ;; landed: a quit between two guards would end the test.
     (let again ()
       (guard (c [(cancelled? c) (set! quits-caught (+ quits-caught 1)) (again)])
-        (when (= quits-caught quits-reported 0)
+        (when (= quits-caught quits-in-runs 0)
           (fork-task
             (lambda (restore)
               (let loop ()
@@ -127,13 +124,13 @@
                     (set! stopped #t))))))
         (let loop ()
           (when (< (real-time) until)
-            (commands:run busy)
+            (when (null? (call-with-values (lambda () (commands:run busy)) list))
+              (set! quits-in-runs (+ quits-in-runs 1)))
             (loop)))
         (set! quitting #f)
         (spin-until (lambda () stopped))
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
-    (advice-remove! report count-quits)
-    (check (> quits-reported 100))
+    (check (> quits-in-runs 100))
     (check (> runs 1000)))
   (let ([before (lambda (c) (event! 'before c))] [after (lambda (c) (event! 'after c))])
     (hooks:add! commands:before-command before)

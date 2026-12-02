@@ -1,19 +1,12 @@
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (files) (auto-mode) (minibuffer) (completion)
-        (completion-annotations) (chez-scheme) (help) (help-test) (chez-scheme-test scheme-buffers))
+        (completion-annotations) (chez-scheme) (help) (help-test) (chez-scheme-test scheme-buffers) (completion-test picking))
 
 (chez-scheme-test/scheme-buffers:write-lib-modules!)
 (load-module! '(zeppo))
 
 (define (view) (layout:selected-view))
 
-(define (cancels-during thunk)
-  (let* ([reported '()] [keep (lambda (next c) (set! reported (cons (if (cancelled? c) 'cancelled c) reported)))])
-    (advice-add! report keep)
-    (thunk)
-    (advice-remove! report keep)
-    reported))
-
-(define (quit!) (check-equal? '(cancelled) (cancels-during (lambda () (test-user:press! "C-g")))))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (default-of keys)
   (test-user:press! keys)

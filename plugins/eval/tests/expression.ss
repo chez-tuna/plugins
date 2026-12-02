@@ -106,7 +106,7 @@
     (lambda (restore)
       (let wait () (unless evaluating (sleep (make-time 'time-duration 1000000 0)) (wait)))
       (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t)))))
-  (check-equal? '(cancelled)
+  (check-equal? '()
     (eval-test:reports-during (lambda () (eval-test:eval! "(begin (set! evaluating #t) (let loop () (loop)))" "C-u"))))
   (check-equal? '("Quit" "alpha|\n") (list (message) (test-user:text))))
 

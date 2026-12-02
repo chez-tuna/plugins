@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (modes) (prog) (buffers) (document) (views) (layout) (layout-split) (keys) (commands) (hooks)
         (options) (tables) (undo) (editing) (echo-area) (minibuffer) (completion) (command-picker) (help) (buffers-test)
-        (completion-test sessions) (minibuffer-test reading) (status-line) (status-line-test) (modes-test text) (modes-test fill) (modes-test code) (modes-test view) (modes-test probe)
+        (completion-test sessions) (completion-test picking) (minibuffer-test reading) (status-line) (status-line-test) (modes-test text) (modes-test fill) (modes-test code) (modes-test view) (modes-test probe)
         (minibuffer-test screen))
 
 (define (local option b) (buffers:with-buffer b (option)))
@@ -22,9 +22,7 @@
     (and (who-condition? c) (eq? who (condition-who c))
          (string=? text (apply format (condition-message c) (if (irritants-condition? c) (condition-irritants c) '()))))))
 
-;; The prompt's own quit ends the command by a cancel, which is reported.
-(define (quit!)
-  (check-equal? '(#t) (map cancelled? (test-runner:reports-during (lambda () (test-user:press! "C-g"))))))
+(define (quit!) (check-equal? '() (completion-test/picking:quit!)))
 
 (define (ask-minor! . prefix)
   (for-each test-user:press! prefix)

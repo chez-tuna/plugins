@@ -32,7 +32,7 @@
     (test-user:press! "C-x C-d")
     (check-equal? '("Switch folder: ") (questions))
     (check-equal? '("~/notes/sub/" "~/notes/" "~/code/tuna/" "~/src/" "~/") (choices))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (quit-read! r)))
 
 (test "choosing a folder puts it and the name typed after the input, which is drawn discarded; the read lists that folder and returns a path in it"
@@ -63,7 +63,7 @@
   (let ([r (read-from "~/notes/")])
     (test-user:type! "a")
     (test-user:press! "C-x C-d")
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? (list #t "~/notes/a") (list (minibuffer-test/reading:waiting? r) (input)))
     (quit-read! r)))
 
@@ -78,7 +78,7 @@
     (test-user:press! "DEL")
     (test-user:type! ". ")
     (check-equal? '("~/notes/") (choices))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (quit-read! r)))
 
 (test "file-picker:folder-sources decides the sources"

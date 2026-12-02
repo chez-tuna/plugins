@@ -1,5 +1,5 @@
 #!tuna
-(import (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (markdown) (dired) (haml)
+(import (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (markdown) (dired) (haml) (minibuffer)
         (test-browser) (test-runner) (cdp) (cdp page))
 
 (buffers:define-layer fixture-faces)
@@ -240,8 +240,8 @@
     (advice-add! report keep)
     (test-browser:press! page "C-g")
     (advice-remove! report keep)
-    (unless (and (= 1 (length reported)) (cancelled? (car reported)) (not (cancelled-reason (car reported))))
-      (errorf 'faces-test:quit-prompt! "C-g reported ~s, not the cancel of the prompt's command" reported))))
+    (unless (and (null? reported) (not (minibuffer:current-prompt)))
+      (errorf 'faces-test:quit-prompt! "C-g reported ~s, or left the prompt" reported))))
 
 ;; find-file's row in M-x's list shows its key and its documentation.
 (define (completion-rows page)

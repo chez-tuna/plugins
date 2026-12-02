@@ -104,7 +104,7 @@
 (languages:define-language "fakelang" (mode fake-mode))
 
 (define (reports-during thunk)
-  (map (lambda (c) (if (cancelled? c) 'cancelled (list (condition-who c) (condition-message c)))) (test-runner:reports-during thunk)))
+  (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
 (define %ended '())
 

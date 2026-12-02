@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (hooks) (buffers) (views) (layout) (editing) (minibuffer) (completion)
-        (completion-list) (files) (file-picker) (buffer-picker) (line-picker) (grep) (dired) (jump-history) (jump-history-test))
+        (completion-list) (files) (file-picker) (buffer-picker) (line-picker) (grep) (dired) (jump-history) (jump-history-test) (completion-test picking))
 
 (define here jump-history-test:here)
 
@@ -74,7 +74,7 @@
   (let ([before (places)])
     (test-user:press! "C-x b")
     (test-user:press! "C-n")
-    (check-equal? '(cancelled) (jump-history-test:press-reporting! "C-g"))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? before (places)))
   (test-user:press! "C-x b")
   (test-user:type! "defs.txt")

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (files) (projects) (completion)
-        (completion-list) (minibuffer) (pi) (chat) (pi-chat) (pi-picker) (test-pi) (pi-picker-test pi-picking))
+        (completion-list) (minibuffer) (pi) (chat) (pi-chat) (pi-picker) (test-pi) (pi-picker-test pi-picking) (completion-test picking))
 
 (define home (getenv "HOME"))
 
@@ -101,7 +101,7 @@
   (test-user:press! "RET")
   (pi-picker-test/pi-picking:settled)
   (check-equal? '("Rev" ("Review the parser")) (list (minibuffer:input (minibuffer:current-prompt)) (pi-picker-test/pi-picking:texts)))
-  (check-equal? '(quit) (pi-picker-test/pi-picking:press! "C-g")))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "a folder with no Pi session raises"
   (let ([empty (string-append home "/empty")])

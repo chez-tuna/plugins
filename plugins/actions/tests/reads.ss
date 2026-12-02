@@ -33,7 +33,7 @@
     (check-equal? completion:buffer-category (completion:category s (completion:selected s))))
   (test-user:press! "C-.")
   (check-equal? "Act on foo: " (actions-test/acting:action-prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "k"))
+  (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "foo" (actions-test/acting:names)))
   (check (member "foo.scm" (actions-test/acting:names)))
   (check-equal? #f (actions-test/acting:prompt))
@@ -46,7 +46,7 @@
   (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "foo.scm" (actions-test/acting:names)))
   (check-equal? "foo" (actions-test/acting:input))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g")))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g")))
 
 (test "with actions:quit-after-action? off an action keeps the read, and C-u before C-. quits it"
   (options:set! actions:quit-after-action? #f)
@@ -61,7 +61,7 @@
   (test-user:type! "baz")
   (actions-test/acting:settled)
   (test-user:press! "C-u C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "k"))
+  (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "baz" (actions-test/acting:names)))
   (check-equal? #f (actions-test/acting:prompt))
   (options:unset! actions:quit-after-action?))
@@ -75,7 +75,7 @@
     (check-equal? "~/src/text.txt" (completion:whole-text s m))
     (check-equal? completion:file-category (completion:category s m)))
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "f"))
+  (check-equal? '() (actions-test/acting:press! "f"))
   (actions-test/acting:wait-for-file)
   (check-equal? (home-file "src/text.txt") (files:path (views:buffer (actions-test/acting:view)))))
 
@@ -85,7 +85,7 @@
   (actions-test/acting:settled)
   (check-equal? "help:describe-command" (actions-test/acting:selected-text))
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "h"))
+  (check-equal? '() (actions-test/acting:press! "h"))
   (check-equal? "help:describe-command" (actions-test/acting:help-title)))
 
 (test "C-; and C-. RET choose the read's target as RET does"
@@ -127,14 +127,14 @@
   (buffers:make "memo" "")
   (tables:set! actions:default-actions completion:buffer-category buffer-picker:kill-buffer)
   (switching-to "memo")
-  (check-equal? '(quit) (actions-test/acting:press! "C-;"))
+  (check-equal? '() (actions-test/acting:press! "C-;"))
   (check-equal? #f (member "memo" (actions-test/acting:names)))
   (buffers:make "kept" "")
   (switching-to "kept")
   (check-equal? '() (actions-test/acting:press! "C-u C-;"))
   (check-equal? #f (member "kept" (actions-test/acting:names)))
   (check (actions-test/acting:prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (tables:remove! actions:default-actions completion:buffer-category))
 
 (test "a key bound to no action raises, a quit key says Quit, and the read stays in both"
@@ -142,10 +142,10 @@
   (test-user:press! "C-.")
   (check-equal? '("z is not an action") (actions-test/acting:press! "z"))
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
   (check-equal? "Quit" (echo-area:current-message))
   (check (actions-test/acting:prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g")))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g")))
 
 (test "while C-. reads the action in a read, the prompt's line shows the action's prompt before its question, to the client reading only"
   (let ([other (test-user:open-client)])
@@ -155,9 +155,9 @@
     (check-equal? "Act on bar.scm: " (actions-test/acting:action-prompt))
     (check-equal? "Act on bar.scm: Switch to buffer: bar" (minibuffer-test/screen:prompt-line (test-user:client)))
     (check-equal? "Switch to buffer: bar" (minibuffer-test/screen:prompt-line other))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+    (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
     (check-equal? "Switch to buffer: bar [Quit]" (minibuffer-test/screen:prompt-line (test-user:client)))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g"))))
 
 (test "a click while C-. reads the action is not an action, and the read stays"
   (let ([v (actions-test/acting:view)])
@@ -166,7 +166,7 @@
     (test-user:press! "C-.")
     (check-equal? '("<mouse-1> is not an action") (actions-test/acting:reports-during (lambda () (test-user:click! v 3))))
     (check (actions-test/acting:prompt))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g"))))
 
 (test "outside a read, with nothing at point, there is no target"
   (actions-test/acting:show! (buffers:make "empty" ""))
@@ -197,7 +197,7 @@
     (test-user:type! "src/te")
     (actions-test/acting:settled)
     (test-user:press! "C-.")
-    (check-equal? '(quit) (actions-test/acting:press! "i"))
+    (check-equal? '() (actions-test/acting:press! "i"))
     (test-runner:wait-until (lambda () (not (string=? "<>" (actions-test/acting:text page)))))
     (check-equal? "page" (buffers:name (views:buffer (actions-test/acting:view))))
     (check-equal? "<~/src/text.txt>" (actions-test/acting:text page))
@@ -208,12 +208,12 @@
   (buffers:make "gone" "")
   (switching-to "gone")
   (test-user:press! "C-. x")
-  (check-equal? '(quit) (actions-test/acting:press! "k"))
+  (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "gone" (actions-test/acting:names)))
   (switching-to "")
   (test-user:press! "C-. x")
   (check-equal? '("x z is not an action") (actions-test/acting:press! "z"))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (keys:unbind! completion:buffer-action-keymap "x k"))
 
 (test "completion:answer-input! answers a prompt with its input, and a read with the candidate its input names; a read that needs a candidate stays when none is named"
@@ -242,7 +242,7 @@
 (define (prefix-of keys)
   (switching-to "prefixed")
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! keys))
+  (check-equal? '() (actions-test/acting:press! keys))
   (echo-area:current-message))
 
 (test "keys typed between C-. and the action's key give it a prefix argument"
@@ -278,7 +278,7 @@
   (check-equal? '() (actions-test/acting:press! "p"))
   (check-equal? "(4) prefixed" (echo-area:current-message))
   (check (actions-test/acting:prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (test-user:press! "C-c p")
   (check-equal? "#f" (echo-area:current-message)))
 
@@ -290,7 +290,7 @@
   (keys:remap! keys:global buffer-picker:kill-buffer other-kill)
   (switching-to "prefixed")
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "k"))
+  (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? "Not killing prefixed" (echo-area:current-message))
   (check (member "prefixed" (actions-test/acting:names)))
   (tables:remove! keys:global buffer-picker:kill-buffer))
@@ -304,7 +304,7 @@
   (check-equal? #f (completion:selected (actions-test/acting:session)))
   (test-user:press! "C-.")
   (check-equal? "Act on current: " (actions-test/acting:action-prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "k"))
+  (check-equal? '() (actions-test/acting:press! "k"))
   (check-equal? #f (member "current" (actions-test/acting:names)))
   (options:unset! completion:read-preselect))
 
@@ -316,7 +316,7 @@
     (check-equal? "shown" (actions-test/acting:input))
     (check-equal? "shown" (buffers:name (views:buffer before)))
     (check-equal? (actions-test/acting:view) (minibuffer:prompt-view (actions-test/acting:prompt)))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g")))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g")))
   (let ([two (buffers:make "two" "ab\n")])
     (layout:switch-to-buffer two)
     (views:set-point! (actions-test/acting:view) 1)
@@ -326,10 +326,10 @@
     (check-equal? '() (actions-test/acting:press! "i"))
     (check-equal? "shown" (actions-test/acting:input))
     (check-equal? "shownashownb\n" (actions-test/acting:text two))
-    (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+    (check-equal? '() (actions-test/acting:quit-read! "C-g"))
     (switching-to "shown")
     (test-user:press! "C-.")
-    (check-equal? '(quit) (actions-test/acting:press! "i"))
+    (check-equal? '() (actions-test/acting:press! "i"))
     (check-equal? "shownshownashownshownb\n" (actions-test/acting:text two))))
 
 (commands:define-command (warn-then [b (buffer-picker:read-buffer "B: ")])
@@ -342,14 +342,14 @@
   (buffers:make "warned" "")
   (switching-to "warned")
   (test-user:press! "C-.")
-  (check-equal? '(quit "careful") (actions-test/acting:press! "v"))
+  (check-equal? '("careful") (actions-test/acting:press! "v"))
   (check-equal? "after warned" (echo-area:current-message))
   (switching-to "warned")
   (test-user:press! "C-u C-.")
   (check-equal? '("careful") (actions-test/acting:press! "v"))
   (check-equal? "after warned" (echo-area:current-message))
   (check-equal? (actions-test/acting:view) (minibuffer:prompt-view (actions-test/acting:prompt)))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (keys:unbind! completion:buffer-action-keymap "v"))
 
 (test "with nothing selected, a read whose sources share a category targets its input: a folder's name, a file not made yet"
@@ -359,12 +359,12 @@
   (check-equal? #f (completion:selected (actions-test/acting:session)))
   (test-user:press! "C-.")
   (check-equal? "Act on ~/src/: " (actions-test/acting:action-prompt))
-  (check-equal? '(quit) (actions-test/acting:press! "C-g"))
+  (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
   (test-user:type! "new.txt")
   (actions-test/acting:settled)
   (check-equal? #f (completion:selected (actions-test/acting:session)))
   (test-user:press! "C-.")
-  (check-equal? '(quit) (actions-test/acting:press! "f"))
+  (check-equal? '() (actions-test/acting:press! "f"))
   (actions-test/acting:wait-for-file)
   (check-equal? (home-file "src/new.txt") (files:path (views:buffer (actions-test/acting:view)))))
 
@@ -411,7 +411,7 @@
     (check (not (eq? outer (actions-test/acting:prompt)))))
   (test-user:type! "actions-test/acting:show-pre")
   (actions-test/acting:settled)
-  (check-equal? '(quit)
+  (check-equal? '()
     (actions-test/acting:reports-during
       (lambda ()
         (test-user:press! "RET")

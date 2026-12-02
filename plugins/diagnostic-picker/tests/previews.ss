@@ -27,7 +27,7 @@
     (completion-test/picking:choices)
     (test-runner:wait-until (lambda () (buffers:find "defs.txt")))
     (check-equal? (list #t '("tally unused" "average is slow")) (list (files:temporary? (buffers:find "defs.txt")) (listed)))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? (list #f '("tally unused" "average is slow")) (list (buffers:find "defs.txt") (listed)))))
 
 (define (shown-names) (remp buffers:internal-name? (map (lambda (v) (buffers:name (views:buffer v))) (layout:views))))
@@ -41,5 +41,5 @@
     (completion-test/picking:choices)
     (test-runner:wait-until (lambda () (member "defs.txt" (shown-names))))
     (check-equal? '("uses.txt" "defs.txt") (shown-names))
-    (check-equal? '(cancelled) (completion-test/picking:quit!))
+    (check-equal? '() (completion-test/picking:quit!))
     (check-equal? '("uses.txt") (shown-names))))

@@ -141,7 +141,7 @@
     (reverse messages)))
 
 (test "quits landing in presses, lookups, prefix arguments, commands and temporary keymaps leave the client's session whole"
-  (let* ([one (test-user:client)] [quitting (box #t)] [quits 0] [quits-reported 0] [warnings 0]
+  (let* ([one (test-user:client)] [quitting (box #t)] [quits 0] [warnings 0]
          [presses 0]
          [keys-pressed '("C-u" "C-x" "C-f" "C-c" "o" "o" "C-n" "ESC" "x" "M-5" "1" "C-x" "o" "C-g" "a" "C-x" "ESC" "C-g")]
          [warnings-counted (lambda (thunk)
@@ -149,10 +149,7 @@
                                (lambda (c) (if (warning? c) (set! warnings (+ warnings 1)) (raise-continuable c)))
                                thunk))]
          [count-reports (lambda (next c)
-                          (cond
-                            [(cancelled? c) (set! quits-reported (+ quits-reported 1))]
-                            [(warning? c) (set! warnings (+ warnings 1))]
-                            [else (next c)]))])
+                          (if (warning? c) (set! warnings (+ warnings 1)) (next c)))])
     (options:set! keys:quit-keys '("C-g"))
     (keys:unbind! keys:global "ESC")
     (advice-add! report count-reports)
@@ -182,7 +179,7 @@
           (test-runner:join quitter)
           (let settle ([n 0]) (when (< n 100000) (settle (+ n 1)))))))
     (advice-remove! report count-reports)
-    (check (> (+ quits quits-reported) 100))
+    (check (> quits 100))
     (check (> presses 1000))
     (let ([left (keys:pending one)])
       (check (or (not left) (whole-pending? one left)))

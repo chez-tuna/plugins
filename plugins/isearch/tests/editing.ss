@@ -35,8 +35,7 @@
 (test "a quit in M-e's prompt of a failing search quits the prompt once: the part that failed is rubbed out and the search goes on"
   (isearch-test:show! "e" "Foo bar foo baz Bar\n")
   (test-user:press! "C-s f o o z M-e")
-  (let ([reports (test-runner:reports-during (lambda () (test-user:press! "C-g")))])
-    (check-equal? '(#t) (map cancelled? reports)))
+  (check-equal? '() (test-runner:reports-during (lambda () (test-user:press! "C-g"))))
   (check-equal? '(4 "I-search: foo" "Foo") (here))
   (test-user:press! "RET"))
 
@@ -215,7 +214,8 @@
   (let ([cursor (lambda () (let ([p (minibuffer:current-prompt)]) (- (views:point (minibuffer:prompt-view p)) (minibuffer:input-start p))))])
     (test-user:press! "C-s f o o x y M-e")
     (check-equal? '("fooxy" 3) (list (minibuffer:input (minibuffer:current-prompt)) (cursor)))
-    (check (isearch-test:cancelling! "C-g"))
+    (check-equal? '() (test-runner:reports-during (lambda () (test-user:press! "C-g"))))
+    (check-equal? #f (minibuffer:current-prompt))
     (check (isearch-test:cancelling! "C-g"))
     (test-user:press! "C-s b a M-e")
     (check-equal? '("ba" 2) (list (minibuffer:input (minibuffer:current-prompt)) (cursor)))

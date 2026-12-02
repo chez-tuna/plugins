@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (hooks) (options) (timers) (commands) (keys) (buffers) (views) (layout)
-        (layout-split) (editing) (minibuffer) (jump-history) (jump-history-test))
+        (layout-split) (editing) (minibuffer) (jump-history) (jump-history-test) (completion-test picking))
 
 (commands:define-command (show [b (buffers:current)])
   "Shows B in the selected view."
@@ -111,7 +111,7 @@
   (check-equal? '("first" . 5) (here))
   (check-equal? forward-error (jump-history-test:press-reporting! "C-M-,"))
   (layout:select! (minibuffer:prompt-view (minibuffer:current-prompt)))
-  (check-equal? '(cancelled) (jump-history-test:press-reporting! "C-g")))
+  (check-equal? '() (completion-test/picking:quit!)))
 
 (test "M-< in a prompt records nothing, its buffer being internal"
   (let ([before (places)])
@@ -119,7 +119,7 @@
     (test-user:type! "abc")
     (test-user:press! "M-<")
     (check-equal? before (places))
-    (check-equal? '(cancelled) (jump-history-test:press-reporting! "C-g"))))
+    (check-equal? '() (completion-test/picking:quit!))))
 
 (test "with jump-history:view-key as jump-history:history-key each view keeps its own history, recorded in the selected view"
   (options:set! jump-history:history-key jump-history:view-key)
