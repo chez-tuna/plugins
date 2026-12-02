@@ -1,0 +1,15 @@
+(library chez-unix-socket
+  (git "https://github.com/jaybonthius/chez-unix-socket.git")
+  (commit "96f54b8ba82747d1cb0a601a589ff8b66328c9ac")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-json-rpc
+  (git "https://github.com/jaybonthius/chez-json-rpc.git")
+  (commit "c296318dbe7bb4218e5c8f1176000dd60949f64e")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "542c745ae1dcbe914b033df7cb8483ec4d9c26f3")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

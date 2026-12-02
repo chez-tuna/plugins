@@ -89,17 +89,18 @@
 (module %internals
   (make-handlers handlers? handlers-request handlers-notification handlers-cancel handlers-exit
    make-connection is-connection? %connection-name %connection-framing %connection-process %connection-process-set!
+   %connection-send %connection-send-set! %connection-close %connection-close-set!
    %connection-job %connection-job-set! %connection-handlers %connection-owner
    %connection-running? %connection-running?-set! %connection-status %connection-status-set!
    %connection-pending next-id! %connection-end-sent? %connection-end-sent?-set!
    %connection-job-ended? %connection-job-ended?-set! %connection-finished? %connection-finished?-set!
-   %connection-events %connection-events-set!
+   %connection-events %connection-answering
    %connection-frame-error-reported? %connection-frame-error-reported?-set!
    %connection-inbox %connection-inbox-set! %connection-held? %connection-held?-set!
    make-pending is-pending? %pending-connection %pending-id %pending-method %pending-waiting?
    pending-done! %pending-resume %pending-resume-set! %pending-timer-set!
    %pending-on-result %pending-on-error %pending-owner
-   make-events-log %events-log-buffer
+   new-events-log is-events-log? log-buffer
    connections remember-connection! forget-connection! append-to-log!)
 
   (define-record-type (%handlers make-handlers handlers?)
@@ -112,14 +113,15 @@
   ;; that message's effect before any message the program wrote after it.
   (define-record-type (%connection make-connection is-connection?)
     (sealed #t)
-    (fields name framing handlers owner pending
-            (mutable process) (mutable job) (mutable running?) (mutable status)
+    (fields name framing handlers owner pending events answering
+            (mutable process) (mutable send) (mutable close) (mutable job) (mutable running?) (mutable status)
             (mutable next-id) (mutable end-sent?) (mutable job-ended?) (mutable finished?)
-            (mutable events) (mutable frame-error-reported?) (mutable inbox) (mutable held?))
+            (mutable frame-error-reported?) (mutable inbox) (mutable held?))
     (protocol
       (lambda (new)
-        (lambda (name framing handlers owner)
-          (new name framing handlers owner (make-eqv-hashtable) #f #f #t #f 0 #f #f #f #f #f '() #f)))))
+        (lambda (name framing handlers owner events)
+          (new name framing handlers owner (make-eqv-hashtable) events (make-hashtable equal-hash equal?)
+               #f #f #f #f #t #f 0 #f #f #f #f '() #f)))))
 
   (define (next-id! c)
     (let ([id (fx+ (%connection-next-id c) 1)])
@@ -150,13 +152,27 @@
 
   ;; The log's lines are counted in a queue of their lengths, so trimming
   ;; never reads the buffer's text.
-  (define-record-type (%events-log make-events-log events-log?)
+  (define-record-type (%events-log new-events-log is-events-log?)
     (sealed #t)
-    (fields buffer (mutable total) (mutable head) (mutable tail))
-    (protocol (lambda (new) (lambda (buffer) (new buffer 0 '() '())))))
+    (fields name shared? (mutable buffer) (mutable total) (mutable head) (mutable tail))
+    (protocol (lambda (new) (lambda (name shared?) (new name shared? #f 0 '() '())))))
+
+  (define (log-buffer log)
+    (let ([b (%events-log-buffer log)])
+      (if (and b (buffers:live? b))
+          b
+          (let ([b (buffers:make (buffers:free-name (string-append "*" (%events-log-name log) " events*")) (%events '()))])
+            (buffers:set-silent! b #t)
+            (modes:set-major-mode events-mode b)
+            (%events-log-buffer-set! log b)
+            (%events-log-total-set! log 0)
+            (%events-log-head-set! log '())
+            (%events-log-tail-set! log '())
+            b))))
 
   (define (append-to-log! c line)
-    (let* ([buffer (events-buffer c)] [log (%connection-events c)]
+    (let* ([log (%connection-events c)] [buffer (log-buffer log)]
+           [line (if (%events-log-shared? log) (string-append (%connection-name c) " " line) line)]
            [doc (buffers:document buffer)] [end (fx- (document:length doc) 1)]
            [n (fx+ (string-length line) 1)] [cell (list n)])
       (buffers:splice! buffer end end (document:from-datum (string-append line "\n")))
@@ -251,13 +267,58 @@
 (define (%send! c message)
   (let ([bytes (json-rpc-message->bytevector message)])
     (%log! c (log-line "--> " (utf8->string bytes)))
-    (processes:send! (%connection-process c)
-      (if (eq? (%connection-framing c) (framing lines)) (body->line bytes) (body->frame bytes)))))
+    ((%connection-send c) (if (eq? (%connection-framing c) (framing lines)) (body->line bytes) (body->frame bytes)))))
 
 (define (%call-cancel! c id)
   (let ([cancel (handlers-cancel (%connection-handlers c))])
     (when cancel
       (%reporting (lambda () (call-as-owner (%connection-owner c) (lambda () (cancel c id))))))))
+
+(define (%check-framing who framing)
+  (unless (and (symbol? framing) (enum-set-member? framing (enum-set-universe (%framings))))
+    (assertion-violation who "not a jsonrpc:framing" framing)))
+
+(define (%new-connection! name framing handlers events)
+  (let ([c (make-connection name framing handlers (current-owner) (or events (new-events-log name #f)))])
+    (%connection-job-set! c
+      (jobs:start %reader (cons framing (> (events-log-size) 0))
+        (lambda (value) (unless (%connection-finished? c) (%take! c value)))
+        (lambda (ended) (unless (%connection-finished? c) (%job-ended! c)))))
+    (remember-connection! c)
+    c))
+
+(define open
+  (case-lambda
+    [(name send close handlers) (open name send close handlers (framing content-length) #f)]
+    [(name send close handlers framing) (open name send close handlers framing #f)]
+    [(name send close handlers framing events)
+     (unless (string? name)
+       (assertion-violation 'jsonrpc:open "not a string" name))
+     (unless (procedure? send)
+       (assertion-violation 'jsonrpc:open "not a procedure" send))
+     (unless (procedure? close)
+       (assertion-violation 'jsonrpc:open "not a procedure" close))
+     (unless (handlers? handlers)
+       (assertion-violation 'jsonrpc:open "not jsonrpc:handlers" handlers))
+     (%check-framing 'jsonrpc:open framing)
+     (unless (or (not events) (is-events-log? events))
+       (assertion-violation 'jsonrpc:open "neither a jsonrpc events log nor #f" events))
+     (let ([c (%new-connection! name framing handlers events)])
+       (%connection-send-set! c send)
+       (%connection-close-set! c close)
+       c)]))
+
+(define (receive! c bytes)
+  (%check-connection 'jsonrpc:receive! c)
+  (unless (bytevector? bytes)
+    (assertion-violation 'jsonrpc:receive! "not a bytevector" bytes))
+  (unless (or (%connection-end-sent? c) (%connection-finished? c))
+    (jobs:send! (%connection-job c) bytes)))
+
+(define (ended! c status)
+  (%check-connection 'jsonrpc:ended! c)
+  (when (and (%connection-running? c) (not (%connection-finished? c)))
+    (%exited! c status)))
 
 (define start
   (case-lambda
@@ -276,17 +337,11 @@
        (assertion-violation 'jsonrpc:start "a connection has no terminal" options))
      (when (processes:options-separate-stderr options)
        (assertion-violation 'jsonrpc:start "a connection keeps standard error apart itself" options))
-     (unless (and (symbol? framing) (enum-set-member? framing (enum-set-universe (%framings))))
-       (assertion-violation 'jsonrpc:start "not a jsonrpc:framing" framing))
-     (let* ([c (make-connection name framing handlers (current-owner))]
+     (%check-framing 'jsonrpc:start framing)
+     (let* ([c (%new-connection! name framing handlers #f)]
             [stderr (processes:line-receiver
                       (lambda (line end)
                         (unless (or (eof-object? line) (%connection-finished? c)) (%log! c (log-line "stderr: " line)))))])
-       (%connection-job-set! c
-         (jobs:start %reader (cons framing (> (events-log-size) 0))
-           (lambda (value) (unless (%connection-finished? c) (%take! c value)))
-           (lambda (ended) (unless (%connection-finished? c) (%job-ended! c)))))
-       (remember-connection! c)
        (%connection-process-set! c
          (guard (e [#t (jobs:stop! (%connection-job c)) (forget-connection! c) (raise e)])
            (processes:start (car command) (cdr command)
@@ -301,6 +356,8 @@
                [environment (processes:options-environment options)]
                [query-on-exit #f])
              stderr)))
+       (%connection-send-set! c (lambda (bytes) (processes:send! (%connection-process c) bytes)))
+       (%connection-close-set! c (lambda () (processes:stop! (%connection-process c))))
        c)]))
 
 (define (%events-log-size-changed size)
@@ -428,23 +485,55 @@
      (call-as-owner (%connection-owner c) (lambda () (spawn-task (lambda (restore) (%answer-request! c message)))))
      (%hold-for-task! c)]))
 
+(define %answering-ids (make-weak-eq-hashtable))
+
+;; LSP's RequestCancelled, the code a cancelled answer carries.
+(define %request-cancelled-code -32800)
+
+(define %answer-cancelled (string->uninterned-symbol "answer-cancelled"))
+
+;; A task's winders run at each of its pauses, so what is forgotten when
+;; the answer ends is forgotten on each way out rather than in an
+;; after-thunk.
 (define (%answer-request! c message)
   (let ([id (json-rpc-request-id message)] [method (json-rpc-request-method message)]
-        [answer (handlers-request (%connection-handlers c))])
+        [answer (handlers-request (%connection-handlers c))] [t (current-task)])
     (define (send-error! e) (when (%connection-running? c) (%send! c (make-json-rpc-error-response id e))))
+    (define (forget!)
+      (hashtable-delete! %answering-ids t)
+      (when (eq? (hashtable-ref (%connection-answering c) id #f) t)
+        (hashtable-delete! (%connection-answering c) id)))
     (cond
       [(not answer)
        (send-error! (make-json-rpc-error json-rpc-method-not-found-code (string-append "method not found: " method)))]
       [else
-       (let ([result (guard (e [(json-rpc-error? e) (send-error! e) #f]
-                               [(cancelled? e) (raise e)]
+       (hashtable-set! %answering-ids t id)
+       (hashtable-set! (%connection-answering c) id t)
+       (let ([result (guard (e [(json-rpc-error? e) (forget!) (send-error! e) #f]
+                               [(cancelled? e)
+                                (forget!)
+                                (when (eq? (cancelled-reason e) %answer-cancelled)
+                                  (send-error! (make-json-rpc-error %request-cancelled-code "request cancelled")))
+                                (raise e)]
                                [else
+                                (forget!)
                                 (report e)
                                 (send-error! (make-json-rpc-error json-rpc-internal-error-code (%message-of e)))
                                 #f])
                        (list (answer c method (json-rpc-request-params message))))])
-         (when (and result (%connection-running? c))
-           (%send! c (make-json-rpc-response id (car result)))))])))
+         (when result
+           (forget!)
+           (when (%connection-running? c)
+             (%send! c (make-json-rpc-response id (car result))))))])))
+
+(define (answering-id)
+  (let ([t (current-task)])
+    (and t (hashtable-ref %answering-ids t #f))))
+
+(define (cancel-answer! c id)
+  (%check-connection 'jsonrpc:cancel-answer! c)
+  (let ([t (hashtable-ref (%connection-answering c) id #f)])
+    (when t (cancel-task t %answer-cancelled))))
 
 (define (%message-of e)
   (cond
@@ -518,7 +607,7 @@
 
 (define (stop! c)
   (%check-connection 'jsonrpc:stop! c)
-  (processes:stop! (%connection-process c)))
+  ((%connection-close c)))
 
 (define (running? c)
   (%check-connection 'jsonrpc:running? c)
@@ -530,22 +619,25 @@
 
 (define (connection-process c)
   (%check-connection 'jsonrpc:connection-process c)
-  (%connection-process c))
+  (or (%connection-process c)
+      (assertion-violation 'jsonrpc:connection-process "a connection jsonrpc:open made has no process" c)))
 
 (define (connection? v) (is-connection? v))
 
 (define (pending? v) (is-pending? v))
 
-(define (events-buffer c)
-  (%check-connection 'jsonrpc:events-buffer c)
-  (let ([log (%connection-events c)])
-    (if (and log (buffers:live? (%events-log-buffer log)))
-        (%events-log-buffer log)
-        (let ([b (buffers:make (buffers:free-name (string-append "*" (%connection-name c) " events*")) (%events '()))])
-          (buffers:set-silent! b #t)
-          (modes:set-major-mode events-mode b)
-          (%connection-events-set! c (make-events-log b))
-          b))))
+(define (make-events-log name)
+  (unless (string? name)
+    (assertion-violation 'jsonrpc:make-events-log "not a string" name))
+  (new-events-log name #t))
+
+(define (events-log? v) (is-events-log? v))
+
+(define (events-buffer c-or-log)
+  (cond
+    [(is-connection? c-or-log) (log-buffer (%connection-events c-or-log))]
+    [(is-events-log? c-or-log) (log-buffer c-or-log)]
+    [else (assertion-violation 'jsonrpc:events-buffer "neither a jsonrpc connection nor an events log" c-or-log)]))
 
 
 (hooks:add! events-mode-hook %no-revert)
