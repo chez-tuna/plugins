@@ -83,6 +83,21 @@
   (check-equal? "main" (git:head-branch repo))
   (check-equal? "Clean" (git-sequence-test:subject "HEAD")))
 
+(test "A d refreshes once, after its steps after the cherry-pick, never while one runs"
+  (fresh!)
+  (git! "branch" "target" "main~1")
+  (git-status-test:record-refreshes!)
+  (git-status-test:take-refreshes!)
+  (git-status-test:answer! "HEAD")
+  (git-sequence-test:choose! "target")
+  (git-status-test:press! "A")
+  (git-status-test:press! "d")
+  (test-runner:wait-until (lambda () (and (equal? "main" (git:head-branch repo)) (member '(after) (git-status-test:refreshes)))))
+  (git-status-test:settle!)
+  (check-equal? '((ended ("checkout" "target")) (ended ("cherry-pick" "--ff")) (ended ("update-ref" "-m")) (ended ("checkout" "main")) (before #f) (after))
+                (map (lambda (e) (if (eq? (car e) 'ended) (list 'ended (list-head (cadr e) 2)) e)) (git-status-test:take-refreshes!)))
+  (git! "branch" "-D" "target"))
+
 (test "A d moves this branch's commit to another branch, removing it here"
   (fresh!)
   (git! "branch" "target" "main~1")

@@ -687,12 +687,7 @@
             (buffers:reconcile! b headers (cddr (car (revision-headers-section repository related)))))))))
   (diff-sections:refine! b))
 
-(define (%label text) (%styled '((face . "git-diff.header-label")) text))
-
-(define (%draw-styled node view)
-  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
-
-(buffers:define-kind %styled (inline) (draw %draw-styled))
+(define (%label text) (git-mode:face-span "git-diff.header-label" text))
 
 (define (%padded word) (string-append word (make-string (fxmax 1 (fx- 12 (string-length word))) #\space)))
 

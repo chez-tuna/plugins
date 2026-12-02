@@ -100,3 +100,15 @@
                   (asking "" (lambda () (git-mode:read-other-branch-or-commit "Merge"))))
     (git-status:show repo)
     (git-status-test:settle!)))
+
+(define (word typed default)
+  (options:set! ask:line-reader (lambda (q d) typed))
+  (let ([result (guard (c [(error? c) (list (condition-who c) (condition-message c))]) (git-mode:read-word "Name" default))])
+    (options:unset! ask:line-reader)
+    result))
+
+(test "git-mode:read-word trims the answer, takes the default for an empty one, and refuses empty input and inner whitespace"
+  (check-equal? "topic" (word "  topic " #f))
+  (check-equal? "main" (word "" "main"))
+  (check-equal? '(git-mode:read-word "Need non-empty input") (word "  " #f))
+  (check-equal? '(git-mode:read-word "Input contains whitespace") (word "two words" #f)))

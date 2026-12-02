@@ -38,6 +38,19 @@
                   (list (take-events!) (git-status-test:short "repo")))
     (check-equal? "  0 git … add --pathspec-from-file=- --pathspec-file-nul\n" (document:text (buffers:document log)))))
 
+(hooks:add! git:command-ended (lambda (r c) (set! events (cons (cons 'ended (git:command-arguments c)) events))))
+
+(test "the steps a call-with-failures-reported waits for refresh once, after it, even with a read between them"
+  (take-events!)
+  (join-task (spawn-task (lambda (restore)
+                           (git-mode:call-with-failures-reported repo
+                             (lambda ()
+                               (git-mode:run repo '("tag" "one"))
+                               (git:query repo '("rev-parse" "HEAD"))
+                               (git-mode:run repo '("tag" "two")))))))
+  (git-status-test:settle!)
+  (check-equal? '((ended "tag" "one") (ended "tag" "two") (before "repo") (after "repo")) (take-events!)))
+
 (test "G refreshes every Git buffer of the repository"
   (take-events!)
   (git-status-test:press! "G")

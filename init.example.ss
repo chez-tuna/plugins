@@ -165,6 +165,13 @@
 (use-plugin git-notes)
 (use-plugin git-patches)
 (use-plugin git-links)
+(use-plugin git-worktrees)
+(use-plugin git-submodules)
+(use-plugin git-bisect)
+(use-plugin git-subtree)
+(use-plugin git-sparse-checkout)
+(use-plugin git-ignore)
+(use-plugin git-clone)
 (use-plugin difftastic)
 (use-plugin askpass)
 

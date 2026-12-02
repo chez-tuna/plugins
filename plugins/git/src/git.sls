@@ -124,7 +124,7 @@
    launch-command!
    failure-condition summary-of output-of bytes-join split-bytes lines text with-slash
    status-of untracked-of commit-format commit-of commits-of refs-of words starts-with? first-commit? paths-input stop-command!
-   state-of log-of call-git-with log-failed!)
+   state-of log-of call-git-with log-failed! environment-with log!)
 
   (define (repository-vector root git-folder) (vector 'git-repository root git-folder))
 
@@ -447,8 +447,10 @@
 (define (find-repository folder)
   (unless (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder 0) #\/))
     (assertion-violation 'git:find-repository "not an absolute path" folder))
+  ;; A folder removed while git starts in it is no repository either.
   (and (file-directory? folder)
-       (let-values ([(status out err) (call-git folder '("rev-parse" "--show-toplevel" "--absolute-git-dir") #f)])
+       (let-values ([(status out err) (guard (c [(and (error? c) (not (file-directory? folder))) (values #f #f #f)])
+                                        (call-git folder '("rev-parse" "--show-toplevel" "--absolute-git-dir") #f))])
          (and (eqv? status 0)
               (let ([ls (lines out)])
                 (and (fx= (length ls) 2)
@@ -976,6 +978,13 @@
   (unless (string? key)
     (assertion-violation 'git:config "not a string" key))
   (let-values ([(status out err) (call-git (vector-ref repository 1) (list "config" "--get" key) #f)])
+    (and (eqv? status 0)
+         (let ([ls (lines out)]) (and (pair? ls) (car ls))))))
+
+(define (global-config key)
+  (unless (string? key)
+    (assertion-violation 'git:global-config "not a string" key))
+  (let-values ([(status out err) (call-git "/" (list "config" "--get" key) #f)])
     (and (eqv? status 0)
          (let ([ls (lines out)]) (and (pair? ls) (car ls))))))
 
@@ -2084,3 +2093,197 @@
   (let ([locals (map branch-name (branches repository "refs/heads"))] [default (config repository "init.defaultBranch")])
     (find (lambda (name) (member name locals))
           (append (if default (list default) '()) '("main" "master" "trunk" "development")))))
+
+(define-record-type (%worktree %make-worktree worktree?)
+  (sealed #t)
+  (fields path commit branch bare? detached? locked prunable))
+
+(define (worktree-path w) ((%checked 'git:worktree-path worktree? "not a worktree" %worktree-path) w))
+
+(define (worktree-commit w) ((%checked 'git:worktree-commit worktree? "not a worktree" %worktree-commit) w))
+
+(define (worktree-branch w) ((%checked 'git:worktree-branch worktree? "not a worktree" %worktree-branch) w))
+
+(define (worktree-bare? w) ((%checked 'git:worktree-bare? worktree? "not a worktree" %worktree-bare?) w))
+
+(define (worktree-detached? w) ((%checked 'git:worktree-detached? worktree? "not a worktree" %worktree-detached?) w))
+
+(define (worktree-locked w) ((%checked 'git:worktree-locked worktree? "not a worktree" %worktree-locked) w))
+
+(define (worktree-prunable w) ((%checked 'git:worktree-prunable worktree? "not a worktree" %worktree-prunable) w))
+
+(define (%attribute attributes name)
+  (exists (lambda (a)
+            (cond
+              [(string=? a name) #t]
+              [(starts-with? a (string-append name " ")) (substring a (fx+ (string-length name) 1) (string-length a))]
+              [else #f]))
+          attributes))
+
+(define (%folder-config folder arguments)
+  (let-values ([(status out err) (call-git folder (cons "config" arguments) #f)])
+    (and (eqv? status 0) (let ([ls (lines out)]) (and (pair? ls) (car ls))))))
+
+;; As Magit's magit-list-worktrees: git names the git folder of a worktree
+;; whose git folder is kept apart, so a path is its worktree's root when
+;; it has one; a bare entry whose core.worktree names a folder is that
+;; folder's worktree.
+(define (%worktree-of attributes)
+  (let* ([path (%attribute attributes "worktree")]
+         [found (find-repository path)]
+         [bare? (eq? (%attribute attributes "bare") #t)]
+         [branch (let ([b (%attribute attributes "branch")]) (and (string? b) (%without-prefix b "refs/heads/")))]
+         [locked (%attribute attributes "locked")] [prunable (%attribute attributes "prunable")]
+         [linked (and bare? (file-directory? path) (not (equal? (%folder-config path '("--type=bool" "core.bare")) "true"))
+                      (let ([w (%folder-config path '("core.worktree"))])
+                        (and w (find-repository (if (char=? (string-ref w 0) #\/) w (string-append (with-slash path) w))))))])
+    (if linked
+        (%make-worktree (repository-root linked) (resolve-commit linked "HEAD") (head-branch linked) #f #f locked prunable)
+        (%make-worktree (if found (repository-root found) (with-slash path)) (let ([h (%attribute attributes "HEAD")]) (and (string? h) h))
+                        branch bare? (eq? (%attribute attributes "detached") #t) locked prunable))))
+
+(define (worktrees repository)
+  (check-repository 'git:worktrees repository)
+  (let loop ([items (map text (split-bytes (query repository '("worktree" "list" "--porcelain" "-z")) 0))] [record '()] [acc '()])
+    (let ([finished (lambda () (if (null? record) acc (cons (%worktree-of (reverse record)) acc)))])
+      (cond
+        [(null? items) (reverse (finished))]
+        [(string=? (car items) "") (loop (cdr items) '() (finished))]
+        [else (loop (cdr items) (cons (car items) record) acc)]))))
+
+;; As Magit's magit-list-module-paths.
+(define (modules repository)
+  (check-repository 'git:modules repository)
+  (fold-right
+    (lambda (entry acc)
+      (let* ([s (text entry)]
+             [tab (let find ([i 0]) (cond [(fx= i (string-length s)) #f] [(char=? (string-ref s i) #\tab) i] [else (find (fx+ i 1))]))]
+             [fields (if tab (words (substring s 0 tab)) '())])
+        (if (and tab (fx= (length fields) 3) (string=? (car fields) "160000") (string=? (caddr fields) "0"))
+            (cons (substring s (fx+ tab 1) (string-length s)) acc)
+            acc)))
+    '()
+    (split-bytes (query repository '("ls-files" "-z" "--stage")) 0)))
+
+(define-record-type (%bisect-log %make-bisect-log bisect-log?)
+  (sealed #t)
+  (fields steps first-bad))
+
+(define-record-type (%bisect-step %make-bisect-step bisect-step?)
+  (sealed #t)
+  (fields line commits))
+
+(define-record-type (%bisect-commit %make-bisect-commit bisect-commit?)
+  (sealed #t)
+  (fields term name subject))
+
+(define (bisect-log-steps l) ((%checked 'git:bisect-log-steps bisect-log? "not a bisect log" %bisect-log-steps) l))
+
+(define (bisect-log-first-bad l) ((%checked 'git:bisect-log-first-bad bisect-log? "not a bisect log" %bisect-log-first-bad) l))
+
+(define (bisect-step-line s) ((%checked 'git:bisect-step-line bisect-step? "not a bisect step" %bisect-step-line) s))
+
+(define (bisect-step-commits s) ((%checked 'git:bisect-step-commits bisect-step? "not a bisect step" %bisect-step-commits) s))
+
+(define (bisect-commit-term c) ((%checked 'git:bisect-commit-term bisect-commit? "not a bisect commit" %bisect-commit-term) c))
+
+(define (bisect-commit-name c) ((%checked 'git:bisect-commit-name bisect-commit? "not a bisect commit" %bisect-commit-name) c))
+
+(define (bisect-commit-subject c) ((%checked 'git:bisect-commit-subject bisect-commit? "not a bisect commit" %bisect-commit-subject) c))
+
+(define (%bracketed-end s from)
+  (and (fx< from (string-length s)) (char=? (string-ref s from) #\[)
+       (let find ([i (fx+ from 1)])
+         (cond
+           [(fx= i (string-length s)) #f]
+           [(char=? (string-ref s i) #\]) i]
+           [else (find (fx+ i 1))]))))
+
+;; A line "# TERM: [HASH] SUBJECT" names a commit the next step marked.
+(define (%bisect-commit-of line)
+  (and (starts-with? line "# ")
+       (let ([colon (let find ([i 2]) (cond [(fx= i (string-length line)) #f]
+                                            [(char=? (string-ref line i) #\:) i]
+                                            [(char=? (string-ref line i) #\space) #f]
+                                            [else (find (fx+ i 1))]))])
+         (and colon (fx> colon 2) (fx< (fx+ colon 2) (string-length line)) (char=? (string-ref line (fx+ colon 1)) #\space)
+              (let ([end (%bracketed-end line (fx+ colon 2))])
+                (and end (fx< (fx+ end 1) (string-length line)) (char=? (string-ref line (fx+ end 1)) #\space)
+                     (%make-bisect-commit (substring line 2 colon) (substring line (fx+ colon 3) end)
+                                          (substring line (fx+ end 2) (string-length line)))))))))
+
+(define %first-bad-prefix "# first bad commit: ")
+
+;; As Magit's magit-wash-bisect-log: each step holds the commits named
+;; since the step or status line before it.
+(define (bisect-log repository)
+  (check-repository 'git:bisect-log repository)
+  (let loop ([ls (lines (query repository '("bisect" "log")))] [pending '()] [steps '()] [first-bad #f])
+    (if (null? ls)
+        (%make-bisect-log (reverse steps) first-bad)
+        (let ([l (car ls)])
+          (cond
+            [(starts-with? l "git bisect ") (loop (cdr ls) '() (cons (%make-bisect-step l (reverse pending)) steps) first-bad)]
+            [(starts-with? l "# status: ") (loop (cdr ls) '() steps first-bad)]
+            [(starts-with? l %first-bad-prefix)
+             (let* ([from (string-length %first-bad-prefix)] [end (%bracketed-end l from)])
+               (loop (cdr ls) pending steps (if end (substring l (fx+ from 1) end) first-bad)))]
+            [(%bisect-commit-of l) => (lambda (c) (loop (cdr ls) (cons c pending) steps first-bad))]
+            [else (loop (cdr ls) pending steps first-bad)])))))
+
+;; A clone has no repository until it ends, so it runs in no queue and
+;; joins its repository's log once that repository exists, as git:init's
+;; command does.
+(define clone
+  (case-lambda
+    [(url folder arguments on-end) (clone url folder arguments on-end #f #f)]
+    [(url folder arguments on-end options) (clone url folder arguments on-end options #f)]
+    [(url folder arguments on-end options wrapper)
+     (%check-string 'git:clone url)
+     (unless (and (string? folder) (fx> (string-length folder) 0) (char=? (string-ref folder 0) #\/))
+       (assertion-violation 'git:clone "not an absolute path" folder))
+     (check-arguments 'git:clone arguments)
+     (unless (procedure? on-end)
+       (assertion-violation 'git:clone "not a procedure" on-end))
+     (unless (or (not wrapper) (procedure? wrapper))
+       (assertion-violation 'git:clone "not a procedure or #f" wrapper))
+     (when options
+       (unless (processes:options? options)
+         (assertion-violation 'git:clone "not processes:options" options))
+       (when (or (processes:options-terminal options) (processes:options-separate-stderr options))
+         (assertion-violation 'git:clone "git:clone takes a directory, an environment and query-on-exit only" options)))
+     (let* ([arguments (append '("clone") arguments (list "--" url folder))]
+            [command (%make-command (repository-vector (with-slash folder) "") arguments #f '() '() #f #f #f #f "")]
+            [note (lambda (stdout?)
+                    (lambda (bytes end)
+                      (unless (eof-object? bytes)
+                        (%command-parts-set! command (cons bytes (%command-parts command)))
+                        (when stdout? (%command-out-parts-set! command (cons bytes (%command-out-parts command)))))))]
+            [ended (lambda (status)
+                     (when (condition? status)
+                       (%command-parts-set! command
+                         (cons (string->utf8 (string-append (if (message-condition? status) (condition-message status) "git did not start") "\n"))
+                               (%command-parts command))))
+                     (let* ([exit (if (fixnum? status) status 127)]
+                            [repository (and (eqv? exit 0) (find-repository folder))]
+                            [logged (if repository
+                                        (%make-command repository arguments exit (%command-parts command) (%command-out-parts command)
+                                                       (%command-canceled? command) #f #f #f "")
+                                        command)])
+                       (%command-exit-set! command exit)
+                       (when repository
+                         (log! (state-of repository) logged)
+                         (command-updated repository logged))
+                       (on-end logged)
+                       (when repository
+                         (command-ended repository logged))))])
+       (guard (c [(not (cancelled? c)) (ended c)])
+         (let ([process (processes:start (program) (append (global-arguments) arguments)
+                          (if wrapper (wrapper (note #t)) (note #t))
+                          ended
+                          (processes:options [directory (or (and options (processes:options-directory options)) "/")]
+                                             [environment (environment-with (or (and options (processes:options-environment options)) '()))]
+                                             [query-on-exit (or (not options) (processes:options-query-on-exit options))])
+                          (if wrapper (wrapper (note #f)) (note #f)))])
+           (processes:close-input! process)))
+       command)]))

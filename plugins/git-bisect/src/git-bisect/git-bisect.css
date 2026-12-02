@@ -1,0 +1,33 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="git-bisect.good"] {
+    color: var(--git-bisect-good-color, var(--tuna-success));
+    background-color: var(--git-bisect-good-background, revert-layer);
+    font-weight: var(--git-bisect-good-font-weight, revert-layer);
+    font-style: var(--git-bisect-good-font-style, revert-layer);
+    font-family: var(--git-bisect-good-font-family, revert-layer);
+    font-size: var(--git-bisect-good-font-size, revert-layer);
+    text-decoration: var(--git-bisect-good-text-decoration, revert-layer);
+  }
+
+  [data-face="git-bisect.bad"] {
+    color: var(--git-bisect-bad-color, var(--tuna-error));
+    background-color: var(--git-bisect-bad-background, revert-layer);
+    font-weight: var(--git-bisect-bad-font-weight, revert-layer);
+    font-style: var(--git-bisect-bad-font-style, revert-layer);
+    font-family: var(--git-bisect-bad-font-family, revert-layer);
+    font-size: var(--git-bisect-bad-font-size, revert-layer);
+    text-decoration: var(--git-bisect-bad-text-decoration, revert-layer);
+  }
+
+  [data-face="git-bisect.skip"] {
+    color: var(--git-bisect-skip-color, var(--tuna-warning));
+    background-color: var(--git-bisect-skip-background, revert-layer);
+    font-weight: var(--git-bisect-skip-font-weight, revert-layer);
+    font-style: var(--git-bisect-skip-font-style, revert-layer);
+    font-family: var(--git-bisect-skip-font-family, revert-layer);
+    font-size: var(--git-bisect-skip-font-size, revert-layer);
+    text-decoration: var(--git-bisect-skip-text-decoration, revert-layer);
+  }
+}

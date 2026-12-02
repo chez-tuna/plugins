@@ -477,7 +477,7 @@
             (git-mode:start repository (append '("cherry-pick") arguments commits)
               (lambda (command)
                 (when (eqv? (git:command-exit command) 0)
-                  (%in-task (lambda () (%take-off! repository commits source destination checkout-destination?)))))
+                  (git-mode:continue repository (lambda () (%take-off! repository commits source destination checkout-destination?)))))
               (%editor))
             (%pick! repository commits arguments #f))))
     (void)))
@@ -498,7 +498,7 @@
            (git-mode:start repository (list "-c" "core.commentChar=#" "rebase" "-i" keep)
              (lambda (command)
                (when (and checkout-destination? (eqv? (git:command-exit command) 0))
-                 (%in-task (lambda () (%steps repository (lambda () (git-mode:run repository (list "checkout" destination))))))))
+                 (git-mode:continue repository (lambda () (git-mode:run repository (list "checkout" destination))))))
              (with-editor:procedure-environment "GIT_SEQUENCE_EDITOR" (%dropping repository commits)))])))))
 
 (define (%dropping repository commits)
@@ -1194,16 +1194,9 @@
 
 ;;; The status buffer's sections, as Magit's magit-sequence.el and magit-merge.el
 
-(define (%draw-styled node view)
-  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
-
-(buffers:define-kind %styled (inline) (draw %draw-styled))
-
-(define (%face face . content) (apply %styled `((face . ,face)) content))
-
 (define (%row action face commit abbrev subject)
   (git-mode:commit-section `((type . commit) (value . ,commit))
-    (list (%face face action) " " (%face "git-status.hash" abbrev) " " subject)))
+    (list (git-mode:face-span face action) " " (git-mode:face-span "git-status.hash" abbrev) " " subject)))
 
 (define (%summary repository commit)
   (or (%line repository (list "log" "-1" "--format=%h%x00%s" commit "--")) ""))
@@ -1310,7 +1303,7 @@
                                 (%row (git:todo-line-action l) "git-sequence.pick" (or (%rev-parse repository (git:todo-line-target l)) (git:todo-line-target l))
                                       (or (%short repository (git:todo-line-target l)) (git:todo-line-target l)) (or (git:todo-line-trailer l) ""))
                                 (ui:section '((type . step) (value . #f))
-                                  (list (%face "git-sequence.pick" (git:todo-line-action l)) (if (git:todo-line-target l) (string-append " " (git:todo-line-target l)) "")))))
+                                  (list (git-mode:face-span "git-sequence.pick" (git:todo-line-action l)) (if (git:todo-line-target l) (string-append " " (git:todo-line-target l)) "")))))
                           todo)]
                [done (git:sequence-done s)]
                [orig (and (pair? done) (git:todo-line-target (car (last-pair done))))])
@@ -1370,7 +1363,7 @@
                                              (%row action face (car summary) (cadr summary) (caddr summary))
                                              (patch-section `((type . patch)
                                                               (value . ,(string-append (git:repository-git-folder repository) "rebase-apply/" (%patch-number n))))
-                                               (list (%face face action) " " (%face "git-status.hash" (%patch-number n)) " "
+                                               (list (git-mode:face-span face action) " " (git-mode:face-span "git-status.hash" (%patch-number n)) " "
                                                      (or (git:todo-line-trailer l) ""))))
                                          acc)))))])
           (%section 'rebase-sequence "Applying patches" (append rows (%done-rows repository #f "ORIG_HEAD" #f))))

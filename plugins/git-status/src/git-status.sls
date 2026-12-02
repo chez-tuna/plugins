@@ -34,13 +34,6 @@
   (hook mode-hook)
   (plugin-only #t))
 
-(define (%face face . content) (apply %styled `((face . ,(if (symbol? face) (symbol->string face) face))) content))
-
-(define (%draw-styled node view)
-  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
-
-(buffers:define-kind %styled (inline) (draw %draw-styled))
-
 (buffers:define-kind %header)
 
 ;; The counts are drawn, not text, as VS Code's sync counts are, so a
@@ -59,12 +52,12 @@
 
 (define (%padded word) (string-append word (make-string (fxmax 1 (fx- 10 (string-length word))) #\space)))
 
-(define (%label name face) (%face face name))
+(define (%label name face) (git-mode:face-span face name))
 
 (define (last-error-header repository status)
   (let ([e (git-mode:last-error repository)])
     (if e
-        (list (list (%face "git-status.header" (%padded "GitError!")) (%face faces:error e) "  [Type $ for details]"))
+        (list (list (git-mode:face-span "git-status.header" (%padded "GitError!")) (git-mode:face-span faces:error e) "  [Type $ for details]"))
         '())))
 
 (define (%ref-label ref)
@@ -78,7 +71,7 @@
         [branch (git-mode:branch-section `((type . branch) (value . ,branch))
                   (list (%padded "Head:") (%ref-label (string-append "refs/heads/" branch)) " " (or (git:summary repository "HEAD") "")))]
         [else (git-mode:commit-section `((type . commit) (value . ,head))
-                (list (%padded "Head:") (%face "git-status.hash" (substring head 0 (fxmin 7 (string-length head)))) " "
+                (list (%padded "Head:") (git-mode:face-span "git-status.hash" (substring head 0 (fxmin 7 (string-length head)))) " "
                       (or (git:summary repository "HEAD") "")))]))))
 
 (define (%upstream-ref status)
@@ -143,7 +136,7 @@
                      (format "Untracked files (~a)" (length paths))
                      (append files
                              (if (> (length paths) limit)
-                                 (list (%section-line (%face faces:warning (format "~a files not listed" (- (length paths) limit)))))
+                                 (list (%section-line (git-mode:face-span faces:warning (format "~a files not listed" (- (length paths) limit)))))
                                  '())
                              '("")))))))
 
@@ -164,7 +157,7 @@
 (define (stashes-section repository status)
   (%list-section git-mode:stashes-section 'stashes "refs/stash" "Stashes"
     (map (lambda (s) (git-mode:stash-section `((type . stash) (value . ,(git:stash-name s)))
-                       (list (git-mode:margin (git:stash-name s) (git:stash-time s) "") (%face "git-status.stash" (git:stash-name s)) " " (git:stash-subject s))))
+                       (list (git-mode:margin (git:stash-name s) (git:stash-time s) "") (git-mode:face-span "git-status.stash" (git:stash-name s)) " " (git:stash-subject s))))
          (git:stashes repository))
     #t))
 

@@ -28,7 +28,39 @@
 
 (define (take-asked!) (let ([s (reverse %asked)]) (set! %asked '()) s))
 
+;; Installed by the tests that want them, as some tests answer a choice
+;; by typing into the minibuffer; "" picks the first choice.
+(define (choice-answer q choices)
+  (let ([a (%next-answer q)])
+    (if (string=? a "")
+        (cdr (car choices))
+        (cdr (or (assoc a choices) (error 'git-status-test:answer "no such choice" a))))))
+
+(define (multiple-choice-answer q options)
+  (let ([key (%next-answer q)])
+    (ask:option-value (or (find (lambda (o) (equal? key (ask:option-key o))) options) (error 'git-status-test:answer "no such key" key)))))
+
 (define (take-said!) (let ([s (reverse %said)]) (set! %said '()) s))
+
+(define %refreshes #f)
+
+;; Each refresh's start names the git command running then, so a test
+;; sees a refresh that reads the repository while a step changes it.
+(define (record-refreshes!)
+  (unless %refreshes
+    (set! %refreshes '())
+    (hooks:add! git-mode:before-refresh
+      (lambda (r) (set! %refreshes (cons (list 'before (let ([c (git:running r)]) (and c (git:command-arguments c)))) %refreshes))))
+    (hooks:add! git-mode:after-refresh (lambda (r) (set! %refreshes (cons '(after) %refreshes))))
+    (hooks:add! git:command-ended (lambda (r c) (set! %refreshes (cons (list 'ended (git:command-arguments c)) %refreshes))))))
+
+(define (take-refreshes!) (let ([s (reverse %refreshes)]) (set! %refreshes '()) s))
+
+(define (refreshes) (reverse %refreshes))
+
+(define %folders '())
+
+(define (take-folders!) (let ([s (reverse %folders)]) (set! %folders '()) s))
 
 (define (numbers from to)
   (if (> from to) "" (string-append (number->string from) "\n" (numbers (+ from 1) to))))
@@ -193,4 +225,9 @@
 (options:set! ask:number-reader %next-answer)
 (options:set! ask:line-reader (case-lambda [(q) (%next-answer q)] [(q d) (%next-answer q)]))
 (options:set! ask:line-with-candidates-reader (lambda (q candidates default) (%next-answer q)))
-(options:set! ask:file-name-reader (case-lambda [(q) (%next-answer q)] [(q f) (%next-answer q)]))
+(options:set! ask:file-name-reader
+  (case-lambda
+    [(q) (set! %folders (cons #f %folders)) (%next-answer q)]
+    [(q f) (set! %folders (cons f %folders)) (%next-answer q)]
+    [(q f initial) (set! %folders (cons (list f initial) %folders)) (%next-answer q)]))
+

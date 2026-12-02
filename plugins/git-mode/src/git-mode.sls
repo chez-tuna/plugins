@@ -10,7 +10,8 @@
 (define-enumeration confirmation
   (discard trash delete resurrect rename reverse stage-all-changes unstage-all-changes kill-process set-and-push
    delete-unmerged-branch delete-branch-on-remote pop-stash drop-stash drop-stashes stash-apply-3way prune-stale-refspecs
-   abort-merge abort-rebase abort-cherry-pick abort-revert merge-dirty rebase-published amend-published)
+   abort-merge abort-rebase abort-cherry-pick abort-revert merge-dirty rebase-published amend-published
+   remove-modules remove-dirty-modules trash-module-gitdirs reset-bisect)
   %confirmations)
 
 (define (%one-of names) (lambda (v) (and (memq v (enum-set->list (enum-set-universe names))) #t)))
@@ -246,6 +247,10 @@
   (unless (buffers:buffer? b)
     (assertion-violation 'git-mode:wait-until-current "not a buffer" b))
   (let ([r (%repository-of b)] [ticket (and (current-task) (%ticket (current-task)))])
+    ;; A task's own hold keeps the buffer stale, so it would wait for
+    ;; itself.
+    (when (and r (current-task))
+      (%release! r (current-task)))
     ;; A task resumed before this one may have queued a command, so the
     ;; repository is checked again after each wait.
     (let loop ()
@@ -421,6 +426,24 @@
   (let ([requests (program-requests:output-wrapper)])
     (git:ls-remote repository remote patterns (%requests-options '()) requests (%requests-ended requests (lambda (command) (void))))))
 
+;; A clone has no repository whose buffers could show its error until it
+;; succeeds, so its end is said here.
+(define (clone url folder arguments on-end)
+  (unless (procedure? on-end)
+    (assertion-violation 'git-mode:clone "not a procedure" on-end))
+  (let ([requests (program-requests:output-wrapper)])
+    (git:clone url folder arguments
+               (%requests-ended requests
+                 (lambda (command)
+                   (cond
+                     [(git:command-canceled? command) (void)]
+                     [(eqv? (git:command-exit command) 0) (ask:message "Git finished")]
+                     [else (ask:message (string-append "Git error: " (%summary command)))])
+                   (on-end command)))
+               (processes:options [directory (or (files:directory) "/")]
+                                  [environment (append (program-requests:environment) (askpass:environment))])
+               requests)))
+
 ;; A failure the caller handles, as of a step Magit tries before another,
 ;; is logged as every command is, but says no Git error and leaves the
 ;; error header, as a refusal does; it is no refusal, so the command is
@@ -482,15 +505,95 @@
        (let ([summary (%summary command)])
          (hashtable-set! %last-errors (%root repository) summary)
          (ask:message (string-append "Git error: " summary " [Type $ for details]")))])
-    (eq-hashtable-delete! %background command)
-    (unless (git:queued? repository)
-      (call-as-owner %self
-        (lambda ()
-          (spawn-task
-            (lambda (restore)
-              (%finally
-                (lambda () (refresh-repository repository))
-                (lambda () (unless (git:queued? repository) (%mark-current! repository)))))))))))
+    (let ([holder (and (not (eq-hashtable-ref %background command #f)) (eq-hashtable-ref %holders command #f))])
+      (eq-hashtable-delete! %background command)
+      (eq-hashtable-delete! %holders command)
+      (if holder (%hold! repository holder) (%settle! repository)))))
+
+;; A refresh between two steps of one piece of work would read the
+;; repository while the second changes it, as git status fails on a
+;; module git submodule deinit is emptying. So a repository refreshes
+;; once the work that ran its steps ends, as Magit refreshes once a
+;; command ends, and a background command whose end starts more steps
+;; refreshes after them, as Magit's inhibit-refresh on the process.
+(define %holders (make-weak-eq-hashtable))
+
+(define %work-depths (make-weak-eq-hashtable))
+
+(define-record-type %holds
+  (sealed #t)
+  (fields repository (mutable tasks) (mutable watched)))
+
+(define %holds-by-root (make-hashtable string-hash string=?))
+
+(define (%holds-of repository)
+  (or (hashtable-ref %holds-by-root (%root repository) #f)
+      (let ([h (make-%holds repository '() '())])
+        (hashtable-set! %holds-by-root (%root repository) h)
+        h)))
+
+(define (%held? repository)
+  (let ([h (hashtable-ref %holds-by-root (%root repository) #f)]) (and h (pair? (%holds-tasks h)))))
+
+(define (%in-work? task)
+  (or (and (commands:this-command) #t) (fx> (eq-hashtable-ref %work-depths task 0) 0)))
+
+(define (%hold! repository task)
+  (cond
+    [(eq? (task-state task) 'done) (%settle! repository)]
+    [else
+     (let ([h (%holds-of repository)])
+       (unless (memq task (%holds-tasks h))
+         (%holds-tasks-set! h (cons task (%holds-tasks h))))
+       (unless (memq task (%holds-watched h))
+         (%holds-watched-set! h (cons task (%holds-watched h)))
+         (call-as-owner %self
+           (lambda ()
+             (spawn-task
+               (lambda (restore)
+                 (join-task task)
+                 (%holds-watched-set! h (remq task (%holds-watched h)))
+                 (%release! repository task)))))))]))
+
+(define (%release! repository task)
+  (let ([h (hashtable-ref %holds-by-root (%root repository) #f)])
+    (when (and h (memq task (%holds-tasks h)))
+      (%holds-tasks-set! h (remq task (%holds-tasks h)))
+      (%settle! repository))))
+
+(define (%release-all! task)
+  (vector-for-each
+    (lambda (h) (when (memq task (%holds-tasks h)) (%release! (%holds-repository h) task)))
+    (hashtable-values %holds-by-root)))
+
+(define (%command-done command)
+  (when (current-task) (%release-all! (current-task))))
+
+;; The task holds the repository before the on-end that calls this
+;; returns, so the background command's own end, which follows, finds it
+;; held.
+(define (continue repository thunk)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-mode:continue "not a repository" repository))
+  (unless (procedure? thunk)
+    (assertion-violation 'git-mode:continue "not a procedure" thunk))
+  (%hold! repository
+    (call-as-owner %self (lambda () (spawn-task (lambda (restore) (call-with-failures-reported repository thunk))))))
+  (void))
+
+(define (%settle! repository)
+  (unless (or (git:queued? repository) (%held? repository))
+    (call-as-owner %self
+      (lambda ()
+        (spawn-task
+          (lambda (restore)
+            (%finally
+              ;; A repository whose folder is gone, as a deleted worktree's,
+              ;; has nothing to read.
+              (lambda () (when (file-directory? (%root repository)) (refresh-repository repository)))
+              (lambda ()
+                (unless (or (git:queued? repository) (%held? repository))
+                  (%mark-current! repository))))))))))
 
 ;; A failed command a caller waited for has said Git error already, so
 ;; the caller stops without raising it again, as Magit's synchronous
@@ -500,8 +603,19 @@
     (assertion-violation 'git-mode:call-with-failures-reported "not a repository" repository))
   (unless (procedure? thunk)
     (assertion-violation 'git-mode:call-with-failures-reported "not a procedure" thunk))
-  (guard (c [(and (git:failed-condition? c) (memq (git:failure-command c) (git:commands repository))) (void)])
-    (thunk)))
+  (%check-task 'git-mode:call-with-failures-reported)
+  (let ([task (current-task)])
+    (eq-hashtable-update! %work-depths task (lambda (n) (fx+ n 1)) 0)
+    (%finally
+      (lambda ()
+        (guard (c [(and (git:failed-condition? c) (memq (git:failure-command c) (git:commands repository))) (void)])
+          (thunk)))
+      (lambda ()
+        (if (fx= (eq-hashtable-ref %work-depths task 1) 1)
+            (eq-hashtable-delete! %work-depths task)
+            (eq-hashtable-update! %work-depths task (lambda (n) (fx- n 1)) 1))
+        (unless (%in-work? task)
+          (%release-all! task))))))
 
 (define %command-ids (make-weak-eq-hashtable))
 
@@ -550,7 +664,10 @@
 
 (define (%command-updated repository command)
   (unless (git:command-exit command)
-    (%mark-stale! repository))
+    (%mark-stale! repository)
+    (let ([task (current-task)])
+      (when (and task (not (eq-hashtable-contains? %holders command)) (%in-work? task))
+        (eq-hashtable-set! %holders command task))))
   (let ([b (%log-buffer repository)])
     (when b
       (buffers:with-silent-edits b (%refresh-log! b))
@@ -628,6 +745,26 @@
   (unless (string? question)
     (assertion-violation 'git-mode:question-with-items "not a string" question))
   (fold-right (lambda (item acc) (string-append item "\n" acc)) (string-append "\n" question) items))
+
+(define (%trimmed s)
+  (let* ([n (string-length s)]
+         [start (let loop ([i 0]) (if (and (fx< i n) (char-whitespace? (string-ref s i))) (loop (fx+ i 1)) i))]
+         [end (let loop ([i n]) (if (and (fx> i start) (char-whitespace? (string-ref s (fx- i 1)))) (loop (fx- i 1)) i))])
+    (substring s start end)))
+
+;; As Magit's magit-read-string-ns.
+(define read-word
+  (case-lambda
+    [(prompt) (read-word prompt #f)]
+    [(prompt default)
+     (%check-prompt 'git-mode:read-word prompt)
+     (%check-optional-string 'git-mode:read-word default)
+     (let* ([typed (ask:line (question prompt default) default)]
+            [answer (%trimmed (if (and default (string=? typed "")) default typed))])
+       (cond
+         [(string=? answer "") (error 'git-mode:read-word "Need non-empty input")]
+         [(exists char-whitespace? (string->list answer)) (error 'git-mode:read-word "Input contains whitespace")]
+         [else answer]))]))
 
 (define (default-remote repository)
   (unless (git:repository? repository)
@@ -742,14 +879,19 @@
 
 (define read-branch-or-commit
   (case-lambda
-    [(prompt) (read-branch-or-commit prompt #f)]
-    [(prompt secondary-default)
+    [(prompt) (read-branch-or-commit prompt #f '())]
+    [(prompt secondary-default) (read-branch-or-commit prompt secondary-default '())]
+    [(prompt secondary-default exclude)
      (%check-prompt 'git-mode:read-branch-or-commit prompt)
      (%check-optional-string 'git-mode:read-branch-or-commit secondary-default)
-     (let* ([repository (current-repository)] [branch (%branch-at-point)] [commit (%commit-at-point)]
-            [choices (append (%refnames repository) (%special-refnames repository))])
+     (unless (and (list? exclude) (for-all string? exclude))
+       (assertion-violation 'git-mode:read-branch-or-commit "not a list of strings" exclude))
+     (let* ([repository (current-repository)]
+            [branch (let ([b (%branch-at-point)]) (and (not (member b exclude)) b))] [commit (%commit-at-point)]
+            [current (let ([c (%current-branch repository)]) (and (not (member c exclude)) c))]
+            [choices (remp (lambda (c) (member c exclude)) (append (%refnames repository) (%special-refnames repository)))])
        (%read-revision prompt (if (and commit (not branch)) (cons commit choices) choices)
-                       (or branch commit secondary-default (%current-branch repository))))]))
+                       (or branch commit secondary-default current)))]))
 
 (define (%other-default repository exclude secondary-default)
   (let* ([current (%current-branch repository)] [at (branch-or-commit-at-point)]
@@ -1269,6 +1411,16 @@
            (%set-local! b locked? (not locked))
            (%refresh-buffer! b)])))))
 
+(define (%draw-face-span node view)
+  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
+
+(buffers:define-kind %face-span (inline) (draw %draw-face-span))
+
+(define (face-span face . content)
+  (unless (or (string? face) (symbol? face))
+    (assertion-violation 'git-mode:face-span "not a face's name" face))
+  (apply %face-span `((face . ,(if (symbol? face) (symbol->string face) face))) content))
+
 ;;; Ref labels
 
 ;; One read of the refs serves a buffer's whole refresh: the tasks that
@@ -1671,6 +1823,7 @@
 (tables:set! status-line:segments running (status-line:left 60))
 (hooks:add! git:command-updated %command-updated)
 (hooks:add! git:command-ended %command-ended)
+(hooks:add! commands:after-command %command-done)
 (hooks:add! files:directory-finders %git-buffer-directory)
 
 (keys:bind! keymap "C-c C-r" next-reference)

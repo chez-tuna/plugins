@@ -620,20 +620,16 @@
             (when (eqv? (git:command-exit command) 1)
               (git-mode:handle-failure! command)
               (ask:message "Some remote branches no longer exist.  Deleting just the local tracking refs instead...")
-              (call-as-owner %self
+              ;; As Magit's magit-delete-remote-branch-sentinel: git also
+              ;; exits 1 when the remote refuses, and then the branch is
+              ;; still there.
+              (git-mode:continue repository
                 (lambda ()
-                  (spawn-task
-                    (lambda (restore)
-                      ;; As Magit's magit-delete-remote-branch-sentinel: git
-                      ;; also exits 1 when the remote refuses, and then the
-                      ;; branch is still there.
-                      (%in-sequence repository
-                        (lambda ()
-                          (let ([on-remote (map (lambda (pair) (string-append "refs/remotes/" remote "/" (strip-prefix (car pair) "refs/heads/")))
-                                                (git-mode:ls-remote repository remote '("refs/heads/*")))])
-                            (for-each (lambda (ref) (unless (or (member ref on-remote) (not (%exists? repository ref)))
-                                                      (git:run repository (list "update-ref" "-d" ref))))
-                                      refs))))))))))))
+                  (let ([on-remote (map (lambda (pair) (string-append "refs/remotes/" remote "/" (strip-prefix (car pair) "refs/heads/")))
+                                        (git-mode:ls-remote repository remote '("refs/heads/*")))])
+                    (for-each (lambda (ref) (unless (or (member ref on-remote) (not (%exists? repository ref)))
+                                              (git:run repository (list "update-ref" "-d" ref))))
+                              refs))))))))
         (%in-sequence repository
           (lambda ()
             (for-each
@@ -693,13 +689,6 @@
            (%unset-push-remote! repository (car branches))
            (git:run repository (list "branch" (if force "-D" "-d") (car branches)))))])))
 
-(define (%draw-styled node view)
-  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
-
-(buffers:define-kind %styled (inline) (draw %draw-styled))
-
-(define (%face face . content) (apply %styled `((face . ,(if (symbol? face) (symbol->string face) face))) content))
-
 (define (%label ref kind name) (git-mode:ref-label `((ref . ,ref) (kind . ,kind)) name))
 
 (define (%branch-margin br) (git-mode:margin (git:branch-full-name br) (git:branch-committer-time br) (git:branch-committer br)))
@@ -730,10 +719,10 @@
       [(pair? found)
        (map (lambda (c)
               (git-mode:commit-section `((type . commit) (value . ,(git:cherry-name c)))
-                (list (if (git:cherry-equivalent? c) "-" "+") " " (%face "git-status.hash" (git:cherry-name c)) " " (git:cherry-subject c))))
+                (list (if (git:cherry-equivalent? c) "-" "+") " " (git-mode:face-span "git-status.hash" (git:cherry-name c)) " " (git:cherry-subject c))))
             found)]
       [(null? found) '()]
-      [else (list (%text-line (%face faces:shadow "…")))])))
+      [else (list (%text-line (git-mode:face-span faces:shadow "…")))])))
 
 (define (%count-column repository focus ref tag?)
   (let ([which (refs-commit-counts)])
@@ -750,8 +739,8 @@
 
 (define (%focus-mark focus branch current?)
   (cond
-    [(and (string=? focus "HEAD") current?) (%face "git-branches.refs-focus" "@")]
-    [(string=? focus branch) (%face "git-branches.refs-focus" "*")]
+    [(and (string=? focus "HEAD") current?) (git-mode:face-span "git-branches.refs-focus" "@")]
+    [(string=? focus branch) (git-mode:face-span "git-branches.refs-focus" "*")]
     [else " "]))
 
 (define (%shown? full-name) (for-all (lambda (entry) (entry full-name)) (hooks:entries refs-shown?)))
@@ -762,7 +751,7 @@
 (define (error-section repository focus)
   (let ([e (git-mode:last-error repository)])
     (if e
-        (list (%text-line (%face "git-status.header" "GitError! ") (%face faces:error e) "  [Type $ for details]"))
+        (list (%text-line (git-mode:face-span "git-status.header" "GitError! ") (git-mode:face-span faces:error e) "  [Type $ for details]"))
         '())))
 
 (define (description-section repository focus)
@@ -787,7 +776,7 @@
          [branches (filter (lambda (br) (%shown? (git:branch-full-name br))) (git:branches repository "refs/heads" arguments))]
          [width (%local-width branches)] [head (git:status-head (git:status repository))]
          [detached (if (and head (not (exists git:branch-current? branches)))
-                       (list (%text-line (%focus-mark focus "HEAD" #t) " " (%face "git-status.hash" (short-hash head)) " (detached)"))
+                       (list (%text-line (%focus-mark focus "HEAD" #t) " " (git-mode:face-span "git-status.hash" (short-hash head)) " (detached)"))
                        '())]
          [rows (map (lambda (br)
                       (let* ([name (git:branch-name br)] [upstream (git:branch-upstream br)]
@@ -803,13 +792,13 @@
                                        (list (%padding (fx+ width 1) name))
                                        (if upstream
                                            (list (if (git:branch-gone? br)
-                                                     (%face "git-branches.upstream-gone" upstream)
+                                                     (git-mode:face-span "git-branches.upstream-gone" upstream)
                                                      (let ([ref (git:ref-facts-upstream (git-mode:buffer-ref-facts b) (git:branch-full-name br))])
                                                        (%label ref (if (string=? (substring ref 0 11) "refs/heads/") (git-mode:ref-kind local) (git-mode:ref-kind remote))
                                                                upstream)))
                                                  " ")
                                            '())
-                                       (list (if description (%face "git-branches.description" (car (git:output-lines (string->utf8 description))))
+                                       (list (if description (git-mode:face-span "git-branches.description" (car (git:output-lines (string->utf8 description))))
                                                  (git:branch-subject br))))
                                (%row-body b name))))
                     branches)])

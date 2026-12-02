@@ -85,13 +85,6 @@
 
 (buffers:define-kind %line)
 
-(define (%draw-styled node view)
-  (haml (:span ([data-face (document:node-attribute node 'face)]) (views:draw-children view node))))
-
-(buffers:define-kind %styled (inline) (draw %draw-styled))
-
-(define (%face face . content) (apply %styled `((face . ,face)) content))
-
 ;; A buffer's own values belong to this plugin whoever asks for the log,
 ;; so the user's own local values still beat them.
 (define (%set-local! b . settings)
@@ -176,7 +169,7 @@
         [else
          (let ([s (car spans)])
            (loop (cadr s) (cdr spans)
-                 (cons (%face (caddr s) (substring summary (car s) (cadr s)))
+                 (cons (git-mode:face-span (caddr s) (substring summary (car s) (cadr s)))
                        (if (fx< at (car s)) (cons (substring summary at (car s)) acc) acc))))]))))
 
 (define (%hash-face signature)
@@ -219,7 +212,7 @@
   (let* ([commit (git:log-entry-commit entry)] [name (git:commit-name commit)] [short (git:commit-short-name commit)]
          [after? (refs-after-summary?)]
          [label-content (apply append (map (lambda (l) (list l " ")) labels))]
-         [heading (append (list (%margin-of commit) (%face (%hash-face (git:commit-signature commit)) short) " ")
+         [heading (append (list (%margin-of commit) (git-mode:face-span (%hash-face (git:commit-signature commit)) short) " ")
                           (if graph-row (list (draw-row graph-row)) '())
                           (if after? '() label-content)
                           (%summary-content (git:commit-subject commit))
@@ -786,9 +779,9 @@
     (git-mode:commit-section `((type . commit) (value . ,(git:reflog-entry-name entry)))
       (append
         (list (git-mode:margin (git:reflog-entry-name entry) (git:reflog-entry-time entry) (git:reflog-entry-author entry))
-              (%face "git-status.hash" (git:reflog-entry-name entry)) " " (%pad (number->string (git:reflog-entry-index entry)) 2) " ")
+              (git-mode:face-span "git-status.hash" (git:reflog-entry-name entry)) " " (%pad (number->string (git:reflog-entry-index entry)) 2) " ")
         (if refsub
-            (let-values ([(text face) (%reflog-label refsub)]) (list (%face face text) (%pad "" (fx- 17 (string-length text)))))
+            (let-values ([(text face) (%reflog-label refsub)]) (list (git-mode:face-span face text) (%pad "" (fx- 17 (string-length text)))))
             '())
         (list message)))))
 
@@ -836,9 +829,9 @@
 (define (%cherry-row cherry)
   (git-mode:commit-section `((type . commit) (value . ,(git:cherry-name cherry)))
     (list (git-mode:margin (git:cherry-name cherry) (git:cherry-time cherry) (git:cherry-author cherry))
-          (%face (if (git:cherry-equivalent? cherry) "git-log.cherry-equivalent" "git-log.cherry-unmatched")
+          (git-mode:face-span (if (git:cherry-equivalent? cherry) "git-log.cherry-equivalent" "git-log.cherry-unmatched")
                  (if (git:cherry-equivalent? cherry) "-" "+"))
-          " " (%face "git-status.hash" (git:cherry-name cherry)) " " (git:cherry-subject cherry))))
+          " " (git-mode:face-span "git-status.hash" (git:cherry-name cherry)) " " (git:cherry-subject cherry))))
 
 (define (%branch-label b ref)
   (let ([labels (git-mode:ref-labels (git-mode:buffer-ref-facts b) (list ref))]) (if (pair? labels) (car labels) ref)))
