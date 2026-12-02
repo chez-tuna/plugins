@@ -1,7 +1,7 @@
 #!tuna
-(import (document) (treesit highlight))
+(import (test-runner) (document) (treesit highlight))
 
-(define (%install) (path-parent (car (command-line))))
+(define (%install) (path-parent (test-runner:plugins-folder)))
 
 (define shipped-folders
   (list (string-append (%install) "/plugins/python/src/python/queries")

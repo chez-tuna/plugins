@@ -1,4 +1,4 @@
-(import (tuna) (test-runner) (processes) (terminal) (terminal-test))
+(import (saved) (tuna) (test-runner) (processes) (terminal) (terminal-test))
 
 (define t (terminal:start #f))
 (define asker
@@ -13,7 +13,7 @@
 ;; A crash loses what saved data had not yet written, so the terminals'
 ;; entries are waited for.
 (define (saved-entries)
-  (let ([file (string-append (getenv "HOME") "/.local/share/tuna/saved/tuna/terminal/%25terminals.ss")])
+  (let ([file (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(terminal) '%terminals))])
     (if (file-exists? file) (call-with-input-file file read) '())))
 (test-runner:wait-until (lambda () (= 2 (length (saved-entries)))))
 ((foreign-procedure "kill" (int int) int) ((foreign-procedure "getpid" () int)) 9)

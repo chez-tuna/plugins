@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (hooks) (scopes) (plugins) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
+(import (tuna) (test) (test-runner) (options) (hooks) (scopes) (plugins) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (sleep-ms ms)
   (chez:sleep (make-time 'time-duration (* (mod ms 1000) 1000000) (quotient ms 1000))))
@@ -180,7 +180,7 @@
           (for-each (lambda (s i) (parameterize ([scopes:current s]) (options:set-local! level i))) dropped (iota 200))
           (for-each (lambda (s) (parameterize ([scopes:current s]) (options:set-local! level 1))) kept)
           (keep-live dropped))
-        (do ([i 0 (+ i 1)]) ((= i 3)) (collect (collect-maximum-generation)))
+        (do ([i 0 (+ i 1)]) ((= i 3)) (test-runner:collect-garbage))
         (parameterize ([scopes:current (car kept)]) (options:set-local! level 2))
         (check-equal? '(2 1) (map (lambda (s) (parameterize ([scopes:current s]) (level))) kept))
         (for-each (lambda (s) (parameterize ([scopes:current s]) (options:unset-local! level))) kept)

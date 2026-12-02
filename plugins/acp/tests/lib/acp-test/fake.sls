@@ -7,11 +7,11 @@
     [(home) (string-append home "/acp-fake")]))
 
 ;; The stand-in agent is a Chez script, not a test file, so it sits in
-;; lib/; a test reaches its plugin's files in the install's copy.
+;; lib/, found beside this module; it finds its libraries where this Tuna
+;; does.
 (define (command)
-  (let ([tuna (car (command-line))])
-    (list tuna "--script" (string-append (path-parent tuna) "/plugins/acp/tests/lib/fake-agent.ss")
-          (string-append (path-parent tuna) "/libraries") (folder))))
+  (list (car (command-line)) "--script" (string-append (path-parent (path-parent (module-file '(acp-test fake)))) "/fake-agent.ss")
+        (test-runner:roots-file) (folder)))
 
 (define (%lines file)
   (if (file-exists? file)

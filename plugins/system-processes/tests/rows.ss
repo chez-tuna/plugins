@@ -3,7 +3,7 @@
         (only (process) pid-priority system-error?) (only (system-processes rows) boot-start-field))
 
 (define (fixture name)
-  (string-append (path-parent (car (command-line))) "/plugins/system-processes/tests/lib/system-processes-test/fixtures/"
+  (string-append (test-runner:plugins-folder) "/system-processes/tests/lib/system-processes-test/fixtures/"
                  name))
 
 (define (ignore-output bytes end) (void))
@@ -188,8 +188,7 @@
 (options:unset! system-processes:proc-root)
 
 (test "the plugin's module does not import (host), so no account lookup can run on the main thread"
-  (let ([source (call-with-input-file (string-append (path-parent (car (command-line)))
-                                                     "/plugins/system-processes/src/system-processes.sls")
+  (let ([source (call-with-input-file (string-append (test-runner:plugins-folder) "/system-processes/src/system-processes.sls")
                   (lambda (p) (get-line p) (read p)))])
     (check-equal? 'import (car source))
     (check (not (member '(host) (cdr source))))

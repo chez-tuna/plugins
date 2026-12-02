@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document))
+(import (test-runner) (buffers) (document))
 
 (buffers:define-layer before (sticky before))
 (buffers:define-layer after (sticky after))
@@ -15,7 +15,7 @@
 (buffers:define-layer text-neither (travels) (sticky neither))
 
 (define (fixture name)
-  (with-input-from-file (format "~a/plugins/buffers/tests/lib/emacs/~a" (path-parent (car (command-line))) name) read))
+  (with-input-from-file (format "~a/buffers/tests/lib/emacs/~a" (test-runner:plugins-folder) name) read))
 
 (define %made 0)
 

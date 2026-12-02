@@ -17,8 +17,7 @@
 ;; build it from its repository.
 (define (build-python! commit file)
   (unless (file-exists? file)
-    (let* ([install (path-parent (car (command-line)))]
-           [checkout (string-append install "/libraries/chez-treesitter/vendor/tree-sitter-python")]
+    (let* ([checkout (string-append (path-parent (path-parent (module-file '(tree-sitter)))) "/vendor/tree-sitter-python")]
            [scratch (string-append (getenv "HOME") "/tree-sitter-python")]
            [archive (string-append scratch ".tar")]
            [scanner (string-append scratch "/src/scanner.c")])

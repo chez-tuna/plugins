@@ -57,10 +57,14 @@
       (string-append "--working-directory=" home)
       (append
         (map (lambda (setting) (string-append "--setenv=" setting))
-             (list (string-append "HOME=" home) (string-append "TMPDIR=" home "/tmp") "GIT_CONFIG_NOSYSTEM=1"
-                   (string-append "XDG_CONFIG_HOME=" home "/.config") (string-append "XDG_DATA_HOME=" home "/.local/share")
-                   (string-append "XDG_CACHE_HOME=" home "/.cache") (string-append "XDG_STATE_HOME=" home "/.local/state")))
-        (list tuna (string-append "--test-file=" (path-parent tuna) "/plugins/terminal/tests/restart/service.ss"))))
+             (append
+               (list (string-append "HOME=" home) (string-append "TMPDIR=" home "/tmp") "GIT_CONFIG_NOSYSTEM=1"
+                     (string-append "XDG_CONFIG_HOME=" home "/.config") (string-append "XDG_DATA_HOME=" home "/.local/share")
+                     (string-append "XDG_CACHE_HOME=" home "/.cache") (string-append "XDG_STATE_HOME=" home "/.local/state"))
+               (map (lambda (entry) (format "~a=~a" (car entry) (cdr entry)))
+                    (filter (lambda (entry) (and (cdr entry) (member (car entry) '("TUNA_STORE" "TUNA_COMPILED" "TUNA_TESTS"))))
+                            (test-runner:home-environment home)))))
+        (list tuna (string-append "--test-file=" (test-runner:plugins-folder) "/terminal/tests/restart/service.ss"))))
     (test-runner:wait-until (lambda () (= 1 (length (notes home)))))
     (run "systemctl" "--user" "restart" unit)
     (test-runner:wait-until (lambda () (= 2 (length (notes home)))))

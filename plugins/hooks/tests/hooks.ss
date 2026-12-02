@@ -144,7 +144,7 @@
                     dropped (iota 100))
           (parameterize ([scopes:current kept]) (hooks:add-local! changed-10 (car markers)))
           (keep-live dropped))
-        (do ([i 0 (+ i 1)]) ((= i 3)) (collect (collect-maximum-generation)))
+        (do ([i 0 (+ i 1)]) ((= i 3)) (test-runner:collect-garbage))
         (parameterize ([scopes:current kept]) (hooks:add-local! changed-10 (cadr markers) 1))
         (check-equal? '(0 1) (parameterize ([scopes:current kept]) (calls changed-10)))))))
 
@@ -221,6 +221,6 @@
           (hooks:add! changed-14 p)
           (hooks:entries changed-14)
           (hooks:remove! changed-14 p))))
-    (do ([i 0 (+ i 1)]) ((= i 3)) (collect (collect-maximum-generation)))
+    (do ([i 0 (+ i 1)]) ((= i 3)) (test-runner:collect-garbage))
     (check (procedure? (g)))))
 

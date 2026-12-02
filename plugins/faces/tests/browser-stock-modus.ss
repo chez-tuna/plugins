@@ -2,9 +2,8 @@
         (layout-split) (editing) (echo-area) (status-line) (minibuffer) (files) (auto-mode) (file-picker) (options) (modes) (prog)
         (syntax) (chez-scheme) (python) (languages) (treesit) (tables) (treesit-test grammar) (faces-test))
 
-(define install (path-parent (car (command-line))))
 
-(define look-folder (string-append install "/plugins/faces/tests/look"))
+(define look-folder (string-append (test-runner:plugins-folder) "/faces/tests/look"))
 
 (define home (getenv "HOME"))
 

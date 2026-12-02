@@ -1,9 +1,6 @@
 (define-values (libraries path) (apply values (command-line-arguments)))
 
-(library-directories
-  (map (lambda (id)
-         (cons (string-append libraries "/" id "/src") (string-append libraries "/" id "/build/obj/src")))
-       '("chez-unix-socket" "chez-json-rpc" "chez-json")))
+(library-directories (call-with-input-file libraries read))
 
 (import (unix-socket) (json) (json-rpc framing))
 

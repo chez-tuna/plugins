@@ -58,13 +58,19 @@
               [else (put-char p c)])))))))
 
 (define (%owner-source owner)
-  (if (module-file owner)
-      (let ([source (plugins:module-source owner)])
-        (if (symbol? source) (symbol->string source) (%file-name-part source)))
-      "user"))
+  (let ([source (plugins:module-source owner)])
+    (if (symbol? source) (symbol->string source) (%file-name-part source))))
 
-(define (%file-for owner name)
-  (format "~a/~a~{/~a~}/~a.ss" %folder (%owner-source owner)
+(define (%file-for owner name) (string-append %folder "/" (relative-file owner name)))
+
+;; Saved data is filed by where its plugin comes from, so another Tuna
+;; with the same sources, in another home, files it at the same path
+;; under its own saved folder.
+(define (relative-file owner name)
+  (unless (and (list? owner) (pair? owner) (for-all symbol? owner))
+    (assertion-violation 'saved:relative-file "not a module name" owner))
+  (unless (symbol? name) (assertion-violation 'saved:relative-file "not a symbol" name))
+  (format "~a~{/~a~}/~a.ss" (%owner-source owner)
     (map (lambda (part) (%file-name-part (symbol->string part))) owner)
     (%file-name-part (symbol->string name))))
 

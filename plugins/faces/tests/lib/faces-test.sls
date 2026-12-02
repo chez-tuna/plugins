@@ -1,5 +1,5 @@
 #!tuna
-(import (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (markdown) (dired) (haml) (minibuffer)
+(import (plugins) (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (markdown) (dired) (haml) (minibuffer)
         (test-browser) (test-runner) (cdp) (cdp page))
 
 (buffers:define-layer fixture-faces)
@@ -116,7 +116,7 @@
     (call-with-output-file file
       (lambda (p) (fprintf p "~a\n:root { --faces-test-case: ~a; }\n" css %cases)))
     (cond
-      [(and theme? (not theme)) (load-module! '(modus))]
+      [(and theme? (not theme)) (plugins:eval-form '(import (modus)))]
       [(and (not theme?) theme)
        (assertion-violation 'faces-test:set-case! "the theme stays until Tuna restarts, so a case without it comes first")])
     (tables:set! web:stylesheets 'user file)

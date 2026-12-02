@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (jobs) (buffers) (minibuffer) (completion) (editing) (completion-test sessions) (minibuffer-test reading))
 
-(load-module! '(completion-list))
+(import (completion-list))
 
 (define items (list->vector (map (lambda (i) (format "item-~a" i)) (iota 20000))))
 

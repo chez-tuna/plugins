@@ -1,8 +1,8 @@
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "42cd21357612d43863471711840ae76b58ef2ace")
+  (commit "fe499cd024f2e7f8c09d58b27b28f051d57b9d17")
   (library-directories ("src" . "build/obj/src"))
-  (build "make" "build/obj/src/process/libchez-process.so"))
+  (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-unix-socket
   (git "https://github.com/jaybonthius/chez-unix-socket.git")
   (commit "96f54b8ba82747d1cb0a601a589ff8b66328c9ac")

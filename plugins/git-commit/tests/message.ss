@@ -144,7 +144,7 @@
   (buffers:replace! (message!) 1 1 "Newest\n")
   (git-status-test:press! "C-c C-k")
   (check-equal? '(32 "Newest") (list (length (git-commit:messages)) (car (git-commit:messages))))
-  (test-runner:wait-until (lambda () (file-exists? (git-status-test:path ".local/share/tuna/saved/tuna/git-commit/messages.ss")))))
+  (test-runner:wait-until (lambda () (file-exists? (git-status-test:path (string-append ".local/share/tuna/saved/" (saved:relative-file '(git-commit) 'messages)))))))
 
 (test "visiting a message file in a git folder any other way gives it git-commit:major-mode and git-commit:mode; one outside a git folder gets neither"
   (git-test/repositories:write-file! "repo/.git/TAG_EDITMSG" "tag\n")

@@ -1,4 +1,4 @@
-(import (tuna) (test) (owned))
+(import (tuna) (test) (test-runner) (owned))
 
 (define numbers (owned:make 'owned-test-numbers))
 
@@ -42,7 +42,7 @@
         (let ([key (let ([n (random 10)]) (lambda () n))])
           (set-car! probe key)
           (owned:remove! numbers key))))
-    (collect (collect-maximum-generation))
+    (test-runner:collect-garbage)
     (check (bwp-object? (car probe)))))
 
 (test "sets change only on the main thread, as an owner that is not the kernel"

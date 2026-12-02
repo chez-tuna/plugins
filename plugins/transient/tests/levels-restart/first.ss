@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (minibuffer) (completion) (transient) (transient-test) (transient-test levels))
+(import (saved) (tuna) (test) (test-user) (test-runner) (minibuffer) (completion) (transient) (transient-test) (transient-test levels))
 
 (test-user:show! "|one\n")
 
@@ -7,4 +7,4 @@
   (test-user:type! "7")
   (test-user:press! "RET")
   (check-equal? '(("a" "All" "--all") ("b" "Both" "--both")) (car (transient-test:menu)))
-  (test-runner:wait-until (lambda () (file-exists? (string-append (getenv "HOME") "/.local/share/tuna/saved/tuna/transient/levels.ss")))))
+  (test-runner:wait-until (lambda () (file-exists? (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(transient) 'levels))))))

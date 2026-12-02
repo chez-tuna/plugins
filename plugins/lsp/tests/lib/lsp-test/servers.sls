@@ -24,12 +24,12 @@
     (when (file-exists? config) (delete-file config))
     (with-output-to-file config (lambda () (write settings)))))
 
-;; The fake server is a Chez script, not a test file, so it sits in lib/;
-;; a test reaches its plugin's files in the install's copy.
+;; The fake server is a Chez script, not a test file, so it sits in lib/,
+;; found beside this module; it finds its libraries where this Tuna does.
 (define (fake-command name)
-  (let ([tuna (car (command-line))])
-    (list tuna "--script" (string-append (path-parent tuna) "/plugins/lsp/tests/lib/fake-server.ss")
-          (string-append (path-parent tuna) "/libraries") (%config-of name) (%record-of name))))
+  (list (car (command-line)) "--script"
+        (string-append (path-parent (path-parent (module-file '(lsp-test servers)))) "/fake-server.ss")
+        (test-runner:roots-file) (%config-of name) (%record-of name)))
 
 ;; Each process of a server writes a record of its own, numbered in the
 ;; order they started. The server may be writing a long message as the

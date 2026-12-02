@@ -1,3 +1,4 @@
+(source tuna (git "https://github.com/jaybonthius/tuna"))
 (import (tuna))
 
 (use-plugin jobs)

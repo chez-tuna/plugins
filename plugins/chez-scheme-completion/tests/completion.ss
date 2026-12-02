@@ -38,7 +38,7 @@
 
 (define (quit!) (test-user:press! "C-g"))
 
-(define plugins (string-append (path-parent (car (command-line))) "/plugins"))
+(define plugins (test-runner:plugins-folder))
 
 (define bs (files:visit (string-append plugins "/buffers/src/buffers.sls")))
 

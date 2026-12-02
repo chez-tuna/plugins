@@ -1,6 +1,6 @@
-(import (tuna) (test) (test-runner) (hooks) (options) (document) (buffers) (kill-ring))
+(import (saved) (tuna) (test) (test-runner) (hooks) (options) (document) (buffers) (kill-ring))
 
-(define saved-file (string-append (getenv "HOME") "/.local/share/tuna/saved/tuna/kill-ring/texts.ss"))
+(define saved-file (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(kill-ring) 'texts)))
 
 (define (saved-texts) (and (file-exists? saved-file) (call-with-input-file saved-file read)))
 

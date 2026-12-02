@@ -6,7 +6,7 @@
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
 (define (plugin-source name)
-  (string-append (path-parent (car (command-line))) "/plugins/" name "/src/" name ".sls"))
+  (string-append (test-runner:plugins-folder) "/" name "/src/" name ".sls"))
 
 (define (scheme-buffer name text)
   (let ([b (actions-test/acting:show! (buffers:make name text))])

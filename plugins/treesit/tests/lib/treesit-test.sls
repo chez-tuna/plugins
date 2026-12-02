@@ -16,7 +16,7 @@
     (call-with-port (open-file-output-port to (file-options no-fail))
       (lambda (p) (put-bytevector p bytes)))))
 
-(define (%install) (path-parent (car (command-line))))
+(define (%install) (path-parent (test-runner:plugins-folder)))
 
 ;; Data files sit beside the test modules, and a test reaches its
 ;; plugin's files in the install's copy.

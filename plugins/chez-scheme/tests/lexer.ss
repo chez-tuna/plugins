@@ -1,4 +1,4 @@
-(import (tuna) (test) (chez-scheme-test lexer-check) (chez-scheme lexer))
+(import (test-runner) (tuna) (test) (chez-scheme-test lexer-check) (chez-scheme lexer))
 
 (define (lexemes text)
   (map (lambda (t) (list (lexeme-kind t) (substring text (lexeme-start t) (lexeme-end t)) (lexeme-depth t)))
@@ -6,7 +6,7 @@
 
 (test "for every token Chez's read-token returns in Tuna's own plugins, the lexer gives the same start, end and kind, and #; with its datum ends where the reader's datum ends"
   (let-values ([(files tokens disagreements)
-                (check-files (scheme-files (string-append (path-parent (car (command-line))) "/plugins")))])
+                (check-files (scheme-files (test-runner:plugins-folder)))])
     (check (> files 50))
     (check (> tokens 100000))
     (check-equal? '() disagreements)))

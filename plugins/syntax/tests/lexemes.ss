@@ -1,4 +1,4 @@
-(import (tuna) (test) (modes) (prog) (buffers) (document) (hooks) (tables) (syntax) (chez-scheme) (buffers-test) (syntax-test)
+(import (tuna) (test) (test-runner) (modes) (prog) (buffers) (document) (hooks) (tables) (syntax) (chez-scheme) (buffers-test) (syntax-test)
         (chez-scheme-test scheme-buffers))
 
 (tables:define-table derived-keymap)
@@ -74,7 +74,7 @@
       (check-equal? 2 (syntax:sexp-before kept 7))
       (buffers:replace! kept 1 1 " ")
       (check-equal? 3 (syntax:sexp-before kept 8))
-      (collect (collect-maximum-generation))
+      (test-runner:collect-garbage)
       (check (bwp-object? (car old))))))
 
 (define lexed 0)

@@ -1,8 +1,8 @@
 #!tuna
-(import (sampler-test))
+(import (test-runner) (sampler-test))
 
 (define (fixture name)
-  (string-append (path-parent (car (command-line))) "/plugins/machine/tests/lib/machine-test/fixtures/" name))
+  (string-append (test-runner:plugins-folder) "/machine/tests/lib/machine-test/fixtures/" name))
 
 (define (replace-line text prefix line)
   (let loop ([lines (split-lines text)] [acc '()])

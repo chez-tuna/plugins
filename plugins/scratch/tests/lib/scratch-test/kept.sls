@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (undo-log disk))
+(import (saved) (test-runner) (undo-log disk))
 
 (define (folder) (string-append (getenv "HOME") "/.local/share/tuna/scratch"))
 
@@ -13,7 +13,7 @@
         '())))
 
 (define (saved-index)
-  (let ([file (string-append (getenv "HOME") "/.local/share/tuna/saved/tuna/scratch/%25scratches.ss")])
+  (let ([file (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(scratch) '%scratches))])
     (if (file-exists? file) (call-with-input-file file read) '())))
 
 (define (id-of name)

@@ -1,4 +1,4 @@
-(import (tuna) (test) (scopes))
+(import (tuna) (test) (test-runner) (scopes))
 
 (define (in-thread thunk)
   (let ([result #f])
@@ -38,5 +38,5 @@
 (test "a scope's values go when nothing holds the scope"
   (let ([k (scopes:make-key 'scopes-test-collected)])
     (let loop ([i 0]) (when (< i 100) (scopes:set! (scopes:make) k i) (loop (+ i 1))))
-    (collect (collect-maximum-generation))
+    (test-runner:collect-garbage)
     (check-equal? '() (scopes:holding k))))

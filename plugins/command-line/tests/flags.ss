@@ -4,8 +4,15 @@
 
 (define (note! v) (set! evaluated (append evaluated (list v))))
 
+;; The test run's sources stay, so the plugins the configuration imports
+;; are found.
+(define sources
+  (filter (lambda (form) (and (pair? form) (eq? (car form) 'source)))
+          (map (lambda (form) (if (annotation? form) (annotation-stripped form) form))
+               (plugins:file-forms (plugins:configuration-file)))))
+
 (command-line-test:write-file! ".config/tuna/init.ss"
-  "(import (tuna) (options) (command-line-test))\n(options:set! command-line-test:level 1)\n")
+  (format "(import (tuna) (options) (command-line-test))\n(options:set! command-line-test:level 1)\n~{~s\n~}" sources))
 
 (plugins:load-configuration!)
 

@@ -114,7 +114,7 @@
     (chmod shared #o755)
     (let-values ([(status out err)
                   (processes:run (car (command-line))
-                    (list (string-append "--test-file=" (path-parent (car (command-line))) "/plugins/processes/tests/held/unsafe.ss"))
+                    (list (string-append "--test-file=" (test-runner:plugins-folder) "/processes/tests/held/unsafe.ss"))
                     #f
                     (processes:options [directory home] [separate-stderr #t]
                       [environment (cons '("XDG_RUNTIME_DIR" . #f) (test-runner:home-environment home))]))])

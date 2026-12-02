@@ -86,7 +86,7 @@
 (test "a library the running Tuna has not loaded adds no names"
   (check-equal? '(#f #f) (word-faces "(import (nowhere))\n(nowhere:thing car)" #t "nowhere:thing" "car")))
 
-(define plugins (string-append (path-parent (car (command-line))) "/plugins"))
+(define plugins (test-runner:plugins-folder))
 
 (define bs (files:visit (string-append plugins "/buffers/src/buffers.sls")))
 

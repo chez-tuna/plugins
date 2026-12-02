@@ -1,8 +1,8 @@
-(import (test) (test-runner))
+(import (saved) (test) (test-runner))
 
 (define (home name) (string-append (getenv "HOME") "/" name))
 
-(define (saved-file home name) (string-append home "/.local/share/tuna/saved/tuna/layout/" name ".ss"))
+(define (saved-file home name) (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(layout) (string->symbol name))))
 
 (define (make-folders! path)
   (let loop ([i 1])

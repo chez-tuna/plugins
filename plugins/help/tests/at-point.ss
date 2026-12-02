@@ -28,7 +28,7 @@
 (define (wait-for-names b)
   (test-runner:wait-until (lambda () (not (eq? (chez-scheme:names b) (chez-scheme:repl-names))))))
 
-(define plugins (string-append (path-parent (car (command-line))) "/plugins"))
+(define plugins (test-runner:plugins-folder))
 
 (test-user:show! "|")
 

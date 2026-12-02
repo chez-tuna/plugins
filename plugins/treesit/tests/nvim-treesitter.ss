@@ -1,10 +1,10 @@
-(import (tuna) (test) (tables) (languages) (treesit) (python) (treesit-test) (treesit-test grammar) (treesit-test session))
+(import (test-runner) (tuna) (test) (tables) (languages) (treesit) (python) (treesit-test) (treesit-test grammar) (treesit-test session))
 
 (define python python:python)
 (define grammar (treesit:grammar-file python))
 (treesit-test/grammar:build-python! (languages:grammar-commit python) grammar)
 
-(define nvim-treesitter (string-append (path-parent (car (command-line))) "/plugins/treesit/src/treesit/nvim-treesitter"))
+(define nvim-treesitter (string-append (test-runner:plugins-folder) "/treesit/src/treesit/nvim-treesitter"))
 
 (test "every highlights query of nvim-treesitter reads in the dialect: compiled for Python's grammar, each fails, if at all, only on what tree-sitter itself checks"
   (let* ([root (string-append nvim-treesitter "/runtime/queries")]

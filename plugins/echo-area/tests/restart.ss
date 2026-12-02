@@ -1,4 +1,4 @@
-(import (test) (test-runner))
+(import (saved) (test) (test-runner))
 
 (define home (string-append (getenv "HOME") "/restarted"))
 
@@ -16,7 +16,7 @@
 
 (test "the plugin removes its part at exit, so the layout is saved without it and a restart shows one echo area"
   (passes "restart/first.ss")
-  (let ([saved (string-append home "/.local/share/tuna/saved/tuna/layout/saved-layout.ss")])
+  (let ([saved (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(layout) 'saved-layout))])
     (check (file-exists? saved))
     (check-equal? #f (names-echo-area? (call-with-input-file saved read))))
   (passes "restart/second.ss"))

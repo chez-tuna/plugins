@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes))
+(import (saved) (tuna) (test) (test-runner) (processes))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
@@ -24,7 +24,7 @@
       (check-equal? "Killed\n" errors))
     (passes "restart/crash-second.ss" home)))
 
-(define (saved-index-file home) (string-append home "/.local/share/tuna/saved/tuna/scratch/%25scratches.ss"))
+(define (saved-index-file home) (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(scratch) '%scratches)))
 
 (test "after a crash that landed the log but not the saved data's modified flag, the buffer still comes back modified"
   (let ([home (made-home "crashed-early" "restart/init.ss")])

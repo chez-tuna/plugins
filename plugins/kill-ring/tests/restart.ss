@@ -1,8 +1,8 @@
-(import (test) (test-runner))
+(import (saved) (test) (test-runner))
 
 (define home (string-append (getenv "HOME") "/restarted"))
 
-(define saved-file (string-append home "/.local/share/tuna/saved/tuna/kill-ring/texts.ss"))
+(define saved-file (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(kill-ring) 'texts)))
 
 (define (passes file)
   (let-values ([(status errors) (test-runner:run-file file home)])

@@ -90,7 +90,7 @@
       outcome)))
 
 (test "a module's stored value is read when it loads; one unreadable, not plain data or failing its check is moved aside with a warning"
-  (let ([hist (lambda (name) (saved-test/files:file "tuna" "saved-test" "hist" name))])
+  (let ([hist (lambda (name) (saved-test/files:file (saved-test/files:source) "saved-test" "hist" name))])
     (for-each
       (lambda (name text) (saved-test/files:write-text! (hist (string-append name ".ss")) text))
       '("stored" "broken" "trailing" "empty" "boxed" "cyclic" "wrong")
@@ -105,10 +105,10 @@
     (saved-test/files:wait-for-stored! (hist "entries.ss") '("first"))
     (check-equal? '("boxed.ss.rejected" "broken.ss.rejected" "cyclic.ss.rejected" "empty.ss.rejected" "entries.ss"
                     "stored.ss" "trailing.ss.rejected" "wrong.ss.rejected")
-                  (sort string<? (directory-list (saved-test/files:file "tuna" "saved-test" "hist"))))))
+                  (sort string<? (directory-list (saved-test/files:file (saved-test/files:source) "saved-test" "hist"))))))
 
 (test "a check that never returns can be ended, and the stored file stays"
-  (let ([x (saved-test/files:file "tuna" "saved-test" "looping" "x.ss")])
+  (let ([x (saved-test/files:file (saved-test/files:source) "saved-test" "looping" "x.ss")])
     (saved-test/files:write-text! x "1")
     (let ([t (spawn-task (lambda (restore) (load-module! '(saved-test looping))))])
       (fork-task (lambda (restore) (when (on-thread-wait (lambda () (getprop 'saved-test 'checking #f)) t) (cancel-task t))))
@@ -119,7 +119,7 @@
     (check (file-exists? x))))
 
 (test "a stored value is read with immutable strings and bytevectors, and #f is written as a value"
-  (saved-test/files:write-text! (saved-test/files:file "tuna" "saved-test" "loaded" "loaded.ss") "(\"text\" #vu8(1 2) #(\"inner\"))")
+  (saved-test/files:write-text! (saved-test/files:file (saved-test/files:source) "saved-test" "loaded" "loaded.ss") "(\"text\" #vu8(1 2) #(\"inner\"))")
   (load-module! '(saved-test loaded))
   (let ([v ((eval 'saved-test/loaded:loaded (environment '(saved-test loaded))))])
     (check-equal? '("text" #vu8(1 2) #("inner")) v)
@@ -207,13 +207,13 @@
   (saved:set! (eval 'saved-test/util:hits (environment '(saved-test util))) 1)
   (for-each
     (lambda (path) (saved-test/files:wait-for-stored! (apply saved-test/files:file path) 1))
-    '(("user" "test-file" "saved" "saved" "a%2Fb%25c.ss")
+    `(("user" "test-file" "saved" "saved" "a%2Fb%25c.ss")
       ("user" "test-file" "saved" "saved" "%2E..ss")
-      ("tuna" "saved-test" "util" "hits.ss"))))
+      (,(saved-test/files:source) "saved-test" "util" "hits.ss"))))
 
 
 (test "a stored file that cannot be opened makes the load raise and stays"
-  (let ([hits (saved-test/files:file "tuna" "saved-test" "locked" "hits.ss")])
+  (let ([hits (saved-test/files:file (saved-test/files:source) "saved-test" "locked" "hits.ss")])
     (saved-test/files:write-text! hits "1")
     (chmod hits #o000)
     (check-raises serious-condition? (load-module! '(saved-test locked)))
@@ -221,7 +221,7 @@
     (check (not (file-exists? (string-append hits ".rejected"))))))
 
 (test "a deletion that fails is reported and the file stays"
-  (let ([hits (saved-test/files:file "tuna" "saved-test" "unremovable" "hits.ss")])
+  (let ([hits (saved-test/files:file (saved-test/files:source) "saved-test" "unremovable" "hits.ss")])
     (saved-test/files:write-text! hits "1")
     (load-module! '(saved-test unremovable))
     (check-equal? 1 ((eval 'saved-test/unremovable:hits (environment '(saved-test unremovable)))))

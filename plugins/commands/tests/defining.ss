@@ -1,4 +1,4 @@
-(import (tuna) (test) (hooks) (tables) (commands)
+(import (test-runner) (tuna) (test) (hooks) (tables) (commands)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (demo-file) (string-append (getenv "HOME") "/.config/tuna/lib/demo.sls"))
@@ -7,7 +7,7 @@
   (lambda (p)
     (put-string p
       (call-with-input-file
-        (format "~a/plugins/commands/tests/lib/commands-test/demo.sls" (path-parent (car (command-line))))
+        (format "~a/commands/tests/lib/commands-test/demo.sls" (test-runner:plugins-folder))
         get-string-all))))
 
 (import (demo))

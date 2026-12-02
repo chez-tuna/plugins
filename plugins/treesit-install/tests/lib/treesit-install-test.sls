@@ -6,7 +6,7 @@
 ;; No test fetches over the network: a grammar's source is a local
 ;; repository, the copy of tree-sitter-python chez-treesitter vendors.
 (define vendored
-  (string-append (path-parent (car (command-line))) "/libraries/chez-treesitter/vendor/tree-sitter-python"))
+  (string-append (path-parent (path-parent (module-file '(tree-sitter)))) "/vendor/tree-sitter-python"))
 
 (define pinned "293fdc02038ee2bf0e2e206711b69c90ac0d413f")
 

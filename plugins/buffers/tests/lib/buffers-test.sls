@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document))
+(import (saved) (buffers) (document))
 
 (define (fresh content) (buffers:make (buffers:free-name "b") content))
 
@@ -98,5 +98,5 @@
 (define (names) (map buffers:name (buffers:all)))
 
 (define (saved-order)
-  (let ([f (string-append (getenv "HOME") "/.local/share/tuna/saved/tuna/buffers/saved-order.ss")])
+  (let ([f (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(buffers) 'saved-order))])
     (and (file-exists? f) (call-with-input-file f read))))

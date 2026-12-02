@@ -4,13 +4,15 @@
 (define %records 0)
 
 ;; The stand-in server is a Chez script, not a test file, so it sits in
-;; lib/; a test reaches its plugin's files in the install's copy.
+;; lib/, found beside this module; it finds its libraries where this Tuna
+;; does.
 (define (%fake-server framing)
   (set! %records (+ %records 1))
-  (let ([record (format "~a/record-~a" (getenv "HOME") %records)] [tuna (car (command-line))])
+  (let ([record (format "~a/record-~a" (getenv "HOME") %records)])
     (values
-      (list tuna "--script" (string-append (path-parent tuna) "/plugins/jsonrpc/tests/lib/fake-server.ss")
-            (string-append (path-parent tuna) "/libraries") record (symbol->string framing))
+      (list (car (command-line)) "--script"
+            (string-append (path-parent (path-parent (module-file '(jsonrpc-test servers)))) "/fake-server.ss")
+            (test-runner:roots-file) record (symbol->string framing))
       record)))
 
 (define start!

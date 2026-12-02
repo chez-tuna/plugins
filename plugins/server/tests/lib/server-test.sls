@@ -26,10 +26,9 @@
        (values status (utf8->string output) (utf8->string errors)))]))
 
 (define (raw-client path script)
-  (let* ([bin (path-parent (tuna))]
-         [script-file (string-append bin "/plugins/server/tests/lib/raw-client.ss")])
+  (let ([script-file (string-append (path-parent (module-file '(server-test))) "/raw-client.ss")])
     (let-values ([(status output errors)
-                  (processes:run (tuna) (list "--script" script-file (string-append bin "/libraries") path)
+                  (processes:run (tuna) (list "--script" script-file (test-runner:roots-file) path)
                     (apply string-append (map (lambda (line) (string-append line "\n")) script))
                     (processes:options [separate-stderr #t]))])
       (unless (eqv? status 0)

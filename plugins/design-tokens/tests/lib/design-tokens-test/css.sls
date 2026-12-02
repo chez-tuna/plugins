@@ -1,4 +1,5 @@
 #!tuna
+(import (test-runner))
 ;; Tuna's own stylesheets hold no string or comment with a brace or a
 ;; semicolon in it, so the reader does not look for them.
 
@@ -9,12 +10,12 @@
 (define (plugin-file name)
   (let* ([slash (let loop ([i 0]) (if (char=? (string-ref name i) #\/) i (loop (+ i 1))))]
          [plugin (substring name 0 slash)])
-    (string-append (path-parent (car (command-line))) "/plugins/" plugin "/src/" name)))
+    (string-append (test-runner:plugins-folder) "/" plugin "/src/" name)))
 
 (define (file-text name) (call-with-input-file (plugin-file name) get-string-all))
 
 (define (stylesheets)
-  (let ([plugins (string-append (path-parent (car (command-line))) "/plugins")])
+  (let ([plugins (test-runner:plugins-folder)])
     (list-sort string<?
       (apply append
         (map (lambda (plugin)

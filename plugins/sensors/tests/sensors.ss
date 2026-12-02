@@ -1,7 +1,7 @@
 (import (tuna) (test) (test-runner) (options) (sampler) (metrics) (sensors) (sampler-test) (metrics-test latest))
 
 (define (fixture name)
-  (string-append (path-parent (car (command-line))) "/plugins/sensors/tests/lib/sensors-test/fixtures/" name))
+  (string-append (test-runner:plugins-folder) "/sensors/tests/lib/sensors-test/fixtures/" name))
 
 (test "on this machine the processor's temperature is recorded in degrees, labelled by chip, device and sensor"
   (sampler-test:wanting sensors:hwmon 5

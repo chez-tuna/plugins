@@ -1,9 +1,9 @@
-(import (tuna) (test) (design-tokens-test css))
+(import (test-runner) (tuna) (test) (design-tokens-test css))
 
 ;; No name of the plugin lists its faces, so they are read from its
 ;; source, as data.
 (define defined-faces
-  (call-with-input-file (string-append (path-parent (car (command-line))) "/plugins/faces/src/faces.sls")
+  (call-with-input-file (string-append (test-runner:plugins-folder) "/faces/src/faces.sls")
     (lambda (p)
       (get-line p)
       (let loop ([acc '()])

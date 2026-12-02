@@ -27,7 +27,7 @@
 (test "a second Tuna of the data folder says the first has the chat's Pi, and starts no second Pi"
   (let* ([home (made-home "elsewhere")] [tuna (car (command-line))] [ended #f])
     (passes "restart/first.ss" home)
-    (let ([first (processes:start tuna (list (string-append "--test-file=" (path-parent tuna) "/plugins/pi/tests/restart/holding.ss"))
+    (let ([first (processes:start tuna (list (string-append "--test-file=" (test-runner:plugins-folder) "/pi/tests/restart/holding.ss"))
                    (lambda (bytes end) (void)) (lambda (status) (set! ended #t))
                    (processes:options [directory home] [environment (test-runner:home-environment home)]))])
       (test-runner:wait-until (lambda () (file-exists? (string-append home "/attached"))))

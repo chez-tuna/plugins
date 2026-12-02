@@ -22,6 +22,7 @@
   (ui-test:show! ui-test/files-sidebar:sidebar)
   (views:set-point! (view) 5)
   (test-user:press! "RET")
+  (test-runner:wait-until (lambda () (equal? "notes.org" (buffers:name (views:buffer (view))))))
   (check-equal? "notes.org" (buffers:name (views:buffer (view)))))
 
 (import (ui-test todo))

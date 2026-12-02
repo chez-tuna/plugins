@@ -1,9 +1,15 @@
 #!tuna
 ;; saved offers no wait until its writer is done, so tests wait for the
 ;; file to hold what they set.
-(import (test-runner))
+(import (test-runner) (saved))
 
 (define (root) (string-append (getenv "HOME") "/.local/share/tuna/saved"))
+
+;; The folder saved data of the saved plugin's tests is filed under: the
+;; address of the source the test run takes plugins from.
+(define (source)
+  (let ([relative (saved:relative-file '(saved-test) 'x)])
+    (substring relative 0 (let loop ([i 0]) (if (char=? (string-ref relative i) #\/) i (loop (+ i 1)))))))
 
 (define (file . parts) (apply string-append (root) (map (lambda (part) (string-append "/" part)) parts)))
 
