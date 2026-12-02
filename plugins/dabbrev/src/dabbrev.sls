@@ -150,7 +150,7 @@
       (unless start
         (error 'dabbrev:completion "No possible abbreviation preceding point"))
       (let ([abbrev (document:text (buffers:document b) start (views:point view))])
-        (completion:start-from-entry (lambda () (%region others))
+        (completion:complete-from-entry (lambda () (%region others))
           (lambda ()
             (ask:message (string-append "No dynamic expansion for ‘" abbrev "’ found" (if n "" " in this-buffer")))))))))
 

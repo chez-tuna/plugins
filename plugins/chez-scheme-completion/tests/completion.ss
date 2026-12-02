@@ -31,9 +31,17 @@
 
 (define (texts) (map car (rows)))
 
+;; These tests read the names offered, so the session starts as
+;; completion-popup starts one by itself: C-M-i would put in a sole name
+;; and end the session.
+(commands:define-command (offer-names) "Starts a session at point that completes nothing yet."
+  (completion:start-at-point 0))
+
+(keys:bind! keys:global "C-c o" offer-names)
+
 (define (complete! typed)
   (test-user:type! typed)
-  (test-user:press! "C-M-i")
+  (test-user:press! "C-c o")
   (test-runner:wait-until (lambda () (let ([s (session)]) (and s (not (completion:session-busy? s)))))))
 
 (define (quit!) (test-user:press! "C-g"))
@@ -46,7 +54,7 @@
 
 (test-user:show! "|")
 
-(test "C-M-i completes a name in a module's own file as the file spells it, valued by its export, with its kind; a plain library's name is an identifier"
+(test "completion at point offers a name in a module's own file as the file spells it, valued by its export, with its kind; a plain library's name is an identifier"
   (show! bs)
   (wait-for-names bs)
   (complete! "\nins")

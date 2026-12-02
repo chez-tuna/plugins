@@ -225,6 +225,16 @@
         (quit! r)))
     (list (vector "ééXabc" "ééYabc") (vector "xxXabc" "xxYabc"))))
 
+(test "TAB with none selected puts in the one match, though it is no longer than the input"
+  (let ([r (minibuffer-test/reading:start!
+             (lambda () (completion:read "? " (list (completion:source (candidates (vector "pie-apple" "banana")) (styles (list completion:any-order)))) #f)))])
+    (test-user:type! "apple pie")
+    (check-equal? '("pie-apple") (texts))
+    (completion:select! (completion-test/sessions:session) #f)
+    (test-user:press! "TAB")
+    (check-equal? "pie-apple" (minibuffer-test/reading:input))
+    (quit! r)))
+
 (test "a read selects the first match; a move keeps the selected candidate while it matches, until the input changes"
   (let ([r (minibuffer-test/reading:start! (lambda () (completion:read "? " (list (completion:source (candidates (vector "ab" "abc" "abcd")) (styles (list completion:substring)))) #f)))])
     (let ([s (completion-test/sessions:session)])

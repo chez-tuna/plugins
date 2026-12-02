@@ -104,22 +104,22 @@
     (check-equal? '("h is not an action") (actions-test/acting:press! "h"))))
 
 (test "a popup row is the first target, valued as its source values it, and an action on it ends its session"
-  (let ([scratch (scheme-buffer "s.ss" "(vector-ma")])
+  (let ([scratch (scheme-buffer "s.ss" "(vector-so")])
     (views:set-point! (actions-test/acting:view) (document:length (buffers:document scratch)))
     (test-user:press! "C-M-i")
     (actions-test/acting:settled)
-    (check-equal? '("vector-map") (actions-test/acting:texts))
+    (check-equal? '("vector-sort" "vector-sort!") (actions-test/acting:texts))
     (completion:select! (actions-test/acting:session) (car (actions-test/acting:matches (actions-test/acting:session))))
     (test-user:press! "C-.")
-    (check-equal? "Act on vector-map: " (actions-test/acting:action-prompt))
+    (check-equal? "Act on vector-sort: " (actions-test/acting:action-prompt))
     (check-equal? '() (actions-test/acting:press! "h"))
-    (check-equal? "vector-map" (actions-test/acting:help-title))
+    (check-equal? "vector-sort" (actions-test/acting:help-title))
     (check-equal? #f (actions-test/acting:session))
     (test-user:press! "C-M-i")
     (actions-test/acting:settled)
     (completion:select! (actions-test/acting:session) (car (actions-test/acting:matches (actions-test/acting:session))))
     (test-user:press! "C-;")
-    (check-equal? "(vector-map" (actions-test/acting:text scratch))
+    (check-equal? "(vector-sort" (actions-test/acting:text scratch))
     (check-equal? #f (actions-test/acting:session))))
 
 (test "u, l and c change the case of a region"

@@ -51,9 +51,9 @@
   (test-user:type! "ch")
   (complete!)
   (texts)
-  (test-user:type! "e")
-  (texts)
-  (check-equal? 3 (length (lsp-test/servers:of-method "alpha" "textDocument/completion")))
+  (test-user:type! "s")
+  (check-equal? '("chestnut") (texts))
+  (check-equal? 4 (length (lsp-test/servers:of-method "alpha" "textDocument/completion")))
   (test-user:press! "C-g"))
 
 (define ran '())
@@ -62,28 +62,29 @@
   (buffers:replace! a 1 (- (document:length (buffers:document a)) 1) "x\nda\n")
   (views:set-point! (lsp-test/servers:view) 5))
 
+(define datetime-item
+  `(("label" . "datetime")
+    ("textEdit" ("range" ("start" ("line" . 1) ("character" . 0)) ("end" ("line" . 1) ("character" . 2))) ("newText" . "datetime.now"))
+    ("additionalTextEdits" . #((("range" ("start" ("line" . 0) ("character" . 0)) ("end" ("line" . 0) ("character" . 0))) ("newText" . "import datetime\n"))))
+    ("command" ("title" . "x") ("command" . "server.cmd") ("arguments" . #(1 2)))))
+
 (test "a text edit is counted on the text the request saw, so it applies after more typing; extra edits, such as an import, and a command follow"
   (tables:set! lsp:commands "server.cmd" (lambda (c arguments) (set! ran (cons (vector->list arguments) ran))))
-  (configure-completion!
-    (vector `(("label" . "datetime")
-              ("textEdit" ("range" ("start" ("line" . 1) ("character" . 0)) ("end" ("line" . 1) ("character" . 2))) ("newText" . "datetime.now"))
-              ("additionalTextEdits" . #((("range" ("start" ("line" . 0) ("character" . 0)) ("end" ("line" . 0) ("character" . 0))) ("newText" . "import datetime\n"))))
-              ("command" ("title" . "x") ("command" . "server.cmd") ("arguments" . #(1 2))))))
+  (configure-completion! (vector datetime-item (item "dataclass")))
   (fresh!)
   (complete!)
-  (texts)
-  (test-user:type! "t")
-  (texts)
+  (check-equal? '("dataclass" "datetime") (texts))
+  (test-user:type! "e")
+  (check-equal? '("datetime") (texts))
   (test-user:press! "M-n RET")
   (test-runner:wait-until (lambda () (pair? ran)))
   (check-equal? '("import datetime\nx\ndatetime.now\n" ((1 2))) (list (lsp-test/servers:text a) ran)))
 
-(test "without a local procedure a command goes to the server"
+(test "C-M-i on the one item puts it in at once, and without a local procedure its command goes to the server"
   (tables:remove! lsp:commands "server.cmd")
+  (configure-completion! (vector datetime-item))
   (fresh!)
-  (complete!)
-  (texts)
-  (test-user:press! "M-n RET")
+  (test-user:press! "C-M-i")
   (lsp-test/servers:wait-for "alpha" "workspace/executeCommand")
   (check-equal? '(("command" . "server.cmd") ("arguments" . #(1 2))) (lsp-test/servers:ref (lsp-test/servers:last-of "alpha" "workspace/executeCommand") "params")))
 

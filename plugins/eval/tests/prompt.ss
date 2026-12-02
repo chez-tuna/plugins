@@ -52,18 +52,15 @@
   (check-equal? '() (quit!))
   (check (saved:saved? eval:expression-history)))
 
-(define (wait-for-matches)
-  (test-runner:wait-until
-    (lambda () (let ([s (eval-test:session)]) (and s (not (completion:session-busy? s)))))))
+(define (wait-for-completed)
+  (test-runner:wait-until (lambda () (not (eval-test:session)))))
 
-(test "TAB completes the Scheme name before point from the REPL's names, listing the candidates at once; TAB again completes the sole one"
+(test "TAB completes the Scheme name before point from the REPL's names, a sole candidate at once"
   (test-user:press! "M-:")
   (test-user:type! "(buffers:ins")
   (test-user:press! "TAB")
-  (wait-for-matches)
-  (check-equal? '("buffers:insert!") (eval-test:session-texts))
-  (test-user:press! "TAB")
-  (check-equal? '("(buffers:insert!" #f) (list (eval-test:input) (eval-test:session)))
+  (wait-for-completed)
+  (check-equal? "(buffers:insert!" (eval-test:input))
   (test-user:press! "C-a C-k"))
 
 (eval-test:write-greet!)
@@ -73,8 +70,7 @@
 (test "after a quote, completion starts after the quote"
   (test-user:type! "'greet:te")
   (test-user:press! "TAB")
-  (wait-for-matches)
-  (test-user:press! "TAB")
+  (wait-for-completed)
   (check-equal? "'greet:text" (eval-test:input))
   (check-equal? '() (quit!)))
 

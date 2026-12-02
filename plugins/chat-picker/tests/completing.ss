@@ -47,17 +47,23 @@
   (check-equal? #f (chat-picker-test/picking:session))
   (clear!))
 
-(test "TAB completes / and a name at the prompt's start from the agent's commands, with their descriptions"
+(test "TAB completes / and a name at the prompt's start from the agent's commands, with their descriptions; a sole one is put in"
   (let ([f (chat-picker-test/picking:fake chat)])
     (test-pi:answer! f "get_commands"
-      (lambda (r) '(("commands" . #((("name" . "review") ("description" . "Review the diff\nin detail") ("source" . "extension")))))))
+      (lambda (r) '(("commands" . #((("name" . "review") ("description" . "Review the diff\nin detail") ("source" . "extension"))
+                                    (("name" . "rebase") ("description" . "Rebase the branch") ("source" . "extension")))))))
     (test-pi:say! f (test-pi:event "agent_settled" '("aborted" . #f)))
     (test-runner:wait-until (lambda () (pair? (pi:chat-commands chat)))))
   (test-user:type! "/re")
   (test-user:press! "TAB")
   (chat-picker-test/picking:settled)
-  (check-equal? '(("/review" (shadow . "Review the diff"))) (chat-picker-test/picking:rows))
+  (check-equal? '(("/rebase" (shadow . "Rebase the branch")) ("/review" (shadow . "Review the diff"))) (chat-picker-test/picking:rows))
   (test-user:press! "C-g")
+  (clear!)
+  (test-user:type! "/rev")
+  (test-user:press! "TAB")
+  (test-runner:wait-until (lambda () (not (chat-picker-test/picking:session))))
+  (check-equal? "/review" (chat-picker-test/picking:prompt-text chat))
   (clear!)
   (test-user:type! "/co")
   (test-user:press! "TAB")

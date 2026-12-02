@@ -17,10 +17,15 @@
   (test-user:press! "C-g")
   (chat:set-prompt! s ""))
 
-(test "TAB completes / at the prompt's start from the agent's commands, with their descriptions"
+(test "TAB completes / at the prompt's start from the agent's commands, with their descriptions; a sole one is put in"
   (acp-chat-test:to-prompt! s)
-  (test-user:type! "/re")
+  (test-user:type! "/")
   (test-user:press! "TAB")
   (chat-picker-test/picking:settled)
-  (check-equal? '(("/review" (shadow . "Review the changes"))) (chat-picker-test/picking:rows))
-  (test-user:press! "C-g"))
+  (check (member '("/review" (shadow . "Review the changes")) (chat-picker-test/picking:rows)))
+  (test-user:press! "C-g")
+  (chat:set-prompt! s "")
+  (test-user:type! "/re")
+  (test-user:press! "TAB")
+  (test-runner:wait-until (lambda () (not (chat-picker-test/picking:session))))
+  (check-equal? "/review" (chat-picker-test/picking:prompt-text s)))

@@ -1826,8 +1826,15 @@
 
 (define-record-type %point-state
   (sealed #t)
-  (fields session entry client start end give-way (mutable found-nothing) (mutable end-keymap)
+  (fields session entry client start end give-way (mutable first-answer) (mutable end-keymap)
           (mutable end-region-keymap) (mutable end-selected-keymap) (mutable tabbed)))
+
+;; What a session at point does with its sources' first answer, spent
+;; once: a session that gives way passes on what is left of it, so a key
+;; typed after the answer never completes or says No match.
+(define-record-type %first-answer
+  (sealed #t)
+  (fields found-nothing found-matches))
 
 ;; A session at point with no matches shows nothing, so it holds no key;
 ;; this keymap carries only its end, so C-g still ends it.
@@ -1855,15 +1862,22 @@
 
 (define (%found-nothing? s) (and (%settled? s) (fx= (match-list-count (session-record-matches s)) 0)))
 
-;; Only the first answer of the sources is reported, as Emacs says "No
-;; match" once for the command, not for each key typed after it.
-(define (%report-first-answer! p)
-  (let ([found-nothing (%point-state-found-nothing p)] [s (%point-state-session p)])
-    (when (and found-nothing (%settled? s))
-      (%point-state-found-nothing-set! p #f)
-      (when (%found-nothing? s) (found-nothing)))))
+;; Only the first answer of the sources is acted on, as Emacs says "No
+;; match" once for the command, not for each key typed after it. It may
+;; come after the command, from a job or a stream, so the matches are
+;; acted on in the session's view and for its client, as the command
+;; would have.
+(define (%act-on-first-answer! p)
+  (let ([first-answer (%point-state-first-answer p)] [s (%point-state-session p)])
+    (when (and first-answer (%settled? s))
+      (%point-state-first-answer-set! p #f)
+      (if (%found-nothing? s)
+          ((%first-answer-found-nothing first-answer))
+          (parameterize ([web:current-client (%point-state-client p)])
+            (views:call-with-view (session-record-view s)
+              (lambda () ((%first-answer-found-matches first-answer) s))))))))
 
-(define (%start-from-entries view client entries minimum found-nothing)
+(define (%start-from-entries view client entries minimum first-answer)
   (let-values ([(r entry rest) (%find-region entries)])
     (and r
          (let ([point (views:point view)])
@@ -1883,20 +1897,26 @@
                            (lambda (s m) (end-session! s))
                            (point-preselect))]
                       [give-way (and (not (%region-exclusive? r))
-                                     (lambda (found-nothing)
-                                       (unless (%start-from-entries view client rest minimum found-nothing)
-                                         (found-nothing))))])
+                                     (lambda (first-answer)
+                                       (unless (%start-from-entries view client rest minimum first-answer)
+                                         (when first-answer ((%first-answer-found-nothing first-answer))))))])
                  (if (and give-way (%found-nothing? s))
-                     (begin (end-session! s) (give-way found-nothing))
-                     (let ([p (make-%point-state s entry client start end give-way found-nothing #f #f #f #f)])
+                     (begin (end-session! s) (give-way first-answer))
+                     (let ([p (make-%point-state s entry client start end give-way first-answer #f #f #f #f)])
                        (set! %points (cons p %points))
                        (%point-state-end-keymap-set! p
                          (keys:push-keymap! client %held-keymap (lambda (found command) #t)
                                             (lambda () (end-session! s))))
                        (%sync-keymaps! s)
-                       (%report-first-answer! p)
+                       (%act-on-first-answer! p)
                        (when (session-record-ended? s) (%point-ended s))))
                  #t)))))))
+
+(define (%start-at-point minimum first-answer)
+  (let ([view (views:current)] [client (web:current-client)])
+    (and view client (%start-from-entries view client (hooks:entries find-region) minimum first-answer))))
+
+(define (%leave-matches s) (void))
 
 (define start-at-point
   (case-lambda
@@ -1907,32 +1927,32 @@
        (assertion-violation 'completion:start-at-point "not a count" minimum))
      (unless (procedure? found-nothing)
        (assertion-violation 'completion:start-at-point "not a procedure" found-nothing))
-     (let ([view (views:current)] [client (web:current-client)])
-       (and view client (%start-from-entries view client (hooks:entries find-region) minimum found-nothing)))]))
+     (%start-at-point minimum (make-%first-answer found-nothing %leave-matches))]))
 
-(define start-from-entry
+(define complete-from-entry
   (case-lambda
-    [(entry) (start-from-entry entry void)]
+    [(entry) (complete-from-entry entry void)]
     [(entry found-nothing)
-     (check-main-thread 'completion:start-from-entry)
+     (check-main-thread 'completion:complete-from-entry)
      (unless (procedure? entry)
-       (assertion-violation 'completion:start-from-entry "not a procedure" entry))
+       (assertion-violation 'completion:complete-from-entry "not a procedure" entry))
      (unless (procedure? found-nothing)
-       (assertion-violation 'completion:start-from-entry "not a procedure" found-nothing))
+       (assertion-violation 'completion:complete-from-entry "not a procedure" found-nothing))
      (let ([view (views:current)] [client (web:current-client)])
-       (and view client (%start-from-entries view client (list entry) 0 found-nothing)))]))
+       (and view client
+            (%start-from-entries view client (list entry) 0 (make-%first-answer found-nothing %complete-first-answer!))))]))
 
 (define (%after-update s)
   (let ([p (%point-of s)])
     (when (and p (not (session-record-ended? s)))
       (if (and (%point-state-give-way p) (%found-nothing? s))
           (let ([view (session-record-view s)] [client (%point-state-client p)]
-                [found-nothing (or (%point-state-found-nothing p) void)])
+                [first-answer (%point-state-first-answer p)])
             (end-session! s)
             (when (and (views:find (views:id view)) (views:buffer view))
               (parameterize ([web:current-client client])
-                (views:call-with-view view (lambda () ((%point-state-give-way p) found-nothing))))))
-          (%report-first-answer! p)))))
+                (views:call-with-view view (lambda () ((%point-state-give-way p) first-answer))))))
+          (%act-on-first-answer! p)))))
 
 (define (%sync-keymap! p wanted? keymap pushed set-pushed!)
   (cond
@@ -2029,9 +2049,32 @@
   (let ([p (%point-of s)])
     (when p (%point-state-tabbed-set! p #f))))
 
+(define (%put-in-common-start! s)
+  (let ([matches (session-record-matches s)])
+    (if (and matches (fx= (match-list-count matches) 1))
+        (let ([m (match-list-ref matches 0)])
+          (%replace! s (query-start s m) (match-text s m)))
+        (let-values ([(start end) ((session-record-bounds s))])
+          (let ([common (common-input-start s (input-of s))])
+            (when common (%replace! s start common)))))))
+
+;; Corfu's completion in a region: a command asks for it, its automatic
+;; start does not.
+(define (%complete-first-answer! s)
+  (cond
+    [(sole-match? s)
+     (let-values ([(start end) ((session-record-bounds s))])
+       (views:set-point! (session-record-view s) end))
+     (ask:message "Sole match")
+     (%end-sole! s)]
+    [else
+     (%put-in-common-start! s)
+     (rematch! s #f)
+     (when (sole-match? s) (%end-sole! s))]))
+
 (commands:define-command (complete-at-point)
-  "Completes the text at point from the sources of completion:find-region, saying No match when they find nothing, and returns whether one gave a region."
-  (start-at-point 0 %no-match))
+  "Completes the text at point from the sources of completion:find-region and returns whether one gave a region. When the sources first answer, it puts in the longest common start of their matches, and with one match left ends there; with none it says No match."
+  (%start-at-point 0 (make-%first-answer %no-match %complete-first-answer!)))
 
 (define (%current who)
   (or (current-session) (assertion-violation who "no completion session in the selected view")))
@@ -2073,9 +2116,7 @@
          [tabbed (and m p (make-%tabbed (views:buffer (session-record-view s)) (match-text s m) (%exit-of s m)))])
     (if m
         (%replace! s (query-start s m) (match-text s m))
-        (let-values ([(start end) ((session-record-bounds s))])
-          (let ([common (common-input-start s (input-of s))])
-            (when common (%replace! s start common)))))
+        (%put-in-common-start! s))
     (rematch! s #f)
     (cond
       [(and p (sole-match? s)) (%end-sole! s)]

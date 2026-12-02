@@ -92,6 +92,111 @@
       (test-user:press! "C-M-i")
       (check-equal? '("alpha" "alphabet") (texts)))))
 
+(test "C-M-i on a word with one match puts it in, ends the session and calls its exit with finished"
+  (set! exits '())
+  (with-region greek-region
+    (lambda ()
+      (test-user:show! "x uni|")
+      (test-user:press! "C-M-i")
+      (check-equal? "x unique|" (test-user:text))
+      (check-equal? #f (session))
+      (check-equal? '((greek "unique" finished "x unique|")) exits))))
+
+(test "C-M-i on a word that already is the one match says Sole match, ends the session and calls its exit with finished"
+  (set! exits '())
+  (with-region greek-region
+    (lambda ()
+      (test-user:show! "unique|")
+      (test-user:press! "C-M-i")
+      (check-equal? '("unique|" #f "Sole match") (list (test-user:text) (session) (echo-area:current-message)))
+      (check-equal? '((greek "unique" finished "unique|")) exits))))
+
+(define (whole-word-region)
+  (let* ([v (views:current)] [buffer (views:buffer v)] [p (views:point v)]
+         [s (editing:forward-word-position buffer p -1)] [e (editing:forward-word-position buffer s 1)])
+    (and (< s p) (completion:region s e (list greek)))))
+
+(test "C-M-i with point inside a word that already is the one match moves point to the word's end, as it says Sole match"
+  (set! exits '())
+  (with-region whole-word-region
+    (lambda ()
+      (test-user:show! "uni|que")
+      (test-user:press! "C-M-i")
+      (check-equal? '("unique|" #f "Sole match") (list (test-user:text) (session) (echo-area:current-message)))
+      (check-equal? '((greek "unique" finished "unique|")) exits))))
+
+(test "C-M-i puts in the longest common start of the matches, and the session goes on over them with none selected"
+  (with-region greek-region
+    (lambda ()
+      (test-user:show! "alph|")
+      (test-user:press! "C-M-i")
+      (check-equal? "alpha|" (test-user:text))
+      (check-equal? '("alpha" "alphabet") (texts))
+      (check-equal? #f (completion:selected (session))))))
+
+(test "start-at-point, as completion-popup starts by itself, puts in no common start and completes no sole match"
+  (set! exits '())
+  (with-region greek-region
+    (lambda ()
+      (test-user:show! "alph|")
+      (check-equal? #t (start-at-point 0))
+      (check-equal? '("alph|" ("alpha" "alphabet")) (list (test-user:text) (texts)))
+      (test-user:press! "C-g")
+      (test-user:show! "uni|")
+      (check-equal? #t (start-at-point 0))
+      (check-equal? '("uni|" ("unique")) (list (test-user:text) (texts)))
+      (check-equal? '() exits))))
+
+(test "complete-from-entry completes as C-M-i does: one match is put in and its exit called with finished"
+  (set! exits '())
+  (test-user:show! "uni|")
+  (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry greek-region)))))
+  (check-equal? '("unique|" #f) (list (test-user:text) (session)))
+  (check-equal? '((greek "unique" finished "unique|")) exits))
+
+(test "when the sources first answer after the key, their one match is put in then"
+  (set! exits '())
+  (let* ([emit #f]
+         [later (lambda ()
+                  (let ([s (word-start)])
+                    (and s (completion:region s (views:point (views:current))
+                             (list (completion:source (stream (lambda (e) (set! emit e) (lambda (prefix) (void))))
+                                     (exit (exit-noting 'later))))))))])
+    (with-region later
+      (lambda ()
+        (test-user:show! "ze|")
+        (test-user:press! "C-M-i")
+        (check-equal? "ze|" (test-user:text))
+        (emit (vector "zebra"))
+        (emit 'done)
+        (test-runner:wait-until (lambda () (not (session))))
+        (check-equal? "zebra|" (test-user:text))
+        (check-equal? '((later "zebra" finished "zebra|")) exits)))))
+
+(define (fruit-fallback)
+  (let ([s (word-start)])
+    (and s (completion:fallback-region s (views:point (views:current))
+             (list (completion:source (candidates (vector "apple" "avocado"))))))))
+
+(define (aqua-region)
+  (let ([s (word-start)])
+    (and s (completion:region s (views:point (views:current))
+             (list (completion:source (candidates (vector "aqua")) (exit (exit-noting 'aqua))))))))
+
+(test "after C-M-i has answered, typing that makes a fallback region give way to a region of one match completes nothing"
+  (set! exits '())
+  (hooks:add! completion:find-region fruit-fallback -2)
+  (hooks:add! completion:find-region aqua-region -1)
+  (test-user:show! "a|")
+  (test-user:press! "C-M-i")
+  (check-equal? '("apple" "avocado") (texts))
+  (test-user:type! "q")
+  (check-equal? '("aq|" ()) (list (test-user:text) exits))
+  (check-equal? '("aqua") (texts))
+  (test-user:press! "C-g")
+  (hooks:remove! completion:find-region fruit-fallback)
+  (hooks:remove! completion:find-region aqua-region))
+
 (test "in the popup the first move selects the first row, since nothing was selected"
   (with-region greek-region
     (lambda ()
@@ -134,13 +239,14 @@
 (test "typing goes on in the session, SPC ends it, and so does moving point out of the region"
   (with-region greek-region
     (lambda ()
-      (test-user:show! "al|")
+      (test-user:show! "alp|")
       (test-user:press! "C-M-i")
-      (test-user:type! "pi")
+      (test-user:type! "i")
       (check-equal? '("alpine") (texts))
       (test-user:press! "C-a")
       (check-equal? #f (session))
-      (test-user:press! "C-e C-M-i")
+      (test-user:show! "alp|")
+      (test-user:press! "C-M-i")
       (check (session))
       (test-user:type! " ")
       (check-equal? #f (session)))))
@@ -188,7 +294,7 @@
     (with-region two-region
       (lambda ()
         (test-user:show! "lib/ma|")
-        (test-user:press! "C-M-i")
+        (check-equal? #t (start-at-point 0))
         (check-equal? '("mainly" "main.sls" "lib/maint") (texts))
         (check-equal? #f (completion:selected (session)))
         (test-user:press! "TAB")
@@ -209,7 +315,8 @@
   (with-region tabbed-region
     (lambda ()
       (test-user:show! "x/appl|")
-      (test-user:press! "C-M-i M-n TAB")
+      (check-equal? #t (start-at-point 0))
+      (test-user:press! "M-n TAB")
       (check-equal? "x/apple|" (test-user:text))
       (check-equal? '() exits)
       (check-equal? '("apple" "applet") (texts))
@@ -222,7 +329,8 @@
   (with-region tabbed-region
     (lambda ()
       (test-user:show! "x/appl|")
-      (test-user:press! "C-M-i M-n TAB")
+      (check-equal? #t (start-at-point 0))
+      (test-user:press! "M-n TAB")
       (test-user:type! "x")
       (test-user:press! "C-g")
       (check-equal? #f (session))
@@ -321,25 +429,25 @@
     (check-equal? #f (echo-area:current-message))
     (hooks:remove! completion:find-region empty-stream)))
 
-(test "start-from-entry uses one entry, ignoring the hook, and calls its procedure when a fallback region finds nothing"
+(test "complete-from-entry uses one entry, ignoring the hook, and calls its procedure when a fallback region finds nothing"
   (hooks:add! completion:find-region zeds)
   (test-user:show! "al|")
-  (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:start-from-entry zeds)))))
+  (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry zeds)))))
   (check-equal? '() (texts))
   (test-user:press! "C-g")
-  (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:start-from-entry greek-fallback)))))
+  (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry greek-fallback)))))
   (check-equal? '("alpha" "almond") (texts))
   (test-user:press! "C-g")
   (test-user:show! "q|")
   (let ([said 0])
-    (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:start-from-entry greek-fallback (lambda () (set! said (+ said 1))))))))
+    (check-equal? #t (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry greek-fallback (lambda () (set! said (+ said 1))))))))
     (check-equal? (list #f 1) (list (session) said)))
   (test-user:show! "q |")
-  (check-equal? #f (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:start-from-entry greek-fallback)))))
+  (check-equal? #f (minibuffer-test/reading:result (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry greek-fallback)))))
   (hooks:remove! completion:find-region zeds))
 
 (test "the procedures that start sessions at point check their arguments"
-  (check-raises (raised? 'completion:start-from-entry "not a procedure") (completion:start-from-entry 'greek))
+  (check-raises (raised? 'completion:complete-from-entry "not a procedure") (completion:complete-from-entry 'greek))
   (check-raises (raised? 'completion:start-at-point "not a procedure") (completion:start-at-point 0 "No match"))
   (check-raises (raised? 'completion:fallback-region "not a start and an end") (completion:fallback-region 3 1 '())))
 

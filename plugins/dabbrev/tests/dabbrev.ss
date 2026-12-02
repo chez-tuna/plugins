@@ -61,6 +61,10 @@
            (test-runner:wait-until (lambda () (or (not (eq? s (session))) (not (completion:session-busy? s)))))
            (and (eq? s (session)) (texts s))))))
 
+(define (sole-completed)
+  (test-runner:wait-until (lambda () (not (session))))
+  (word-before-point))
+
 (define (with-setting option value thunk)
   (options:set! option value)
   (thunk)
@@ -208,7 +212,7 @@
   (test-runner:wait-until (lambda () (pair? said)))
   (check-equal? '("No dynamic expansion for ‘qq’ found") (take-said!)))
 
-(test "a prefix of 16, as C-u C-u gives, reads every buffer not ignored"
+(test "a prefix of 16, as C-u C-u gives, reads every buffer not ignored, whose sole expansion is put in"
   (with-setting dabbrev:check-other-buffers #f
     (lambda ()
       (show! (buffers:make "asking far" "x\n"))
@@ -220,8 +224,7 @@
       (test-runner:wait-until (lambda () (pair? said)))
       (check-equal? '("No dynamic expansion for ‘alf’ found") (take-said!))
       (test-user:press! "C-g C-u 1 6 C-M-/")
-      (check-equal? '("alfalfa") (settled-texts))
-      (test-user:press! "C-g"))))
+      (check-equal? "alfalfa" (sole-completed)))))
 
 (define (zeds)
   (let* ([v (views:current)] [p (views:point v)])
@@ -236,8 +239,8 @@
         (hooks:add! completion:find-region zeds -1)
         (test-user:type! "alm")
         (test-user:press! "C-M-i")
-        (check-equal? '("almond") (settled-texts))
-        (test-user:press! "C-g SPC")
+        (check-equal? "almond" (sole-completed))
+        (test-user:press! "SPC")
         (test-user:type! "ze")
         (test-user:press! "C-M-i")
         (test-runner:wait-until (lambda () (let ([s (session)]) (and s (pair? (texts s))))))
@@ -248,8 +251,7 @@
             (test-user:press! "SPC")
             (test-user:type! "alpi")
             (test-user:press! "C-M-i")
-            (check-equal? '("alpine") (settled-texts))
-            (test-user:press! "C-g")))
+            (check-equal? "alpine" (sole-completed))))
         (hooks:remove! completion:find-region zeds)
         (hooks:remove! completion:find-region dabbrev:word-region)))))
 
