@@ -17,6 +17,9 @@
 (options:define-option view-title #f (lambda (v) (or (not v) (string? v)))
   "A view's title, read in the view, for the parts whose atom has no title; #f for its buffer's name.")
 
+(tables:define-table below-screen
+  "Maps a name to a procedure of a client that returns what to draw below that client's screen, (haml) or #f; entries are drawn in the order their names were first set.")
+
 (module %internals
   (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-region
    open-layout! opened-popups current-index index-atom index-of-id atom-of part-of
@@ -2714,15 +2717,28 @@
 
 (define %mode-press (make-thread-parameter #f))
 
+(define (%press-key client key)
+  (cond
+    [(mode-key? part-mode-keymap client key)
+     (parameterize ([%mode-press #t])
+       (views:call-with-view screen-view (lambda () (keys:press! client key))))]
+    [else
+     (when (in-part-mode?) (leave-part-mode!))
+     (views:call-with-view (selected-view) (lambda () (keys:press! client key)))]))
+
+(define (press-key! client key)
+  (check-main-thread 'layout:press-key!)
+  (unless (web:client? client)
+    (assertion-violation 'layout:press-key! "not a client" client))
+  (unless (and (string? key) (fx= 1 (length (keys:sequence-keys key))))
+    (assertion-violation 'layout:press-key! "not one key" key))
+  (%press-key client key))
+
+;; A key item with a name comes from an element the page drew, which
+;; the pointer pressed.
 (define (%handle-key client item)
-  (let ([key (keys:item-key item)])
-    (cond
-      [(mode-key? part-mode-keymap client key)
-       (parameterize ([%mode-press #t])
-         (views:call-with-view screen-view (lambda () (keys:press! client key))))]
-      [else
-       (when (in-part-mode?) (leave-part-mode!))
-       (views:call-with-view (selected-view) (lambda () (keys:press! client key)))])))
+  (parameterize ([keys:input-device (if (assoc "name" item) 'mouse 'keyboard)])
+    (%press-key client (keys:item-key item))))
 
 ;; Clicks reach keys without the layout's key handler.
 (define (%leave-on-other-input command)
@@ -2764,10 +2780,35 @@
              (unless (hashtable-ref %failing client #f)
                (report c)
                (hashtable-set! %failing client #t))
-             (web:send-screen! client (haml (:pre.layout-error (%condition-text c))) title)])
+             (web:send-screen! client (%page client (haml (:pre.layout-error (%condition-text c)))) title)])
     (let ([html (screen client)])
       (hashtable-delete! %failing client)
-      (web:send-screen! client html title))))
+      (web:send-screen! client (%page client html) title))))
+
+;; The column is drawn with no entry below too, so an entry that comes or
+;; goes morphs only itself.
+(define (%page client screen-html)
+  (haml (:div.layout-page
+          (:div.layout-page-screen screen-html)
+          (filter values (map (lambda (e) (%below-screen-html client (car e) (cdr e))) (tables:entries below-screen))))))
+
+;; An entry that raises is reported once, until it draws again, rather
+;; than at every draw.
+(define %below-failing '())
+
+(define (%below-screen-html client name draw)
+  (guard (c [(not (or (cancelled? c) (%warning-only? c)))
+             (unless (memq name %below-failing)
+               (set! %below-failing (cons name %below-failing))
+               (report c))
+             #f])
+    (unless (procedure? draw)
+      (assertion-violation 'layout:below-screen "not a procedure" draw))
+    (let ([html (call-as-owner (tables:owner below-screen name) (lambda () (draw client)))])
+      (unless (or (not html) (html? html))
+        (assertion-violation 'layout:below-screen "returned what is not HTML or #f" html))
+      (set! %below-failing (remq name %below-failing))
+      html)))
 
 (define %title-failing #f)
 

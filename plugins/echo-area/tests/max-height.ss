@@ -13,7 +13,7 @@
   (check-equal? 0.25 (echo-area:max-height))
   (echo-area:message! "Hello")
   (test-user:settle)
-  (check-equal? "--echo-area-max-height:calc(0.25 * 100dvh)" (style)))
+  (check-equal? "--echo-area-max-height:calc(0.25 * 100cqb)" (style)))
 
 (test "an exact count is lines; an inexact fraction of 1.0 is the whole page"
   (options:set! echo-area:max-height 3)
@@ -21,7 +21,7 @@
   (check-equal? "--echo-area-max-height:3lh" (style))
   (options:set! echo-area:max-height 1.0)
   (test-user:settle)
-  (check-equal? "--echo-area-max-height:calc(1.0 * 100dvh)" (style)))
+  (check-equal? "--echo-area-max-height:calc(1.0 * 100cqb)" (style)))
 
 (test "a client's keys in progress carry it too"
   (options:set! echo-area:max-height 2 echo-area:echo-keystrokes 0.05)

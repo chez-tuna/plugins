@@ -57,7 +57,7 @@
 (define (%max-height-style)
   (let ([v (max-height)])
     (string-append "--echo-area-max-height:"
-      (if (fixnum? v) (string-append (number->string v) "lh") (string-append "calc(" (number->string v) " * 100dvh)")))))
+      (if (fixnum? v) (string-append (number->string v) "lh") (string-append "calc(" (number->string v) " * 100cqb)")))))
 
 (buffers:define-kind area (consent %refuse-edits) (keymap keymap) (draw %draw-area))
 

@@ -57,6 +57,8 @@
 (use-plugin help)
 (use-plugin which-key)
 (use-plugin exit-errors)
+(use-plugin keyboard)
+(use-plugin keyboard-us)
 
 (use-plugin prog)
 (use-plugin syntax)

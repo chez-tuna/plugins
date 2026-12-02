@@ -266,6 +266,73 @@
     (%press! 'test-browser:double-click! page at 2)
     (%release! 'test-browser:double-click! page 2)))
 
+(define (emulate-touch! page)
+  (%client-of 'test-browser:emulate-touch! page)
+  (%send! 'test-browser:emulate-touch! page
+          (lambda ()
+            (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled"
+              (list (cons "enabled" #t) (cons "maxTouchPoints" 5))))
+          (%touch-action? "device")
+          "the device"))
+
+;; Chromium compares each touch event's points with the last one's, so
+;; every finger still down is named in each.
+(define %touches (make-weak-eq-hashtable))
+
+(define (%touch-points fingers)
+  (list->vector
+    (map (lambda (f)
+           (list (cons "x" (inexact (point-x (cdr f)))) (cons "y" (inexact (point-y (cdr f)))) (cons "id" (car f))))
+         fingers)))
+
+(define (%touch! who page type fingers sent?)
+  (%send! who page
+          (lambda () (cdp-call (page-session page) "Input.dispatchTouchEvent"
+                       (list (cons "type" type) (cons "touchPoints" (%touch-points fingers)))))
+          sent? "the touch"))
+
+(define (%check-finger who finger)
+  (unless (and (fixnum? finger) (fx>= finger 0))
+    (assertion-violation who "not a finger's number" finger)))
+
+(define (%touch-action? . actions)
+  (lambda (item) (let ([action (assoc "action" item)]) (and action (member (cdr action) actions) #t))))
+
+(define (touch-down! page finger at)
+  (%client-of 'test-browser:touch-down! page)
+  (%check-finger 'test-browser:touch-down! finger)
+  (unless (point? at) (assertion-violation 'test-browser:touch-down! "not a point" at))
+  (let ([fingers (hashtable-ref %touches page '())])
+    (when (assv finger fingers) (assertion-violation 'test-browser:touch-down! "the finger is already down" finger))
+    (let ([fingers (append fingers (list (cons finger at)))])
+      (hashtable-set! %touches page fingers)
+      (%touch! 'test-browser:touch-down! page "touchStart" fingers (%touch-action? "down")))))
+
+(define (%down-finger who page finger)
+  (%client-of who page)
+  (let ([fingers (hashtable-ref %touches page '())])
+    (unless (assv finger fingers) (assertion-violation who "the finger is not down" finger))
+    fingers))
+
+(define (touch-move! page finger at)
+  (let ([fingers (%down-finger 'test-browser:touch-move! page finger)])
+    (unless (point? at) (assertion-violation 'test-browser:touch-move! "not a point" at))
+    (let ([fingers (map (lambda (f) (if (eqv? (car f) finger) (cons finger at) f)) fingers)])
+      (hashtable-set! %touches page fingers)
+      (%touch! 'test-browser:touch-move! page "touchMove" fingers (%touch-action? "move")))))
+
+;; Chromium's touch end names the fingers it lifts, not those still down.
+(define (touch-up! page finger)
+  (let* ([fingers (%down-finger 'test-browser:touch-up! page finger)] [lifted (assv finger fingers)])
+    (hashtable-set! %touches page (remq lifted fingers))
+    (%touch! 'test-browser:touch-up! page "touchEnd" (list lifted) (%touch-action? "up" "click" "drag"))))
+
+(define (tap! page element)
+  (%check-element 'test-browser:tap! page element)
+  (let ([at (%centre element)] [finger (fx+ 1 (fold-left (lambda (n f) (fxmax n (car f))) 0 (hashtable-ref %touches page '())))])
+    (touch-down! page finger at)
+    (touch-up! page finger)))
+
 (define (close! page)
   (%client-of 'test-browser:close! page)
   (hashtable-delete! %clients page)

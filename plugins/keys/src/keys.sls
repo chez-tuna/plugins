@@ -21,7 +21,7 @@
 (module %internals
   (check-main-thread check-sequence check-keymap quit-keys? prefix-argument?
    remember-name! bound-name
-   sessions session-of session-pending session-pending-set! session-prefix session-prefix-set!
+   sessions session-of session-pending session-pending-set! session-prefix session-prefix-set! session-device session-device-set!
    session-temporaries session-running session-running-set! session-reading
    read-next end-read! waiting-read-sequence? reading-keys reading-prompt-of quit-reads! quit-client-reads!
    temporary-prompt-of prompt?
@@ -256,7 +256,7 @@
   (define-record-type session
     (sealed #t)
     (fields (mutable pending) (mutable prefix) (mutable temporaries) (mutable running) (mutable reading)
-            (mutable wrappers)))
+            (mutable wrappers) (mutable device)))
 
   ;; A sequence is looked up in the keymaps of its first key, so the
   ;; position of a mouse key that starts one is kept with it.
@@ -272,7 +272,7 @@
 
   (define (session-of frame)
     (or (eq-hashtable-ref sessions frame #f)
-        (let ([s (make-session #f #f '() '() #f '())])
+        (let ([s (make-session #f #f '() '() #f '() #f)])
           (eq-hashtable-set! sessions frame s)
           s)))
 
@@ -844,6 +844,16 @@
 (options:define-option quit-keys '("C-g" "ESC") quit-keys?
   "The keys that quit as they arrive, stopping the running command before the keys queued ahead of them run.")
 
+(options:define-option on-screen-keyboard 'editable (lambda (v) (or (memq v '(editable always)) (procedure? v)))
+  "Whether a tap that moves point shows a touch device's on-screen keyboard, read in the view tapped: editable, when the text at point takes typing; always; or a procedure of the view that says.")
+
+(define input-device
+  (make-thread-parameter #f
+    (lambda (v)
+      (unless (or (not v) (symbol? v))
+        (assertion-violation 'keys:input-device "not a symbol or #f" v))
+      v)))
+
 (options:define-option secret? #f boolean?
   "Whether keys typed while a view of this buffer is selected are secret, set locally in a buffer that reads a password; a plugin that records keys or what they type, as lossage and undo do, records none of it.")
 
@@ -963,6 +973,7 @@
                [name (if event-given? (car key) key)]
                [s (session-of client)]
                [r (session-reading s)])
+          (session-device-set! s (or (input-device) (and event-given? 'mouse)))
           (cond
             ;; A read wants the click or drag that ends a press, as a ui button
             ;; binds the press only to keep it from the keymaps below.
@@ -1046,6 +1057,13 @@
   (check-main-thread 'keys:pending)
   (let ([s (eq-hashtable-ref sessions client #f)])
     (and s (session-pending s) (pending-typed (session-pending s)))))
+
+(define (last-input-device client)
+  (check-main-thread 'keys:last-input-device)
+  (unless (web:client? client)
+    (assertion-violation 'keys:last-input-device "not a client" client))
+  (let ([s (eq-hashtable-ref sessions client #f)])
+    (and s (session-device s))))
 
 (define (command-keys) (current-keys))
 

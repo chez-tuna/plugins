@@ -1762,6 +1762,9 @@
 
 (define (%tail) (options:set-local! views:tail #t))
 
+;; The buffer is read-only, yet every key typed goes to its program.
+(define (%show-on-screen-keyboard) (options:set-local! keys:on-screen-keyboard 'always))
+
 (modes:define-major-mode mode
   (lighter "Terminal")
   (keymap keymap)
@@ -1769,6 +1772,7 @@
   (plugin-only #t))
 
 (hooks:add! mode-hook %tail)
+(hooks:add! mode-hook %show-on-screen-keyboard)
 
 (tables:set! views:span-properties 'terminal-cells %cells-attributes)
 (tables:set! views:span-properties 'terminal-link %link-attributes)

@@ -70,8 +70,9 @@
     container-type: normal;
   }
 
-  /* No transform, filter or containment may sit on a popup's ancestors,
-     or it would be placed in them instead of the screen. */
+  /* No transform, filter or containment may sit on a popup's ancestors
+     below the screen's box, layout's .layout-page-screen, or it would be
+     placed in them instead of the screen. */
   .float-child.anchored {
     position: fixed;
     inset: auto;

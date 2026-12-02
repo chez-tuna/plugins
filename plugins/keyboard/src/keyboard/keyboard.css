@@ -1,0 +1,192 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* Raised, so a key's preview shows over the screen above it. A touch
+     here never scrolls, zooms, opens a callout or flashes. */
+  .keyboard {
+    position: relative;
+    z-index: 1;
+    padding-inline: var(--tuna-space-1);
+    padding-block-end: env(safe-area-inset-bottom, 0);
+    background-color: var(--keyboard-background, var(--tuna-chrome));
+    color: var(--keyboard-key-text, var(--tuna-text));
+    font-family: var(--tuna-font-ui);
+    cursor: default;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .keyboard-keys {
+    display: flex;
+    flex-direction: column;
+    padding-block: var(--tuna-space-1);
+  }
+
+  .keyboard:not([data-shown]) > .keyboard-keys {
+    display: none;
+    translate: 0 100%;
+  }
+
+  .keyboard[data-shown] > .keyboard-handle {
+    display: none;
+  }
+
+  .keyboard-layer {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Rows follow the page's height as well as their token, so a phone
+     held sideways keeps half its page for the screen. */
+  .keyboard-row {
+    display: flex;
+    block-size: min(var(--keyboard-extra-row-size, 2.75rem), 8cqb);
+  }
+
+  .keyboard-layer > .keyboard-row {
+    block-size: min(var(--keyboard-row-size, 3.5rem), 10cqb);
+  }
+
+  .keyboard-key,
+  .keyboard-gap {
+    flex: var(--keyboard-key-width, 1) 1 0;
+    min-inline-size: 0;
+  }
+
+  /* The button is the whole cell, gap included, so a touch between two
+     keys goes to the nearer; the cap is drawn inset within it. */
+  .keyboard-key {
+    position: relative;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background-color: transparent;
+    color: inherit;
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-5);
+  }
+
+  .keyboard-key::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--keyboard-gap, var(--tuna-space-2)) / 2);
+    border-radius: var(--keyboard-key-radius, var(--tuna-control-radius));
+    background-color: var(--keyboard-key-background, var(--tuna-surface));
+  }
+
+  .keyboard-label {
+    position: relative;
+    overflow: hidden;
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
+
+  .keyboard-function-key {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-2);
+  }
+
+  .keyboard-function-key::before {
+    background-color: var(--keyboard-function-key-background, var(--tuna-control));
+  }
+
+  .keyboard-key:is([data-keyboard-modifier="latched"], [data-keyboard-modifier="held"]) {
+    color: var(--keyboard-modifier-latched-text, var(--tuna-on-selected));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .keyboard-key:is([data-keyboard-modifier="latched"], [data-keyboard-modifier="held"])::before {
+    background-color: var(--keyboard-modifier-latched-background, var(--tuna-selected));
+  }
+
+  .keyboard-key[data-keyboard-modifier="locked"] {
+    color: var(--keyboard-modifier-locked-text, var(--tuna-on-accent));
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .keyboard-key[data-keyboard-modifier="locked"]::before {
+    background-color: var(--keyboard-modifier-locked-background, var(--tuna-accent));
+  }
+
+  .keyboard-key[data-pressed]::before {
+    background-image: linear-gradient(var(--tuna-pressed), var(--tuna-pressed));
+  }
+
+  /* The finger hides the key it presses, so its label shows above it. */
+  .keyboard-key[data-pressed][data-keyboard-label]::after {
+    content: attr(data-keyboard-label);
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: 100%;
+    display: grid;
+    place-items: center;
+    border-radius: var(--keyboard-key-radius, var(--tuna-control-radius));
+    background-color: var(--keyboard-preview-background, var(--tuna-surface-raised));
+    box-shadow: var(--tuna-shadow-raised);
+    font-size: var(--tuna-font-size-7);
+    pointer-events: none;
+  }
+
+  .keyboard-handle {
+    display: block;
+    inline-size: 100%;
+    block-size: var(--keyboard-handle-size, 1.5rem);
+    margin: 0;
+    padding: 0;
+    border: none;
+    background-color: transparent;
+  }
+
+  .keyboard-handle::before {
+    content: "";
+    display: block;
+    inline-size: 3rem;
+    block-size: var(--tuna-space-1);
+    margin-inline: auto;
+    border-radius: var(--tuna-radius-full);
+    background-color: var(--tuna-text-faint);
+  }
+
+  /* Below this height the rows outside the layout go, so the letters
+     keep their room. */
+  @container layout-page (block-size < 22rem) {
+    .keyboard-keys > .keyboard-row {
+      display: none;
+    }
+  }
+}
+
+@layer preferences {
+  @media (prefers-reduced-motion: no-preference) {
+    .keyboard-keys {
+      transition: translate var(--tuna-duration-3) var(--tuna-ease),
+                  display var(--tuna-duration-3) allow-discrete;
+    }
+
+    @starting-style {
+      .keyboard[data-shown] > .keyboard-keys {
+        translate: 0 100%;
+      }
+    }
+  }
+
+  /* Forced colours drop the caps' backgrounds, which are all that mark
+     a key and a modifier's state. */
+  @media (forced-colors: active) {
+    .keyboard-key::before {
+      border: 1px solid ButtonBorder;
+    }
+
+    .keyboard-key[data-keyboard-modifier]::before {
+      outline: 2px solid Highlight;
+    }
+
+    .keyboard-key[data-pressed]::before {
+      border-color: Highlight;
+    }
+  }
+}

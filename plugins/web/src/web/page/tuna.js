@@ -12,12 +12,16 @@ function client() {
 }
 
 function post(url, body, delay = 250) {
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
-    .catch(() => setTimeout(() => post(url, body, Math.min(delay * 2, 5000)), delay));
+  return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
+    .then(() => undefined, () => new Promise((resolve) => {
+      setTimeout(() => resolve(post(url, body, Math.min(delay * 2, 5000))), delay);
+    }));
 }
 
+// Settles once Tuna has received the item, so a page can keep one item
+// of a kind in flight.
 export function send(item) {
-  post("/input", JSON.stringify({ ...item, client: client(), seq: ++seq }));
+  return post("/input", JSON.stringify({ ...item, client: client(), seq: ++seq }));
 }
 
 // Unlike an item, an upload is not sent again: a stream's data, such as
