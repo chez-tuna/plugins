@@ -1738,3 +1738,261 @@
                              (query repository (list "ls-tree" "-r" "-z" "--name-only" revision)))
                          0)))
 
+
+;; A step of a todo list, as git-rebase.el reads one. A line that is no
+;; step, such as git's help, keeps its text; a step made by code has
+;; none and is written in git's own form, "pick HASH # SUBJECT".
+(define-record-type (%todo-line %make-todo-line todo-line?)
+  (sealed #t)
+  (fields action options target trailer comment? text))
+
+(define (%check-todo-parts who action options target trailer)
+  (unless (string? action) (assertion-violation who "not a string" action))
+  (for-each (lambda (v) (unless (or (not v) (string? v)) (assertion-violation who "not a string or #f" v)))
+            (list options target trailer)))
+
+(define (todo-line action options target trailer)
+  (%check-todo-parts 'git:todo-line action options target trailer)
+  (%make-todo-line action options target trailer #f #f))
+
+(define (commented-todo-line action options target trailer)
+  (%check-todo-parts 'git:commented-todo-line action options target trailer)
+  (%make-todo-line action options target trailer #t #f))
+
+(define (todo-line-action line) ((%checked 'git:todo-line-action todo-line? "not a todo line" %todo-line-action) line))
+
+(define (todo-line-options line) ((%checked 'git:todo-line-options todo-line? "not a todo line" %todo-line-options) line))
+
+(define (todo-line-target line) ((%checked 'git:todo-line-target todo-line? "not a todo line" %todo-line-target) line))
+
+(define (todo-line-trailer line) ((%checked 'git:todo-line-trailer todo-line? "not a todo line" %todo-line-trailer) line))
+
+(define (todo-line-comment? line) ((%checked 'git:todo-line-comment? todo-line? "not a todo line" %todo-line-comment?) line))
+
+(define %todo-actions
+  '(("p" . "pick") ("pick" . "pick") ("r" . "reword") ("reword" . "reword") ("e" . "edit") ("edit" . "edit")
+    ("s" . "squash") ("squash" . "squash") ("f" . "fixup") ("fixup" . "fixup") ("d" . "drop") ("drop" . "drop")
+    ("x" . "exec") ("exec" . "exec") ("b" . "break") ("break" . "break") ("noop" . "noop")
+    ("l" . "label") ("label" . "label") ("t" . "reset") ("reset" . "reset") ("u" . "update-ref") ("update-ref" . "update-ref")
+    ("m" . "merge") ("merge" . "merge")))
+
+(define-enumeration todo-kind (commit exec bare label merge) %todo-kinds)
+
+(define (todo-line-kind line)
+  (let ([action (todo-line-action line)])
+    (cond
+      [(not action) #f]
+      [(member action '("pick" "reword" "edit" "squash" "fixup" "fixup -c" "fixup -C" "drop")) (todo-kind commit)]
+      [(string=? action "exec") (todo-kind exec)]
+      [(member action '("break" "noop")) (todo-kind bare)]
+      [(string=? action "merge") (todo-kind merge)]
+      [else (todo-kind label)])))
+
+(define (%todo-step text comment-char)
+  (let* ([n (string-length text)]
+         [comment? (and (fx> n 0) (char=? (string-ref text 0) comment-char))]
+         [start (if comment? (let skip ([i 1]) (if (and (fx< i n) (char=? (string-ref text i) #\space)) (skip (fx+ i 1)) i)) 0)]
+         [body (substring text start n)]
+         [space (lambda (s from) (let find ([i from]) (cond [(fx= i (string-length s)) #f] [(char=? (string-ref s i) #\space) i] [else (find (fx+ i 1))])))]
+         [word-end (or (space body 0) (string-length body))]
+         [action (let ([a (assoc (substring body 0 word-end) %todo-actions)]) (and a (cdr a)))]
+         [rest (if (fx< word-end (string-length body)) (substring body (fx+ word-end 1) (string-length body)) #f)]
+         [target+trailer
+          (lambda (s)
+            (and s (fx> (string-length s) 0) (not (char=? (string-ref s 0) #\space))
+                 (let ([e (space s 0)])
+                   (if e
+                       (let ([t (substring s (fx+ e 1) (string-length s))])
+                         (list (substring s 0 e) (if (starts-with? t "# ") (substring t 2 (string-length t)) t)))
+                       (list s #f)))))]
+         [step (lambda (action options parts) (and parts (%make-todo-line action options (car parts) (cadr parts) comment? text)))])
+    (cond
+      [(not action) #f]
+      [(member action '("pick" "reword" "edit" "squash" "drop"))
+       (step action #f (target+trailer rest))]
+      [(string=? action "fixup")
+       (if (and rest (or (starts-with? rest "-C ") (starts-with? rest "-c ")))
+           (step (string-append "fixup " (substring rest 0 2)) #f (target+trailer (substring rest 3 (string-length rest))))
+           (step action #f (target+trailer rest)))]
+      [(string=? action "exec")
+       (and rest (%make-todo-line action #f rest #f comment? text))]
+      [(member action '("break" "noop"))
+       (and (or (not rest) (for-all (lambda (c) (char=? c #\space)) (string->list rest)))
+            (%make-todo-line action #f #f #f comment? text))]
+      [(string=? action "merge")
+       (if (and rest (or (starts-with? rest "-C ") (starts-with? rest "-c ")))
+           (let ([e (space rest 3)])
+             (and e (step action (substring rest 0 e) (target+trailer (substring rest (fx+ e 1) (string-length rest))))))
+           (step action #f (target+trailer rest)))]
+      [else (step action #f (target+trailer rest))])))
+
+(define (parse-todo bytes comment-char)
+  (unless (bytevector? bytes) (assertion-violation 'git:parse-todo "not a bytevector" bytes))
+  (unless (char? comment-char) (assertion-violation 'git:parse-todo "not a character" comment-char))
+  (map (lambda (l) (or (%todo-step l comment-char) (%make-todo-line #f #f #f #f #f l)))
+       (lines bytes)))
+
+(define (write-todo lines comment-char)
+  (unless (and (list? lines) (for-all todo-line? lines)) (assertion-violation 'git:write-todo "not a list of todo lines" lines))
+  (unless (char? comment-char) (assertion-violation 'git:write-todo "not a character" comment-char))
+  (string->utf8
+    (fold-right string-append ""
+      (map (lambda (l)
+             (string-append
+               (or (%todo-line-text l)
+                   (let ([kind (todo-line-kind l)])
+                     (string-append
+                       (if (%todo-line-comment? l) (string comment-char #\space) "")
+                       (%todo-line-action l)
+                       (if (%todo-line-options l) (string-append " " (%todo-line-options l)) "")
+                       (if (%todo-line-target l) (string-append " " (%todo-line-target l)) "")
+                       (if (%todo-line-trailer l)
+                           (string-append (if (memq kind (list (todo-kind commit) (todo-kind label) (todo-kind merge))) " # " " ") (%todo-line-trailer l))
+                           ""))))
+               "\n"))
+           lines))))
+
+(define-enumeration operation (merge rebase rebase-apply cherry-pick revert am) %operations)
+
+(define-record-type (%sequence %make-sequence sequence?)
+  (sealed #t)
+  (fields kind heads head-name onto stopped todo done orig-head))
+
+(define (sequence-kind s) ((%checked 'git:sequence-kind sequence? "not a sequence" %sequence-kind) s))
+
+(define (sequence-heads s) ((%checked 'git:sequence-heads sequence? "not a sequence" %sequence-heads) s))
+
+(define (sequence-head-name s) ((%checked 'git:sequence-head-name sequence? "not a sequence" %sequence-head-name) s))
+
+(define (sequence-onto s) ((%checked 'git:sequence-onto sequence? "not a sequence" %sequence-onto) s))
+
+(define (sequence-stopped s) ((%checked 'git:sequence-stopped sequence? "not a sequence" %sequence-stopped) s))
+
+(define (sequence-todo s) ((%checked 'git:sequence-todo sequence? "not a sequence" %sequence-todo) s))
+
+(define (sequence-done s) ((%checked 'git:sequence-done sequence? "not a sequence" %sequence-done) s))
+
+(define (sequence-orig-head s) ((%checked 'git:sequence-orig-head sequence? "not a sequence" %sequence-orig-head) s))
+
+(define (%git-file repository name) (string-append (vector-ref repository 2) name))
+
+;; Git writes and removes these files while it runs, so one may go
+;; between finding it and reading it.
+(define (%file-bytes path)
+  (guard (c [(i/o-file-does-not-exist-error? c) #f])
+    (and (file-regular? path)
+         (call-with-port (open-file-input-port path) (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))))
+
+(define (%file-line repository name)
+  (let ([b (%file-bytes (%git-file repository name))])
+    (and b (let ([ls (lines b)]) (and (pair? ls) (car ls))))))
+
+(define (comment-char repository)
+  (check-repository 'git:comment-char repository)
+  (let ([c (config repository "core.commentChar")])
+    (if (and c (fx= (string-length c) 1)) (string-ref c 0) #\#)))
+
+;; Read with no process, as a menu that draws from the state must not
+;; pause; git's comment lines, whatever their character, read as no
+;; step, and commented steps are left out.
+(define (%todo-file repository name)
+  (let ([b (%file-bytes (%git-file repository name))])
+    (if b (filter (lambda (l) (and (todo-line-action l) (not (todo-line-comment? l)))) (parse-todo b #\#)) '())))
+
+;; The apply backend keeps no todo list: its steps are the patches it
+;; has not yet applied, each naming its commit on its first line.
+(define (%apply-todo repository)
+  (let* ([folder (%git-file repository "rebase-apply")]
+         [rewritten (let ([b (%file-bytes (string-append folder "/rewritten"))])
+                      (if b (map (lambda (l) (let ([w (words l)]) (if (pair? w) (car w) ""))) (lines b)) '()))]
+         [stop (%file-line repository "rebase-apply/original-commit")]
+         [patches (list-sort string<? (filter (lambda (f) (and (fx= (string-length f) 4) (for-all char-numeric? (string->list f))))
+                                             (guard (c [(i/o-error? c) '()]) (directory-list folder))))])
+    (fold-right
+      (lambda (patch acc)
+        (let* ([first (let ([b (%file-bytes (string-append folder "/" patch))]) (and b (let ([ls (lines b)]) (and (pair? ls) (car ls)))))]
+               [w (if first (words first) '())]
+               [hash (and (fx> (length w) 1) (cadr w))])
+          (if (and hash (not (member hash rewritten)) (not (equal? hash stop)))
+              (cons (%make-todo-line "pick" #f hash #f #f #f) acc)
+              acc)))
+      '()
+      (if (pair? patches) (cdr patches) '()))))
+
+(define (sequence-state repository)
+  (check-repository 'git:sequence-state repository)
+  (let ([exists? (lambda (name) (file-exists? (%git-file repository name)))]
+        [line (lambda (name) (%file-line repository name))]
+        [sequencer-first (let ([todo (%todo-file repository "sequencer/todo")]) (and (pair? todo) (todo-line-action (car todo))))])
+    (cond
+      [(file-directory? (%git-file repository "rebase-merge"))
+       (%make-sequence (operation rebase) '() (line "rebase-merge/head-name") (line "rebase-merge/onto") (line "rebase-merge/stopped-sha")
+                       (%todo-file repository "rebase-merge/git-rebase-todo") (%todo-file repository "rebase-merge/done")
+                       (line "rebase-merge/orig-head"))]
+      [(exists? "rebase-apply/onto")
+       (%make-sequence (operation rebase-apply) '() (line "rebase-apply/head-name") (line "rebase-apply/onto") (line "rebase-apply/original-commit")
+                       (%apply-todo repository) '() (line "rebase-apply/orig-head"))]
+      [(exists? "rebase-apply/applying")
+       (%make-sequence (operation am) '() #f #f (line "rebase-apply/original-commit") '() '() (line "ORIG_HEAD"))]
+      [(exists? "MERGE_HEAD")
+       (%make-sequence (operation merge) (let ([b (%file-bytes (%git-file repository "MERGE_HEAD"))]) (if b (lines b) '()))
+                       #f #f #f '() '() (line "ORIG_HEAD"))]
+      [(or (exists? "CHERRY_PICK_HEAD") (equal? sequencer-first "pick"))
+       (%make-sequence (operation cherry-pick) '() #f (line "sequencer/head") (line "CHERRY_PICK_HEAD")
+                       (%todo-file repository "sequencer/todo") '() (line "sequencer/head"))]
+      [(or (exists? "REVERT_HEAD") (equal? sequencer-first "revert"))
+       (%make-sequence (operation revert) '() #f (line "sequencer/head") (line "REVERT_HEAD")
+                       (%todo-file repository "sequencer/todo") '() (line "sequencer/head"))]
+      [else #f])))
+
+(define-enumeration conflict-stage (ours theirs merge) %conflict-stages)
+
+;; As Magit's magit-checkout-stage: a side that deleted the file is
+;; taken by removing it.
+(define (checkout-stage repository path stage)
+  (check-repository 'git:checkout-stage repository)
+  (%check-string 'git:checkout-stage path)
+  (unless (memq stage '(ours theirs merge))
+    (assertion-violation 'git:checkout-stage "not a git:conflict-stage" stage))
+  (let* ([out (query repository (list "status" "--porcelain=v1" "-z" "--" path))]
+         [x (and (fx>= (bytevector-length out) 2) (integer->char (bytevector-u8-ref out 0)))]
+         [y (and (fx>= (bytevector-length out) 2) (integer->char (bytevector-u8-ref out 1)))])
+    (cond
+      [(or (and (eq? stage 'ours) (or (eqv? x #\D) (and (eqv? x #\U) (eqv? y #\A))))
+           (and (eq? stage 'theirs) (or (eqv? y #\D) (and (eqv? x #\A) (eqv? y #\U)))))
+       (run repository (list "rm" "--" path))]
+      [(eq? stage 'merge) (run repository (list "checkout" "--merge" "--" path))]
+      [else
+       (run repository (list "checkout" (if (eq? stage 'ours) "--ours" "--theirs") "--" path))
+       (run repository (list "add" "-u" "--" path))])
+    (void)))
+
+(define (merge-tree repository revision)
+  (check-repository 'git:merge-tree repository)
+  (%check-revision 'git:merge-tree revision)
+  ;; merge-tree exits 1 when the merge conflicts, its first line still
+  ;; the tree, the conflicted files written with markers.
+  (let-values ([(status out err) (call-git (vector-ref repository 1) (list "merge-tree" "--write-tree" "--no-messages" "HEAD" revision) #f)])
+    (unless (memv status '(0 1))
+      (raise (failure-condition (%make-command repository (list "merge-tree" "--write-tree" "HEAD" revision) status (list err out) (list out) #f #f #f))))
+    (%line-of out)))
+
+(define (reset-worktree repository revision)
+  (check-repository 'git:reset-worktree repository)
+  (%check-revision 'git:reset-worktree revision)
+  (%with-temporary-index repository #f
+    (lambda (options)
+      (run repository (list "read-tree" revision) #f options)
+      (run repository '("checkout-index" "--all" "--force") #f options)))
+  (void))
+
+(define (unmerged? repository)
+  (check-repository 'git:unmerged? repository)
+  (fx> (bytevector-length (query repository '("ls-files" "--unmerged"))) 0))
+
+;; As Magit's magit-main-branch.
+(define (main-branch repository)
+  (check-repository 'git:main-branch repository)
+  (let ([locals (map branch-name (branches repository "refs/heads"))] [default (config repository "init.defaultBranch")])
+    (find (lambda (name) (member name locals))
+          (append (if default (list default) '()) '("main" "master" "trunk" "development")))))

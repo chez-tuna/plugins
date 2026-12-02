@@ -1,0 +1,90 @@
+(import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status) (git-commit)
+        (git-log) (git-sequence) (transient-test) (git-status-test) (git-sequence-test) (git-test repositories))
+
+(define repo (git-sequence-test:repository!))
+
+(define git! git-sequence-test:git!)
+
+(define start (git-sequence-test:hash "HEAD"))
+
+(define (asked) (git-status-test:take-asked!))
+
+(define (last-arguments) (git:command-arguments (car (reverse (git:commands repo)))))
+
+(define (fresh!)
+  (when (git:sequence-state repo) (git-sequence-test:fails! "rebase" "--abort"))
+  (git-sequence-test:reset-to! repo start)
+  (asked)
+  (git-sequence-test:take-chosen!)
+  (git-status-test:go-to! "Head:"))
+
+(define (subjects) (git-sequence-test:out "log" "--format=%s"))
+
+(test "r u rebases onto the upstream; with none it asks for one, sets it and rebases onto it; C-u asks though there is one"
+  (fresh!)
+  (git-status-test:press! "r")
+  (git-status-test:press! "u")
+  (check-equal? '("rebase" "--autostash" "origin/main") (last-arguments))
+  (check-equal? start (git-sequence-test:hash "HEAD"))
+  (git! "branch" "-q" "--unset-upstream" "main")
+  (git-sequence-test:refresh! repo)
+  (git-sequence-test:choose! "clean")
+  (git-status-test:press! "r")
+  (git-status-test:press! "u")
+  (check-equal? '("Set upstream of main and rebase onto that: ") (git-sequence-test:take-chosen!))
+  (check-equal? "clean" (git:upstream repo "main"))
+  (check-equal? '("rebase" "--autostash" "clean") (last-arguments))
+  (check-equal? "Polish x\nEdit x\nAdd x\nMine g\nMine\nClean\nBase\n" (subjects))
+  (fresh!)
+  (git-sequence-test:choose! "origin/main")
+  (git-status-test:press! "r")
+  (git-status-test:press! "C-u u")
+  (check-equal? '("Set upstream of main and rebase onto that: ") (git-sequence-test:take-chosen!))
+  (check-equal? "origin/main" (git:upstream repo "main")))
+
+(test "r p with no push remote asks for one, sets branch.main.pushRemote and rebases onto its main"
+  (fresh!)
+  (git-sequence-test:choose! "origin")
+  (git-status-test:press! "r")
+  (git-status-test:press! "p")
+  (check-equal? '("Set push-remote of main and rebase onto that: ") (git-sequence-test:take-chosen!))
+  (check-equal? "origin" (git:config repo "branch.main.pushRemote"))
+  (check-equal? '("rebase" "--autostash" "origin/main") (last-arguments))
+  (git! "config" "--unset" "branch.main.pushRemote"))
+
+(test "r s asks for the new base, by default the upstream, then a commit in a log, and rebases it and those above it onto the base"
+  (fresh!)
+  (git-status-test:answer! "clean")
+  (git-status-test:press! "r")
+  (git-status-test:press! "s")
+  (check-equal? '("Rebase subset onto (default origin/main): ") (asked))
+  (check-equal? "*git-log-select: repo*" (git-status-test:shown-buffer))
+  (check-equal? "Type C-c C-c on a commit to rebase it and commits above it onto clean, or C-c C-k to abort" (car (git-status-test:status)))
+  (git-status-test:go-to! "Add x")
+  (git-status-test:press! "C-c C-c")
+  (test-runner:wait-until (lambda () (not (git:sequence-state repo))))
+  (check-equal? "Polish x\nEdit x\nAdd x\nClean\nBase\n" (subjects)))
+
+(test "r i with no commit at point picks one in a log; C-c C-k there starts nothing"
+  (fresh!)
+  (let ([before (length (git:commands repo))])
+    (git-status-test:press! "r")
+    (git-status-test:press! "i")
+    (check-equal? "*git-log-select: repo*" (git-status-test:shown-buffer))
+    (check-equal? "Type C-c C-c on a commit to rebase it and all commits above it, or C-c C-k to abort" (car (git-status-test:status)))
+    (git-status-test:press! "C-c C-k")
+    (check-equal? #f (git:sequence-state repo))
+    (check (not (exists (lambda (c) (member "rebase" (git:command-arguments c))) (list-tail (git:commands repo) before))))))
+
+(test "r w rewords the commit at point: git stops with its message open, and C-c C-c commits the new one"
+  (fresh!)
+  (git-sequence-test:go-to-commit! "Edit x")
+  (git-status-test:press! "r")
+  (git-status-test:press-done! "w")
+  (test-runner:wait-until (lambda () (or (buffers:find "COMMIT_EDITMSG") (git-mode:last-error repo))))
+  (let ([b (git-status-test:wait-until-shown "COMMIT_EDITMSG")])
+    (check-equal? "Edit x" (car (git-sequence-test:lines b)))
+    (buffers:replace! b 1 7 "Reworded")
+    (git-status-test:press-done! "C-c C-c")
+    (test-runner:wait-until (lambda () (not (git:sequence-state repo))))
+    (check-equal? "Polish x\nReworded\nAdd x\nMine g\nMine\nBase\n" (subjects))))

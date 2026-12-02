@@ -8,7 +8,9 @@
 
 (define (git-out folder . arguments) (utf8->string (apply git-test/repositories:git! folder arguments)))
 
-(define (short folder . paths) (apply git-out folder "status" "--short" paths))
+;; Read as Tuna reads, taking no optional index lock, so a test reading
+;; while Tuna runs git add does not make it fail.
+(define (short folder . paths) (apply git-out folder "--no-optional-locks" "status" "--short" paths))
 
 (define %answers '())
 
@@ -188,6 +190,7 @@
 
 (options:set! ask:message-writer (lambda (text) (set! %said (cons text %said))))
 (options:set! ask:y-or-n-reader %next-answer)
+(options:set! ask:number-reader %next-answer)
 (options:set! ask:line-reader (case-lambda [(q) (%next-answer q)] [(q d) (%next-answer q)]))
 (options:set! ask:line-with-candidates-reader (lambda (q candidates default) (%next-answer q)))
 (options:set! ask:file-name-reader (case-lambda [(q) (%next-answer q)] [(q f) (%next-answer q)]))

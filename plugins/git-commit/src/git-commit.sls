@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git-diff) (git) (with-editor) (transient) (modes) (auto-mode) (keys) (commands) (buffers) (document) (views)
+(import (git-mode) (git-diff) (git-log) (git) (with-editor) (transient) (modes) (auto-mode) (keys) (commands) (buffers) (document) (views)
         (layout) (files) (faces) (ask) (web) (hooks) (options) (tables) (saved))
 
 (define %self (current-owner))
@@ -30,6 +30,9 @@
 (options:define-option reword-override-date? #t boolean? "Whether rewording sets the committer date to now; #f keeps HEAD's.")
 
 (options:define-option major-mode modes:fundamental symbol? "The major mode of message buffers.")
+
+(options:define-option squash-confirm? #t boolean?
+  "Whether the fixup and squash commands always pick their target commit in a log, even with a commit at point.")
 
 (options:define-option style-checks (list (style-check non-empty-second-line))
   (lambda (v) (and (list? v) (for-all (%one-of (%style-checks)) v)))
@@ -76,23 +79,65 @@
   (let ([out (utf8->string (git:query repository '("log" "-1" "--format=%cD")))])
     (substring out 0 (fxmax 0 (fx- (string-length out) 1)))))
 
-(define (%check-published! repository)
-  (let* ([containing (guard (c [(git:failed-condition? c) '()])
-                       (map (lambda (l) (let loop ([l l]) (if (and (fx> (string-length l) 0) (char=? (string-ref l 0) #\space)) (loop (substring l 1 (string-length l))) l)))
-                            (%lines (utf8->string (git:query repository '("branch" "-r" "--contains" "HEAD"))))))]
-         [published (filter (lambda (b) (member b containing)) (published-branches))])
-    (unless (null? published)
-      (unless (ask:y-or-n?
-                (string-append
-                  (if (= (length published) 1)
-                      (string-append "This commit has already been published to " (car published) ".")
-                      (format "This commit has already been published to ~a public branches." (length published)))
-                  "\nDo you really want to modify it? "))
-        (error 'git-commit "Abort")))))
+(define (publishing-branches repository commit)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-commit:publishing-branches "not a repository" repository))
+  (unless (string? commit)
+    (assertion-violation 'git-commit:publishing-branches "not a string" commit))
+  (filter (lambda (b) (guard (c [(git:failed-condition? c) #f]) (git:merged? repository commit b)))
+          (published-branches)))
+
+(define (check-published! repository commit action)
+  (unless (memq action '(amend-published rebase-published))
+    (assertion-violation 'git-commit:check-published! "not amend-published or rebase-published" action))
+  (let ([branches (publishing-branches repository commit)])
+    (unless (null? branches)
+      (let* ([lead (if (eq? action 'amend-published)
+                       "This commit has already been published to "
+                       "Some of these commits have already been published to ")]
+             [tail (if (eq? action 'amend-published) ".\nDo you really want to modify it? " ".\nDo you really want to modify them? ")])
+        (git-mode:confirm action
+          (if (null? (cdr branches))
+              (string-append lead (car branches) tail)
+              (git-mode:question-with-items branches (string-append lead (number->string (length branches)) " public branches" tail))))))))
+
+;; As Magit's magit-rebase-interactive-assert, here as Magit's fixup
+;; commands call it too. The published question is skipped with DELAY?
+;; when every publishing branch is at the first commit, as one may stop
+;; there only to add commits after it.
+(define %rewrites-confirmed (make-hashtable string-hash string=?))
+
+(define (rewrite-confirmed? repository)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-commit:rewrite-confirmed? "not a repository" repository))
+  (hashtable-ref %rewrites-confirmed (git:repository-root repository) #f))
+
+(define (check-rewrite repository since delay? rebase-merges?)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-commit:check-rewrite "not a repository" repository))
+  (unless (string? since)
+    (assertion-violation 'git-commit:check-rewrite "not a string" since))
+  (let* ([n (string-length since)]
+         [commit (if (and (fx> n 0) (char=? (string-ref since (fx- n 1)) #\^)) (substring since 0 (fx- n 1)) since)]
+         [branches (publishing-branches repository commit)]
+         [target (git:resolve-commit repository commit)])
+    (hashtable-delete! %rewrites-confirmed (git:repository-root repository))
+    (when (and (pair? branches)
+               (or (not delay?) (not (for-all (lambda (b) (equal? (git:resolve-commit repository b) target)) branches))))
+      (check-published! repository commit (git-mode:confirmation rebase-published))
+      (hashtable-set! %rewrites-confirmed (git:repository-root repository) #t))
+    (if (and (not rebase-merges?)
+             (pair? (git:output-lines (git:query repository (list "rev-list" "--merges" (string-append since "..HEAD"))))))
+        (case (ask:multiple-choice "Proceed despite merge in rebase range?  "
+                (list (ask:option "c" "continue" 'continue) (ask:option "s" "select other" 'select) (ask:option "a" "abort" 'abort)))
+          [(continue) since]
+          [(select) #f]
+          [else (error 'git-commit:check-rewrite "Quit")])
+        since)))
 
 (define-record-type %committing
   (sealed #t)
-  (fields spec alternative (mutable view)))
+  (fields spec alternative show? (mutable view)))
 
 (define %committing-in (make-hashtable string-hash string=?))
 
@@ -151,9 +196,11 @@
                    [else (error 'git-commit:diff "No alternative diff while committing")])])
       (%show-commit-diff! repository c spec))))
 
-(define (%commit! repository arguments environment)
+;; A fixup's message buffer shows no diff, as Magit binds
+;; magit-commit-show-diff off for it.
+(define (%commit! repository arguments environment show?)
   (hashtable-set! %committing-in (git:repository-root repository)
-                  (make-%committing (%commit-spec arguments) (%alternative-spec arguments) #f))
+                  (make-%committing (%commit-spec arguments) (%alternative-spec arguments) show? #f))
   (git-mode:start repository (cons "commit" arguments)
     (lambda (command)
       (%close-commit-diff! repository)
@@ -176,34 +223,133 @@
   (unless (%strings? arguments)
     (assertion-violation who "not a list of strings" arguments)))
 
+;; As Magit's magit-commit-assert.
+(define (%commit-assert who repository arguments nopatch? strict?)
+  (let ([state (git:sequence-state repository)])
+    (cond
+      [nopatch? arguments]
+      [(or (%staged? repository) (and (member "--all" arguments) (%unstaged? repository))
+           (and (not strict?)
+                (exists (lambda (a) (or (member a '("--amend" "--allow-empty" "--reset-author" "--signoff"))
+                                        (transient:argument-value (list a) "--author=") (transient:argument-value (list a) "--date=")))
+                        arguments)))
+       arguments]
+      [(and state (memq (git:sequence-kind state) (list (git:operation rebase) (git:operation rebase-apply))) (not (%unstaged? repository))
+            (ask:y-or-n? "Nothing staged.  Continue in-progress rebase? "))
+       (git-mode:start repository '("rebase" "--continue") (lambda (command) (void)) (with-editor:environment "GIT_EDITOR"))
+       #f]
+      [(file-exists? (string-append (git:repository-git-folder repository) "MERGE_MSG"))
+       (cond
+         [(git:unmerged? repository) (error who "Unresolved conflicts")]
+         [(and (%unstaged? repository) (not (ask:y-or-n? "Proceed with merge despite unstaged changes? ")))
+          (error who "Abort")]
+         [else arguments])]
+      [(not (%unstaged? repository)) (error who "Nothing staged (or unstaged)")]
+      [else
+       (case (ask-to-stage)
+         [(stage) (append arguments '("--all"))]
+         [(refuse) (error who "Nothing staged")]
+         [(verbose)
+          (let ([shown (%display-diff! repository (git-diff:unstaged-spec))])
+            (let ([yes? (%finally-close shown (lambda () (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")))])
+              (and yes? (append arguments '("--all")))))]
+         [else (and (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")
+                    (append arguments '("--all")))])])))
+
 (commands:define-command (create [arguments (transient:arguments menu)])
   "Runs git commit with ARGUMENTS, opening the message buffer; with nothing staged, offers to commit everything."
   (%check-strings 'git-commit:create arguments)
-  (let ([repository (git-mode:current-repository)])
-    (let ([arguments
-           (if (or (member "--allow-empty" arguments) (member "--all" arguments) (%staged? repository))
-               arguments
-               (begin
-                 (unless (%unstaged? repository)
-                   (error 'git-commit:create "Nothing staged (or unstaged)"))
-                 (case (ask-to-stage)
-                   [(stage) (append arguments '("--all"))]
-                   [(refuse) (error 'git-commit:create "Nothing staged")]
-                   [(verbose)
-                    (let ([shown (%display-diff! repository (git-diff:unstaged-spec))])
-                      (let ([yes? (%finally-close shown (lambda () (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")))])
-                        (and yes? (append arguments '("--all")))))]
-                   [else (and (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")
-                              (append arguments '("--all")))])))])
-      (when arguments
-        (%commit! repository arguments '())))))
+  (let* ([repository (git-mode:current-repository)]
+         [arguments (%commit-assert 'git-commit:create repository arguments #f #f)])
+    (when arguments
+      (%commit! repository arguments '() #t))))
 
 (commands:define-command (amend [arguments (transient:arguments menu)])
   "Runs git commit --amend; the message buffer opens with HEAD's message."
   (%check-strings 'git-commit:amend arguments)
   (let ([repository (git-mode:current-repository)])
-    (%check-published! repository)
-    (%commit! repository (cons "--amend" arguments) '())))
+    (check-published! repository "HEAD" (git-mode:confirmation amend-published))
+    (%commit! repository (cons "--amend" arguments) '() #t)))
+
+;; As Magit's magit-commit-squash-internal.
+(define (%squash! who repository option commit arguments nopatch? edit? then confirmed?)
+  (let ([arguments (%commit-assert who repository arguments nopatch? (not edit?))])
+    (when arguments
+      (let* ([then (if (and commit then (not (git:merged? repository commit "HEAD")))
+                       (case (ask:multiple-choice (string-append commit " isn't an ancestor of HEAD.  ")
+                               (list (ask:option "c" "create without rebasing" 'create) (ask:option "s" "select other" 'select)
+                                     (ask:option "a" "abort" 'abort)))
+                         [(create) #f]
+                         [(select) (set! commit #f) then]
+                         [else (error who "Quit")])
+                       then)]
+             [commit (and commit (check-rewrite repository commit #t #f))])
+        (if (and commit (or confirmed? (not (or then (commands:prefix-argument) (squash-confirm?)))))
+            (let ([arguments (cons* (string-append option commit) (if edit? "--edit" "--no-edit") arguments)])
+              (if then
+                  (git-mode:call-with-failures-reported repository
+                    (lambda ()
+                      (git-mode:run repository (cons* "commit" "--no-gpg-sign" (remp (lambda (a) (transient:argument-value (list a) "--gpg-sign=")) arguments)))
+                      (then repository commit)))
+                  (%commit! repository arguments '() #f))
+              #t)
+            (let ([shown #f])
+              (git-log:select repository
+                (string-append "Type C-c C-c on a commit to " (substring option 2 (string-length option)) " into it, or C-c C-k to abort")
+                (lambda (picked)
+                  (%close-diff! shown)
+                  (%squash! who repository option picked arguments nopatch? edit? then #t))
+                (lambda () (%close-diff! shown)))
+              (when (and (show-diff) (not nopatch?))
+                (set! shown (%display-diff! repository (git-diff:staged-spec))))
+              #f))))))
+
+(define (fixup-then-rebase option commit arguments rebase)
+  (unless (member option '("--fixup=" "--squash=")) (assertion-violation 'git-commit:fixup-then-rebase "not --fixup= or --squash=" option))
+  (unless (or (not commit) (string? commit)) (assertion-violation 'git-commit:fixup-then-rebase "not a string or #f" commit))
+  (%check-strings 'git-commit:fixup-then-rebase arguments)
+  (unless (procedure? rebase) (assertion-violation 'git-commit:fixup-then-rebase "not a procedure" rebase))
+  (%squash! 'git-commit:fixup-then-rebase (git-mode:current-repository) option commit arguments #f #f rebase #f)
+  (void))
+
+(define (%commit-at-point) (git-mode:value-at-point '(commit)))
+
+(define-syntax define-squash-command
+  (syntax-rules ()
+    [(_ name who doc option nopatch? edit?)
+     (commands:define-command (name [commit (%commit-at-point)] [arguments (transient:arguments menu)])
+       doc
+       (%check-strings 'who arguments)
+       (%squash! 'who (git-mode:current-repository) option commit arguments nopatch? edit? #f #f)
+       (void))]))
+
+(define-squash-command fixup git-commit:fixup
+  "Makes a fixup commit for COMMIT, git commit --fixup=COMMIT --no-edit, the commit at point or one picked in a log."
+  "--fixup=" #f #f)
+
+(define-squash-command squash git-commit:squash
+  "Makes a squash commit for COMMIT, git commit --squash=COMMIT --no-edit."
+  "--squash=" #f #f)
+
+(define-squash-command alter git-commit:alter
+  "Makes an amend! commit for COMMIT, git commit --fixup=amend:COMMIT --edit, its message replacing COMMIT's."
+  "--fixup=amend:" #f #t)
+
+(define-squash-command augment git-commit:augment
+  "Makes a squash commit for COMMIT, git commit --squash=COMMIT --edit, with a message of its own."
+  "--squash=" #f #t)
+
+(define-squash-command revise git-commit:revise
+  "Makes a reword! commit for COMMIT, git commit --fixup=reword:COMMIT --edit, changing only its message."
+  "--fixup=reword:" #t #t)
+
+(define (%read-reuse-message)
+  (let* ([repository (git-mode:current-repository)]
+         [default (and (git:resolve-commit repository "ORIG_HEAD") "ORIG_HEAD")]
+         [answer (ask:line-with-candidates (git-mode:question "Reuse commit message" default)
+                   (git:output-lines (git:query repository '("for-each-ref" "--format=%(refname:short)" "refs/heads" "refs/remotes" "refs/tags")))
+                   default)])
+    (if (and (string=? answer "") default) default answer)))
 
 (define (%date-environment repository date)
   (unless (memq date '(now keep))
@@ -217,7 +363,7 @@
   "Runs git commit --amend --no-edit, adding the staged changes to HEAD; with DATE keep, HEAD's committer date stays."
   (%check-strings 'git-commit:extend arguments)
   (let ([repository (git-mode:current-repository)])
-    (%check-published! repository)
+    (check-published! repository "HEAD" (git-mode:confirmation amend-published))
     (git-mode:start repository (append '("commit" "--amend" "--no-edit") arguments) (lambda (command) (void)) (%date-environment repository date))
     (void)))
 
@@ -225,8 +371,8 @@
   "Runs git commit --amend --only --allow-empty, changing only HEAD's message, with the committer date DATE says."
   (%check-strings 'git-commit:reword arguments)
   (let ([repository (git-mode:current-repository)])
-    (%check-published! repository)
-    (%commit! repository (append '("--amend" "--only" "--allow-empty") arguments) (%date-environment repository date))))
+    (check-published! repository "HEAD" (git-mode:confirmation amend-published))
+    (%commit! repository (append '("--amend" "--only" "--allow-empty") arguments) (%date-environment repository date) #t)))
 
 (commands:define-command (show-menu)
   "Shows the commit menu."
@@ -260,18 +406,27 @@
         [else (let ([t (document:token doc p)]) (loop (fx+ p 1) (cond [(eqv? t #\newline) #t] [(char? t) #f] [else line-start?])))]))))
 
 (define (%message-text b)
-  (let* ([doc (buffers:document b)] [text (document:text doc 0 (%message-end doc))])
-    (let trim ([s text])
-      (cond
-        [(and (fx> (string-length s) 0) (char-whitespace? (string-ref s (fx- (string-length s) 1))))
-         (trim (substring s 0 (fx- (string-length s) 1)))]
-        [else s]))))
+  (let ([doc (buffers:document b)])
+    (%without-final-whitespace (document:text doc 0 (%message-end doc)))))
 
-(define (%save-message! b)
-  (let ([text (%message-text b)])
-    (unless (or (string=? text "") (and (pair? (messages)) (string=? (car (messages)) text)))
-      (let ([all (cons text (messages))])
-        (saved:set! messages (if (> (length all) %history-size) (list-head all %history-size) all))))))
+(define (%push-message! text)
+  (unless (or (string=? text "") (and (pair? (messages)) (string=? (car (messages)) text)))
+    (let ([all (cons text (messages))])
+      (saved:set! messages (if (> (length all) %history-size) (list-head all %history-size) all)))))
+
+(define (%save-message! b) (%push-message! (%message-text b)))
+
+(define (%without-final-whitespace s)
+  (if (and (fx> (string-length s) 0) (char-whitespace? (string-ref s (fx- (string-length s) 1))))
+      (%without-final-whitespace (substring s 0 (fx- (string-length s) 1)))
+      s))
+
+(define (remember-message! message)
+  (unless (string? message)
+    (assertion-violation 'git-commit:remember-message! "not a string" message))
+  (let ([text (%without-final-whitespace message)])
+    (%push-message! text)
+    (ask:message (if (string=? text "") "No message" "Message saved"))))
 
 (commands:define-command (save-message)
   "Puts the message on git-commit:messages unless it is empty or already the newest."
@@ -437,7 +592,7 @@
   (let* ([b (buffers:current)] [repository (git-mode:find-current-repository)]
          [c (and repository (hashtable-ref %committing-in (git:repository-root repository) #f))])
     (eq-hashtable-set! %message-buffers b #t)
-    (when (and c (show-diff))
+    (when (and c (%committing-show? c) (show-diff))
       (call-as-owner %self
         (lambda () (spawn-task (lambda (restore) (%show-commit-diff! repository c (%committing-spec c)))))))
     (hooks:add-local! with-editor:finish-checks check-style)
@@ -481,13 +636,20 @@
   (transient:switch "- v" "Show diff of changes to be committed" "--verbose")
   (transient:switch "- n" "Disable hooks" "--no-verify")
   (transient:switch "- R" "Claim authorship and reset author date" "--reset-author")
-  (transient:valued-switch "- A" "Override the author" "--author=" (lambda (question) (git-mode:read-author "Author: "))))
+  (transient:valued-switch "- A" "Override the author" "--author=" (lambda (question) (git-mode:read-author "Author: ")))
+  (transient:valued-switch "- C" "Reuse commit message" "--reuse-message=" (lambda (question) (%read-reuse-message))))
 (transient:add! menu "Create"
   (transient:command "c" "Commit" create))
 (transient:add! menu "Edit HEAD"
   (transient:command "e" "Extend" extend)
   (transient:command "a" "Amend" amend)
   (transient:command "w" "Reword" reword))
+(transient:add! menu "Edit"
+  (transient:command "f" "Fixup" fixup)
+  (transient:command "s" "Squash" squash)
+  (transient:command "A" "Alter" alter)
+  (transient:command "n" "Augment" augment)
+  (transient:command "W" "Revise" revise))
 (transient:add! git-mode:dispatch-menu #f
   (transient:command "c" "Commit" show-menu))
 (keys:bind! git-mode:keymap "c" show-menu)

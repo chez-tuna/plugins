@@ -1,0 +1,83 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="git-sequence.action"] {
+    color: var(--git-sequence-action-color, var(--tuna-info));
+    background-color: var(--git-sequence-action-background, revert-layer);
+    font-weight: var(--git-sequence-action-font-weight, revert-layer);
+    font-style: var(--git-sequence-action-font-style, revert-layer);
+    font-family: var(--git-sequence-action-font-family, revert-layer);
+    font-size: var(--git-sequence-action-font-size, revert-layer);
+    text-decoration: var(--git-sequence-action-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.pick"] {
+    color: var(--git-sequence-pick-color, revert-layer);
+    background-color: var(--git-sequence-pick-background, revert-layer);
+    font-weight: var(--git-sequence-pick-font-weight, revert-layer);
+    font-style: var(--git-sequence-pick-font-style, revert-layer);
+    font-family: var(--git-sequence-pick-font-family, revert-layer);
+    font-size: var(--git-sequence-pick-font-size, revert-layer);
+    text-decoration: var(--git-sequence-pick-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.stop"] {
+    color: var(--git-sequence-stop-color, var(--tuna-success));
+    background-color: var(--git-sequence-stop-background, revert-layer);
+    font-weight: var(--git-sequence-stop-font-weight, revert-layer);
+    font-style: var(--git-sequence-stop-font-style, revert-layer);
+    font-family: var(--git-sequence-stop-font-family, revert-layer);
+    font-size: var(--git-sequence-stop-font-size, revert-layer);
+    text-decoration: var(--git-sequence-stop-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.part"] {
+    color: var(--git-sequence-part-color, var(--tuna-warning));
+    background-color: var(--git-sequence-part-background, revert-layer);
+    font-weight: var(--git-sequence-part-font-weight, revert-layer);
+    font-style: var(--git-sequence-part-font-style, revert-layer);
+    font-family: var(--git-sequence-part-font-family, revert-layer);
+    font-size: var(--git-sequence-part-font-size, revert-layer);
+    text-decoration: var(--git-sequence-part-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.head"] {
+    color: var(--git-sequence-head-color, var(--tuna-info));
+    background-color: var(--git-sequence-head-background, revert-layer);
+    font-weight: var(--git-sequence-head-font-weight, revert-layer);
+    font-style: var(--git-sequence-head-font-style, revert-layer);
+    font-family: var(--git-sequence-head-font-family, revert-layer);
+    font-size: var(--git-sequence-head-font-size, revert-layer);
+    text-decoration: var(--git-sequence-head-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.drop"] {
+    color: var(--git-sequence-drop-color, var(--tuna-error));
+    background-color: var(--git-sequence-drop-background, revert-layer);
+    font-weight: var(--git-sequence-drop-font-weight, revert-layer);
+    font-style: var(--git-sequence-drop-font-style, revert-layer);
+    font-family: var(--git-sequence-drop-font-family, revert-layer);
+    font-size: var(--git-sequence-drop-font-size, revert-layer);
+    text-decoration: var(--git-sequence-drop-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.done"] {
+    color: var(--git-sequence-done-color, var(--tuna-text-muted));
+    background-color: var(--git-sequence-done-background, revert-layer);
+    font-weight: var(--git-sequence-done-font-weight, revert-layer);
+    font-style: var(--git-sequence-done-font-style, revert-layer);
+    font-family: var(--git-sequence-done-font-family, revert-layer);
+    font-size: var(--git-sequence-done-font-size, revert-layer);
+    text-decoration: var(--git-sequence-done-text-decoration, revert-layer);
+  }
+
+  [data-face="git-sequence.onto"] {
+    color: var(--git-sequence-onto-color, var(--tuna-text-muted));
+    background-color: var(--git-sequence-onto-background, revert-layer);
+    font-weight: var(--git-sequence-onto-font-weight, revert-layer);
+    font-style: var(--git-sequence-onto-font-style, revert-layer);
+    font-family: var(--git-sequence-onto-font-family, revert-layer);
+    font-size: var(--git-sequence-onto-font-size, revert-layer);
+    text-decoration: var(--git-sequence-onto-text-decoration, revert-layer);
+  }
+}

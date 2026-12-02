@@ -88,9 +88,6 @@
 
 (define (%in-sequence repository thunk) (git-mode:call-with-failures-reported repository thunk))
 
-(define (%unmerged? repository)
-  (exists (lambda (e) (eq? (git:entry-index e) 'unmerged)) (git:status-entries (git:status repository))))
-
 (define (%save! who message part including reset none)
   (let ([repository (git-mode:current-repository)])
     (%in-sequence repository
@@ -109,7 +106,7 @@
 (define (%reset-worktree repository) (git:run repository '("checkout" "--" ".")))
 
 (define (%read-stash-message)
-  (when (and (%unmerged? (git-mode:current-repository))
+  (when (and (git:unmerged? (git-mode:current-repository))
              (not (ask:y-or-n? "Stashing and resetting during a merge conflict.  Applying the resulting stash won't restore the merge state.  Proceed anyway? ")))
     (error 'git-stash:stash "Abort"))
   (read-message))

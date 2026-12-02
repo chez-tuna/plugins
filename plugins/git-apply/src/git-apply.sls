@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (diff) (diff-sections) (ui) (buffers) (document) (views) (modes) (keys) (commands) (files)
+(import (git-mode) (git) (diff) (diff-sections) (conflicts) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (files)
         (ask) (transient) (web) (haml) (options) (tables) (hooks))
 
 (options:define-option unstage-committed? #t boolean?
@@ -260,10 +260,7 @@
              (%check-patchable b 'git-apply:unstage)
              (case kind
                [(list) (%unstage-all! repository (%files-of view))]
-               [(files)
-                (when (exists (lambda (s) (eq? (diff:file-status (diff-sections:file s b)) 'unmerged)) (%selection-sections selection))
-                  (error 'git-apply:unstage "Unstaging a conflict waits for conflict resolution"))
-                (git:unstage repository (map (lambda (s) (%path-bytes b s)) (%selection-sections selection)))]
+               [(files) (git:unstage repository (map (lambda (s) (%path-bytes b s)) (%selection-sections selection)))]
                [else (%apply-to-index! repository b selection #t)])])
           (%changed! view place))))))
 
@@ -335,6 +332,93 @@
               (git:unstage repository (list (%path-bytes b s) (diff:file-old-path-bytes f))))))
       renames)))
 
+(define (%stage-options)
+  (list (ask:option "o" "our stage" (git:conflict-stage ours)) (ask:option "t" "their stage" (git:conflict-stage theirs))
+        (ask:option "c" "conflict" (git:conflict-stage merge))))
+
+(define (%read-stage file) (ask:multiple-choice (string-append "For " file " checkout: ") (%stage-options)))
+
+;; As Magit's magit-discard-files--resolve: one question for several
+;; files, or one each.
+(define (%resolve-files! repository files)
+  (let ([stage (and (pair? (cdr files))
+                    (ask:multiple-choice
+                      (format "For these ~a files\n~acheckout:\n" (length files)
+                              (fold-right (lambda (f acc) (string-append "  " f "\n" acc)) "" files))
+                      (append (%stage-options) (list (ask:option "i" "decide individually" #f)))))])
+    (for-each (lambda (f) (git:checkout-stage repository f (or stage (%read-stage f)))) files)))
+
+;; As Magit's magit-call-smerge: the keep acts in the file at the place
+;; the diff line maps to, or at the first conflict after it; the file is
+;; saved, and a buffer opened only for this is killed.
+(define (%keep-in-file! who view keep)
+  (let-values ([(path line column) (git-mode:worktree-place view)])
+    (let* ([kept (files:buffer-visiting path)] [b (files:visit path)] [doc (buffers:document b)]
+           [p (document:column-position doc (fxmax 1 (fxmin line (document:line doc (fx- (document:length doc) 1)))) column
+                                        (buffers:with-buffer b (views:tab-width)))]
+           [at (conflicts:conflict-at b p)]
+           [c (or at (find (lambda (c) (fx>= (conflicts:conflict-start c) p)) (conflicts:conflicts b)))])
+      (unless c (error who "Point not in conflict region"))
+      (conflicts:mark! b)
+      (keep b c (and at p))
+      (files:save-buffer b)
+      (unless kept (buffers:kill! b)))))
+
+(define (%upper c) (car (conflicts:conflict-sides c)))
+
+(define (%lower c) (car (last-pair (conflicts:conflict-sides c))))
+
+(define (%keeping pick)
+  (lambda (b c p) (conflicts:keep! b c (pick c))))
+
+;; As smerge-keep-current, which Magit runs at the place itself: outside
+;; a conflict it keeps nothing, where the other keeps take the next one.
+(define (%keep-current who)
+  (lambda (b c p)
+    (unless p (error who "Point not in conflict region"))
+    (conflicts:keep! b c (or (conflicts:side-at c p) (error who "Not inside a version")))))
+
+(define (%keep-command! who keep)
+  (let* ([v (%git-view who)] [repository (%repository-of v)])
+    (git-mode:call-with-failures-reported repository
+      (lambda () (%keep-in-file! who v keep) (git-mode:refresh-repository repository)))))
+
+(commands:define-command (keep-current)
+  "Keeps, in the file, the side of the conflict that the diff line at point maps to, as Magit's C-c ^ RET on a hunk."
+  (%keep-command! 'git-apply:keep-current (%keep-current 'git-apply:keep-current)))
+
+(commands:define-command (keep-upper)
+  "Keeps, in the file, the upper side of the conflict at the diff line's place, or the first after it."
+  (%keep-command! 'git-apply:keep-upper (%keeping %upper)))
+
+(commands:define-command (keep-lower)
+  "Keeps, in the file, the lower side of the conflict at the diff line's place, or the first after it."
+  (%keep-command! 'git-apply:keep-lower (%keeping %lower)))
+
+(commands:define-command (keep-base)
+  "Keeps, in the file, the base of the conflict at the diff line's place, or the first after it."
+  (%keep-command! 'git-apply:keep-base
+    (%keeping (lambda (c) (or (conflicts:conflict-base c) (error 'git-apply:keep-base "No base"))))))
+
+(commands:define-command (keep-all)
+  "Keeps, in the file, every side of the conflict at the diff line's place, or the first after it."
+  (%keep-command! 'git-apply:keep-all (lambda (b c p) (conflicts:keep-all! b c))))
+
+(define (%unmerged-at? view)
+  (let* ([b (views:buffer view)] [s (ui:section-at view)] [f (and s (diff-sections:file-section-of s b))])
+    (and f (memq (git-mode:section-side f view) '(unstaged staged))
+         (let ([file (diff-sections:file f b)]) (and file (eq? (diff:file-status file) 'unmerged))))))
+
+(commands:define-command (merge-view)
+  "On a conflicted file or one of its hunks, visits the file and shows its merge view."
+  (let ([v (%git-view 'git-apply:merge-view)])
+    (unless (%unmerged-at? v)
+      (error 'git-apply:merge-view "Nothing to resolve here"))
+    (git-mode:visit-file #f)
+    (let ([b (views:buffer (layout:selected-view))])
+      (conflicts:mark! b)
+      (commands:run conflicts:merge-view))))
+
 (define (%discard-files! repository b side sections)
   (let* ([entries (if (eq? side 'untracked) '() (git:status-entries (git:status repository)))]
          [kind-of (lambda (s)
@@ -347,7 +431,7 @@
     (let ([resolve (by-kind 'resolve)] [resurrect (by-kind 'resurrect)] [delete (by-kind 'delete)]
           [rename (by-kind 'rename)] [discard (by-kind 'discard)] [discard-new (by-kind 'discard-new)])
       (unless (null? resolve)
-        (error 'git-apply:discard "Discarding a conflict waits for conflict resolution"))
+        (%resolve-files! repository (map ui:section-value resolve)))
       (unless (null? resurrect)
         (git-mode:confirm (git-mode:confirmation resurrect)
           (if (= (length resurrect) 1)
@@ -436,6 +520,11 @@
      (git:apply repository patch '("--reverse" "--reject"))]
     [else (git:apply repository patch '("--reverse" "--index"))]))
 
+(define (%holds-conflicts? view)
+  (let-values ([(path line column) (git-mode:worktree-place view)])
+    (and (file-exists? path)
+         (pair? (conflicts:document-conflicts (document:from-utf8 (call-with-port (open-file-input-port path) get-bytevector-all)))))))
+
 (define (%discard! view section)
   (let* ([b (views:buffer view)] [repository (%repository-of view)])
     (git-mode:wait-until-current b)
@@ -447,6 +536,20 @@
             [(eq? side 'committed) (error 'git-apply:discard "Cannot discard committed changes")]
             [(or (eq? kind 'none) (not side)) (error 'git-apply:discard "Cannot apply this, it's not a change")]
             [(memq kind '(list files)) (%discard-files! repository b side (%selection-sections selection))]
+            [(and (eq? kind 'hunks) (null? (cdr (%selection-sections selection)))
+                  (diff:file-combined? (diff-sections:file (car (%selection-sections selection)) b))
+                  (%holds-conflicts? view))
+             (git-mode:confirm (git-mode:confirmation discard) "Discard hunk? ")
+             (%keep-in-file! 'git-apply:discard view
+               (lambda (b c p)
+                 (if p
+                     ((%keep-current 'git-apply:discard) b c p)
+                     (conflicts:keep! b c
+                       (case (ask:multiple-choice "Keep side: "
+                               (list (ask:option "o" "ours/upper" 'upper) (ask:option "b" "base" 'base) (ask:option "t" "theirs/lower" 'lower)))
+                         [(upper) (%upper c)]
+                         [(lower) (%lower c)]
+                         [else (or (conflicts:conflict-base c) (error 'git-apply:discard "No base"))])))))]
             [(eq? kind 'hunks)
              (%check-patchable b 'git-apply:discard)
              (%check-context repository b 'git-apply:discard)
@@ -601,6 +704,9 @@
   (list stage-button unstage-button discard-button))
 
 (hooks:add! ui:section-heading-adornments %row-buttons)
+(for-each (lambda (k) (keys:bind! git-mode:file-section-keys (string-append "C-c ^ " (car k)) (cdr k)))
+  (list (cons "RET" keep-current) (cons "a" keep-all) (cons "u" keep-upper) (cons "b" keep-base) (cons "l" keep-lower)))
+(keys:bind! git-mode:keymap "e" merge-view)
 (keys:bind! git-mode:keymap "s" stage-files)
 (keys:bind! git-mode:keymap "u" unstage-files)
 (keys:bind! git-mode:keymap "S" stage-all)

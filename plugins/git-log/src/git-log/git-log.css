@@ -208,3 +208,11 @@
     text-decoration: var(--git-log-reflog-other-text-decoration, revert-layer);
   }
 }
+
+@layer defaults {
+  .git-log-select-usage {
+    margin: 0;
+    font-family: var(--tuna-font-ui);
+    color: var(--git-log-select-usage-color, var(--tuna-text-muted));
+  }
+}

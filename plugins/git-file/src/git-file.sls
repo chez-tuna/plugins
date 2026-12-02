@@ -1,5 +1,5 @@
 #!tuna
-(import (only (files disk) new-line text-format?) (git) (git-mode) (git-diff) (git-log) (git-status) (git-commit) (git-apply) (diff-gutter) (files) (auto-mode) (outline)
+(import (only (files disk) new-line text-format?) (git) (git-mode) (git-diff) (git-log) (git-status) (git-commit) (git-apply) (diff-gutter) (conflicts) (files) (auto-mode) (outline)
         (transient) (syntax) (buffers) (document) (views) (layout) (keys) (commands) (modes) (ask) (jobs) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -120,6 +120,25 @@
                   (and file (%tracked? repository file) (not (%conflicted? repository file))
                        (diff-gutter:base (git:working-text repository "HEAD" file) (git:working-text repository "{index}" file)
                                          (lambda (bytes) (git:write-index! repository file bytes))))))))))
+
+(define (%worktree-file b)
+  (let ([p (files:path b)])
+    (and p (not (%blob? b))
+         (let ([repository (git:find-repository (path-parent p))])
+           (and repository
+                (let ([file (%relative repository p)])
+                  (and file (cons repository file))))))))
+
+(define (%file-conflicted? b)
+  (let ([f (%worktree-file b)])
+    (and f (%conflicted? (car f) (cdr f)))))
+
+;; As vc-git-resolve-when-done: staged only while git still calls the
+;; file unmerged, so a save after the merge was aborted stages nothing.
+(define (%stage-resolved b)
+  (let ([f (%worktree-file b)])
+    (when (and f (%conflicted? (car f) (cdr f)))
+      (git:stage (car f) (list (cdr f))))))
 
 (define (%refresh-marks repository command)
   (let ([root (%root repository)])
@@ -558,6 +577,8 @@
 (keys:bind! blob-keymap "n" next-blob)
 (keys:bind! blob-keymap "q" bury-or-kill)
 (hooks:add! diff-gutter:base-finders %base)
+(hooks:add! conflicts:file-checks %file-conflicted?)
+(hooks:add! conflicts:resolved %stage-resolved)
 (hooks:add! git:command-ended %refresh-marks)
 (hooks:add! git-mode:visitors %show-side)
 (hooks:add! files:directory-finders %blob-directory)

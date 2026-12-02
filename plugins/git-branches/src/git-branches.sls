@@ -119,12 +119,6 @@
          (git:merged? repository upstream branch)
          upstream)))
 
-(define (%main-branch repository)
-  (let ([locals (%local-names repository)])
-    (find (lambda (name) (member name locals))
-          (let ([default (git:config repository "init.defaultBranch")])
-            (if default (list default "main" "master" "trunk" "development") '("main" "master" "trunk" "development"))))))
-
 (define (prefer-remote-upstream names)
   (unless (%strings? names)
     (assertion-violation 'git-branches:prefer-remote-upstream "not a list of strings" names))
@@ -181,24 +175,32 @@
 (define (%default-start repository)
   (or (%local-at-point repository) (%remote-at-point repository) (%at-point '(commit stash)) (%current-branch repository)))
 
-(define (%read-start repository prompt name)
+(define (%read-start repository prompt name default)
   (let ([candidates (append (list "HEAD") (%refnames repository)
                             (filter (lambda (f) (let ([n (string-length f)]) (and (fx> n 5) (string=? "_HEAD" (substring f (fx- n 5) n)))))
                                     (directory-list (git:repository-git-folder repository))))])
-    (%read (string-append prompt (if name (string-append " " name) "") " starting at") candidates (%default-start repository))))
+    (%read (string-append prompt (if name (string-append " " name) "") " starting at") candidates default)))
 
-(define (%read-new-branch prompt)
-  (let ([repository (git-mode:current-repository)])
-    (case (question-order)
-      [(name-first)
-       (let ([name (%read-name repository (string-append prompt " named") #f)])
-         (list name (%read-start repository prompt name)))]
-      [else
-       (let ([start (%read-start repository prompt #f)])
-         (cond
-           [(%exists? repository start) (list (%read-name repository "Name for new branch" start) start)]
-           [(eq? (question-order) 'fallback) (list start (%read-start repository prompt start))]
-           [else (error 'git-branches (string-append "Not a valid starting-point: " start))]))])))
+;; As Magit's magit-branch-read-args: DEFAULT-START, or the branch or
+;; commit at point, is the start offered.
+(define read-new-branch
+  (case-lambda
+    [(prompt) (read-new-branch prompt #f)]
+    [(prompt default-start)
+     (unless (string? prompt) (assertion-violation 'git-branches:read-new-branch "not a string" prompt))
+     (unless (or (not default-start) (string? default-start))
+       (assertion-violation 'git-branches:read-new-branch "not a string or #f" default-start))
+     (let* ([repository (git-mode:current-repository)] [default (or default-start (%default-start repository))])
+       (case (question-order)
+         [(name-first)
+          (let ([name (%read-name repository (string-append prompt " named") #f)])
+            (list name (%read-start repository prompt name default)))]
+         [else
+          (let ([start (%read-start repository prompt #f default)])
+            (cond
+              [(%exists? repository start) (list (%read-name repository "Name for new branch" start) start)]
+              [(eq? (question-order) 'fallback) (list start (%read-start repository prompt start default))]
+              [else (error 'git-branches (string-append "Not a valid starting-point: " start))]))]))]))
 
 ;; A sequence of commands stops at the first that fails, which has said
 ;; Git error already.
@@ -346,7 +348,7 @@
 (define (%default-upstream repository branch)
   (let ([branches (remove branch (append (%local-names repository) (%remote-names repository)))])
     (or (let ([at (%branch-at-point)]) (and at (member at branches) at))
-        (let ([main (%main-branch repository)])
+        (let ([main (git:main-branch repository)])
           (and main (or (let ([r (string-append "origin/" main)]) (and (member r branches) r)) (and (member main branches) main))))
         (let ([previous (git:previous-branch repository)]) (and previous (member previous branches) previous)))))
 
@@ -410,19 +412,7 @@
       (error 'git-branches:configure-current "No branch is checked out"))
     (%show! repository configure-menu branch)))
 
-(define (%read-checkout)
-  (let* ([repository (git-mode:current-repository)] [current (%current-branch repository)]
-         [at (%at-point '(branch tag commit))]
-         [default (or (and at (not (equal? at current))
-                           (not (and (not current) (string=? (%commit-of repository at) (%commit-of repository "HEAD"))))
-                           at)
-                      (let ([p (git:previous-branch repository)]) (and p (not (equal? p current)) p)))])
-    (%read "Checkout" (remove current (%refnames repository)) default)))
-
-(define (%commit-of repository revision)
-  (car (git:output-lines (git:query repository (list "rev-parse" (string-append revision "^{commit}"))))))
-
-(commands:define-command (checkout [revision (%read-checkout)] [arguments (transient:arguments menu)])
+(commands:define-command (checkout [revision (git-mode:read-other-branch-or-commit "Checkout")] [arguments (transient:arguments menu)])
   "Checks out REVISION: a branch becomes the current one, anything else detaches HEAD."
   (unless (string? revision)
     (assertion-violation 'git-branches:checkout "not a string" revision))
@@ -439,7 +429,7 @@
     (cond
       [(member choice remotes) (list (without-remote choice) choice)]
       [(member choice locals) (list choice #f)]
-      [else (list choice (%read-start repository "Create" choice))])))
+      [else (list choice (%read-start repository "Create" choice (%default-start repository)))])))
 
 (define (%checkout-local-arguments) (%read-checkout-local))
 
@@ -460,7 +450,7 @@
                   (when (and (string=? (without-remote start) branch) (not (equal? remote (git:config repository "remote.pushDefault"))))
                     (git:set-config! repository (string-append "branch." branch ".pushRemote") remote))))))))))
 
-(commands:define-command (create-and-checkout [name+start (%read-new-branch "Create and checkout branch")]
+(commands:define-command (create-and-checkout [name+start (read-new-branch "Create and checkout branch")]
                                               [arguments (transient:arguments menu)])
   "Makes a branch at a start read, and checks it out; from a stash, with git stash branch."
   (let ([repository (git-mode:current-repository)] [name (car name+start)] [start (cadr name+start)])
@@ -471,7 +461,7 @@
             (git:run repository (append '("checkout") arguments (list "-b" name start)))
             (choose-upstream! repository name start))))))
 
-(commands:define-command (create [name+start (%read-new-branch "Create branch")])
+(commands:define-command (create [name+start (read-new-branch "Create branch")])
   "Makes a branch at a start read, staying on the current branch."
   (let ([repository (git-mode:current-repository)] [name (car name+start)] [start (cadr name+start)])
     (%in-sequence repository
@@ -654,7 +644,7 @@
 
 (define (%delete-current! repository branch force)
   (let* ([upstream (same-name-upstream repository branch)]
-         [target (if (and upstream (not (equal? upstream branch))) upstream (%main-branch repository))]
+         [target (if (and upstream (not (equal? upstream branch))) upstream (git:main-branch repository))]
          [target (and target (not (equal? target branch)) target)]
          [choice (ask:multiple-choice (string-append "Branch " branch " is checked out.  ")
                    (append (list (ask:option "d" "detach HEAD & delete" 'detach))

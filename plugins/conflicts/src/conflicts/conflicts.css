@@ -1,0 +1,52 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="conflicts.upper"] {
+    color: var(--conflicts-upper-color, revert-layer);
+    background-color: var(--conflicts-upper-background, var(--tuna-removed-surface));
+    font-weight: var(--conflicts-upper-font-weight, revert-layer);
+    font-style: var(--conflicts-upper-font-style, revert-layer);
+    font-family: var(--conflicts-upper-font-family, revert-layer);
+    font-size: var(--conflicts-upper-font-size, revert-layer);
+    text-decoration: var(--conflicts-upper-text-decoration, revert-layer);
+  }
+
+  [data-face="conflicts.lower"] {
+    color: var(--conflicts-lower-color, revert-layer);
+    background-color: var(--conflicts-lower-background, var(--tuna-added-surface));
+    font-weight: var(--conflicts-lower-font-weight, revert-layer);
+    font-style: var(--conflicts-lower-font-style, revert-layer);
+    font-family: var(--conflicts-lower-font-family, revert-layer);
+    font-size: var(--conflicts-lower-font-size, revert-layer);
+    text-decoration: var(--conflicts-lower-text-decoration, revert-layer);
+  }
+
+  [data-face="conflicts.base"] {
+    color: var(--conflicts-base-color, revert-layer);
+    background-color: var(--conflicts-base-background, var(--tuna-changed-surface));
+    font-weight: var(--conflicts-base-font-weight, revert-layer);
+    font-style: var(--conflicts-base-font-style, revert-layer);
+    font-family: var(--conflicts-base-font-family, revert-layer);
+    font-size: var(--conflicts-base-font-size, revert-layer);
+    text-decoration: var(--conflicts-base-text-decoration, revert-layer);
+  }
+
+  [data-face="conflicts.markers"] {
+    color: var(--conflicts-markers-color, var(--tuna-text-muted));
+    background-color: var(--conflicts-markers-background, var(--tuna-surface-subtle));
+    font-weight: var(--conflicts-markers-font-weight, revert-layer);
+    font-style: var(--conflicts-markers-font-style, revert-layer);
+    font-family: var(--conflicts-markers-font-family, revert-layer);
+    font-size: var(--conflicts-markers-font-size, revert-layer);
+    text-decoration: var(--conflicts-markers-text-decoration, revert-layer);
+  }
+}
+
+@layer defaults {
+  .conflicts-buttons {
+    display: flex;
+    gap: var(--conflicts-buttons-gap, var(--tuna-space-2, 0.25rem));
+    padding-block: var(--tuna-space-1, 0.125rem);
+    font-family: var(--tuna-font-ui);
+  }
+}

@@ -72,3 +72,18 @@
     (options:unset! git-mode:revert-buffers?)
     (git-status-test:press! "g")
     (check-equal? "more\n" (ending a))))
+
+(test "a refresh neither saves nor reverts a buffer of a file in the git folder, such as a todo list git waits for, as Magit's save predicate"
+  (let ([todo (files:visit (git-status-test:path "repo/.git/description"))])
+    (buffers:insert! todo 1 "edited\n")
+    (options:set! git-mode:save-repository-buffers (git-mode:saving save))
+    (git-status-test:press! "g")
+    (check (buffers:modified? todo))
+    (options:unset! git-mode:save-repository-buffers)
+    (git-status-test:press! "g")
+    (check-equal? '() (git-status-test:take-asked!))
+    (buffers:set-modified! todo #f)
+    (git-test/repositories:write-file! "repo/.git/description" "rewritten\n")
+    (git-status-test:press! "g")
+    (check-equal? "edited\n" (substring (document:text (buffers:document todo)) 0 7))
+    (buffers:kill! todo)))

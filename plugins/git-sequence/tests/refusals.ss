@@ -1,0 +1,100 @@
+(import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status)
+        (git-sequence) (git-status-test) (git-sequence-test) (git-test repositories))
+
+(define repo (git-sequence-test:repository!))
+
+(define git! git-sequence-test:git!)
+
+(define start (git-sequence-test:hash "HEAD"))
+
+(define (fresh!)
+  (git! "checkout" "-q" "-f" "main")
+  (git-sequence-test:reset-to! repo start)
+  (git-status-test:take-asked!)
+  (git-sequence-test:take-chosen!)
+  (git-status-test:go-to! "Head:"))
+
+(define (ran? word) (exists (lambda (c) (member word (git:command-arguments c))) (git:commands repo)))
+
+(define (config key) (git:config repo key))
+
+;; A change of f.txt that main's and other's own f.txt would overwrite,
+;; so git refuses to check either out.
+(define (block-checkout!)
+  (git-test/repositories:write-file! "repo/f.txt" "a\nlocal\nc\n")
+  (git-sequence-test:refresh! repo))
+
+(test "m d whose checkout git refuses stops there: nothing is pushed, merged, unset or deleted"
+  (fresh!)
+  (git! "checkout" "-q" "-b" "topic" "main~5")
+  (git! "push" "-q" "origin" "topic")
+  (git! "config" "branch.topic.pushRemote" "origin")
+  (git! "branch" "-q" "--set-upstream-to=main" "topic")
+  (block-checkout!)
+  (let ([topic (git-sequence-test:hash "topic")])
+    (git-sequence-test:choose! "main")
+    (git-status-test:press! "m")
+    (git-status-test:press! "d")
+    (check-equal? '("Merge \"topic\" into (default main): ") (git-sequence-test:take-chosen!))
+    (check-equal? "topic" (git:head-branch repo))
+    (check-equal? "origin" (config "branch.topic.pushRemote"))
+    (check-equal? topic (git-sequence-test:hash "topic"))
+    (check-equal? start (git-sequence-test:hash "main"))
+    (check (not (ran? "push")))
+    (check (not (ran? "-D"))))
+  (git! "checkout" "-q" "-f" "main")
+  (git! "branch" "-q" "-D" "topic"))
+
+(test "m d checks the branch out and absorbs the one left: merged, deleted"
+  (fresh!)
+  (git! "checkout" "-q" "-b" "topic" "main")
+  (git-test/repositories:write-file! "repo/t.txt" "t\n")
+  (git! "add" "t.txt")
+  (git! "commit" "-qm" "Topic")
+  (git! "branch" "-q" "--set-upstream-to=main" "topic")
+  (git-sequence-test:refresh! repo)
+  (git-sequence-test:choose! "main")
+  (git-status-test:press! "m")
+  (git-status-test:press! "d")
+  (test-runner:wait-until (lambda () (not (member "topic" (map git:branch-name (git:branches repo "refs/heads"))))))
+  (check-equal? "main" (git:head-branch repo))
+  (check-equal? "Topic" (git-sequence-test:subject "HEAD")))
+
+(test "A d whose checkout of the target git refuses stops there: no cherry-pick, no branch moves"
+  (fresh!)
+  (let ([other (git-sequence-test:hash "other")])
+    (block-checkout!)
+    (git-status-test:answer! "HEAD")
+    (git-sequence-test:choose! "other")
+    (git-status-test:press! "A")
+    (git-status-test:press! "d")
+    (check-equal? #f (git:sequence-state repo))
+    (check-equal? "main" (git:head-branch repo))
+    (check-equal? start (git-sequence-test:hash "main"))
+    (check-equal? other (git-sequence-test:hash "other"))
+    (check (not (ran? "cherry-pick")))))
+
+(test "A n whose checkout of the new branch git refuses stops there: no cherry-pick, main stays"
+  (fresh!)
+  (block-checkout!)
+  (git-status-test:answer! "HEAD" "origin/main" "spun")
+  (git-status-test:press! "A")
+  (git-status-test:press! "n")
+  (check-equal? #f (git:sequence-state repo))
+  (check-equal? "main" (git:head-branch repo))
+  (check-equal? start (git-sequence-test:hash "main"))
+  (check (not (ran? "cherry-pick"))))
+
+(test "r u with no upstream, whose setting of one git refuses, rebases nothing"
+  (fresh!)
+  (git! "branch" "-q" "--unset-upstream" "main")
+  (git-sequence-test:refresh! repo)
+  (git-test/repositories:write-file! "repo/.git/config.lock" "")
+  (git-sequence-test:choose! "clean")
+  (git-status-test:press! "r")
+  (git-status-test:press! "u")
+  (check (ran? "--set-upstream-to=clean"))
+  (check (not (ran? "rebase")))
+  (delete-file (git-status-test:path "repo/.git/config.lock"))
+  (check-equal? start (git-sequence-test:hash "HEAD"))
+  (git! "branch" "-q" "--set-upstream-to=origin/main" "main"))

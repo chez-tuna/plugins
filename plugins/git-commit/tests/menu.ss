@@ -29,11 +29,13 @@
         (list "- n" "Disable hooks" "--no-verify")
         (list "- R" "Claim authorship and reset author date" "--reset-author")
         (list "- A" "Override the author" (let ([a (find (lambda (x) (and (> (string-length x) 9) (string=? "--author=" (substring x 0 9)))) in)])
-                                            (if a (string-append "*" a) "--author=")))))
+                                            (if a (string-append "*" a) "--author=")))
+        (list "- C" "Reuse commit message" "--reuse-message=")))
 
 (test "c shows the commit menu, with Magit's groups and keys, its arguments starting from git-commit:arguments"
   (git-status-test:press! "c")
-  (check-equal? (list "Commit" (arguments-with '()) '("Create" ("c" "Commit")) '("Edit HEAD" ("e" "Extend") ("a" "Amend") ("w" "Reword")))
+  (check-equal? (list "Commit" (arguments-with '()) '("Create" ("c" "Commit")) '("Edit HEAD" ("e" "Extend") ("a" "Amend") ("w" "Reword"))
+                      '("Edit" ("f" "Fixup") ("s" "Squash") ("A" "Alter") ("n" "Augment") ("W" "Revise")))
                 (transient-test:menu)))
 
 (test "a switch toggles its argument; -A reads an author and sets --author=; C-g closes the menu"
@@ -129,10 +131,37 @@
   (options:set! git-commit:published-branches '("origin/main"))
   (git! "repo" "push" "-q" "origin" "main")
   (git-status-test:answer! #f)
-  (check-equal? '((git-commit "Abort")) (git-status-test:press-reporting! "c w"))
+  (check-equal? '((git-mode:confirm "Abort")) (git-status-test:press-reporting! "c w"))
   (check-equal? '(("This commit has already been published to origin/main.\nDo you really want to modify it? ") "*git: repo*")
                 (list (git-status-test:take-asked!) (git-status-test:shown-buffer)))
   (options:unset! git-commit:published-branches))
+
+(test "the published question names every publishing branch when there are several; amend-published in git-mode:no-confirm skips it"
+  (git! "repo" "branch" "-f" "pub" "origin/main")
+  (options:set! git-commit:published-branches '("origin/main" "pub" "origin/none"))
+  (check-equal? '("origin/main" "pub") (git-commit:publishing-branches repo "HEAD"))
+  (git-status-test:answer! #f)
+  (check-raises (lambda (c) (equal? "Abort" (condition-message c)))
+                (git-commit:check-published! repo "HEAD" (git-mode:confirmation rebase-published)))
+  (check-equal? '("origin/main\npub\n\nSome of these commits have already been published to 2 public branches.\nDo you really want to modify them? ")
+                (git-status-test:take-asked!))
+  (options:set! git-mode:no-confirm (list (git-mode:confirmation amend-published)))
+  (git-commit:check-published! repo "HEAD" (git-mode:confirmation amend-published))
+  (check-equal? '() (git-status-test:take-asked!))
+  (check-raises assertion-violation? (git-commit:check-published! repo "HEAD" (git-mode:confirmation discard)))
+  (options:unset! git-mode:no-confirm)
+  (options:unset! git-commit:published-branches)
+  (git! "repo" "branch" "-D" "pub"))
+
+(test "git-commit:remember-message! puts a message, its final blank lines dropped, on the history and says Message saved; the newest again is not added, and an empty one says No message"
+  (git-status-test:take-said!)
+  (git-commit:remember-message! "Remembered\n\nBody\n\n")
+  (check-equal? "Remembered\n\nBody" (car (git-commit:messages)))
+  (let ([n (length (git-commit:messages))])
+    (git-commit:remember-message! "Remembered\n\nBody\n")
+    (git-commit:remember-message! "\n")
+    (check-equal? n (length (git-commit:messages))))
+  (check-equal? '("Message saved" "Message saved" "No message") (git-status-test:take-said!)))
 
 (test "git-commit:ask-to-stage refuse raises Nothing staged; stage commits everything without asking"
   (git-test/repositories:write-file! "repo/a.py" "h\n")

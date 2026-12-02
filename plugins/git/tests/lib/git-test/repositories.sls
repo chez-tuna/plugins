@@ -139,3 +139,41 @@
             "git add lib.py\n"
             "printf 'L1 work\\nL3 bob\\nL4 staged\\nL5 bob\\nL6\\nnew\\nL7\\n' > lib.py\n"
             "printf 'fresh\\n' > new.txt\n"))))
+
+;; History for rewriting, at a fixed date so hashes repeat, origin/main
+;; at Base, so every commit on main is unpushed:
+;;   Base     f.txt a b c; g.txt 1 to 6
+;;   other    f.txt line 2 B1; g.txt lines 2 and 5 two-other, five-other
+;;   clean    adds h.txt
+;;   main     "Mine" f.txt line 2 B2; "Mine g" g.txt lines 2 and 5
+;;            two-mine, five-mine; then "Add x", "Edit x", "Polish x"
+(define (rewriting! name)
+  (let ([origin (string-append "origin-" name ".git")])
+    (git! "" "init" "-q" "--bare" "-b" "main" origin)
+    (git! "" "init" "-q" "-b" "main" name)
+    (git! name "config" "user.name" "Tuna")
+    (git! name "config" "user.email" "tuna@example.org")
+    (git! name "remote" "add" "origin" (string-append "../" origin))
+    (run! name "sh" "-c"
+          (string-append
+            "set -e\n"
+            "export GIT_AUTHOR_DATE=2026-01-01T12:00:00Z GIT_COMMITTER_DATE=2026-01-01T12:00:00Z\n"
+            "printf 'a\\nb\\nc\\n' > f.txt\n"
+            "printf '1\\n2\\n3\\n4\\n5\\n6\\n' > g.txt\n"
+            "git add . && git commit -qm Base\n"
+            "git push -q -u origin main 2>/dev/null\n"
+            "git checkout -qb other\n"
+            "printf 'a\\nB1\\nc\\n' > f.txt\n"
+            "printf '1\\ntwo-other\\n3\\n4\\nfive-other\\n6\\n' > g.txt\n"
+            "git commit -qam Other\n"
+            "git checkout -q main\n"
+            "git checkout -qb clean\n"
+            "printf 'h\\n' > h.txt; git add h.txt; git commit -qm Clean\n"
+            "git checkout -q main\n"
+            "printf 'a\\nB2\\nc\\n' > f.txt\n"
+            "git commit -qam Mine\n"
+            "printf '1\\ntwo-mine\\n3\\n4\\nfive-mine\\n6\\n' > g.txt\n"
+            "git commit -qam 'Mine g'\n"
+            "printf 'x1\\n' > x.txt; git add x.txt; git commit -qm 'Add x'\n"
+            "printf 'x1\\nx2\\n' > x.txt; git commit -qam 'Edit x'\n"
+            "printf 'x1\\nx2\\nx3\\n' > x.txt; git commit -qam 'Polish x'\n"))))

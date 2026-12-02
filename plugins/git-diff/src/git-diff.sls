@@ -30,6 +30,15 @@
 
 (define (%commit-spec name files tag) (%make-spec 'commit name files tag))
 
+;; What merging a revision into HEAD would change, as Magit's
+;; magit-merge-preview shows it.
+(define (preview-spec revision branch)
+  (unless (string? revision)
+    (assertion-violation 'git-diff:preview-spec "not a string" revision))
+  (unless (or (not branch) (string? branch))
+    (assertion-violation 'git-diff:preview-spec "not a string or #f" branch))
+  (%make-spec 'preview revision '() branch))
+
 (define (%spec-fields spec) (list (%spec-kind spec) (%spec-range spec) (%spec-files spec) (%spec-tag spec)))
 
 
@@ -103,14 +112,15 @@
        (cons i (if (and (fx< (fx+ i 2) (string-length range)) (char=? (string-ref range (fx+ i 2)) #\.)) 3 2))]
       [else (loop (fx+ i 1))])))
 
-(define (%spec-revisions spec)
+(define (%spec-revisions repository spec)
   (case (%spec-kind spec)
     [(unstaged) '()]
+    [(preview) (list "HEAD" (git:merge-tree repository (%spec-range spec)))]
     [(staged) (cons "--cached" (if (%spec-range spec) (list (%spec-range spec)) '()))]
     [else (list (%spec-range spec))]))
 
-(define (%spec-arguments spec)
-  (append (%spec-revisions spec) (if (null? (%spec-files spec)) '() (cons "--" (%spec-files spec)))))
+(define (%spec-arguments repository spec)
+  (append (%spec-revisions repository spec) (if (null? (%spec-files spec)) '() (cons "--" (%spec-files spec)))))
 
 (define (buffer-spec b)
   (unless (buffers:buffer? b)
@@ -125,6 +135,7 @@
     (case (%spec-kind spec)
       [(unstaged) "Unstaged changes"]
       [(staged) (if (%spec-range spec) (string-append "Changes from " (%spec-range spec) " to index") "Staged changes")]
+      [(preview) (string-append "Preview merge of " (%spec-range spec) " into " (or (%spec-tag spec) "HEAD"))]
       [else (if (%dots (%spec-range spec))
                 (string-append "Changes in " (%spec-range spec))
                 (string-append "Changes from " (%spec-range spec) " to working tree"))])
@@ -167,7 +178,7 @@
       [else #f])))
 
 (define (%diff-contents repository spec arguments)
-  (let ([files (git:diff repository (append arguments (%spec-arguments spec)))]
+  (let ([files (git:diff repository (append arguments (%spec-arguments repository spec)))]
         [revision (and (eq? (%spec-kind spec) 'committed) (%new-side (%spec-range spec)))]
         [old (%old-side repository spec)])
     (append
@@ -185,12 +196,12 @@
 
 (define (%side-in-diff section view)
   (let ([spec (buffers:with-buffer (views:buffer view) (git-mode:value))])
-    (and spec (memq (ui:section-type section) '(file hunk)) (%spec-kind spec))))
+    (and spec (not (eq? (%spec-kind spec) 'preview)) (memq (ui:section-type section) '(file hunk)) (%spec-kind spec))))
 
 (define (%diff-source b)
   (lambda (container external files)
     (let-values ([(repository spec arguments) (buffers:with-buffer b (values (git-mode:repository) (git-mode:value) (git:diff-arguments)))])
-      (git:diff-with repository (append arguments (%spec-revisions spec)) external files))))
+      (git:diff-with repository (append arguments (%spec-revisions repository spec)) external files))))
 
 (define (%diff-buffer repository)
   (let ([b (git-mode:buffer repository "git-diff" mode %refresh-diff!)])

@@ -9,7 +9,8 @@
 
 (define-enumeration confirmation
   (discard trash delete resurrect rename reverse stage-all-changes unstage-all-changes kill-process set-and-push
-   delete-unmerged-branch delete-branch-on-remote pop-stash drop-stash drop-stashes stash-apply-3way prune-stale-refspecs)
+   delete-unmerged-branch delete-branch-on-remote pop-stash drop-stash drop-stashes stash-apply-3way prune-stale-refspecs
+   abort-merge abort-rebase abort-cherry-pick abort-revert merge-dirty rebase-published amend-published)
   %confirmations)
 
 (define (%one-of names) (lambda (v) (and (memq v (enum-set->list (enum-set-universe names))) #t)))
@@ -302,12 +303,16 @@
   (%check-task 'git-mode:refresh-buffer)
   (%refresh-buffer! buffer))
 
+;; Files git keeps in its own folder, such as a todo list or a message
+;; it waits for, are no work of the repository's to save or revert.
 (define (%in-repository? repository)
-  (let ([root (%root repository)])
+  (let ([root (%root repository)] [git-folder (git:repository-git-folder repository)])
     (lambda (b)
       (let ([path (files:path b)])
-        (and path (fx>= (string-length path) (string-length root))
-             (string=? (substring path 0 (string-length root)) root))))))
+        (and path (%path-under? path root) (not (%path-under? path git-folder)))))))
+
+(define (%path-under? path folder)
+  (and (fx>= (string-length path) (string-length folder)) (string=? (substring path 0 (string-length folder)) folder)))
 
 (define (%save-repository-buffers! repository)
   (case (save-repository-buffers)
@@ -623,6 +628,163 @@
     (ask:choice (question prompt default)
                 (map (lambda (r) (cons r r)) (if default (cons default (remove default remotes)) remotes)))))
 
+;; The questions and their defaults are Magit's magit-read-* readers in
+;; magit-git.el, which merge, rebase, cherry-pick, revert and reset share.
+
+(define (%git-line repository arguments)
+  (guard (c [(git:failed-condition? c) #f])
+    (let ([ls (git:output-lines (git:query repository arguments))])
+      (and (pair? ls) (not (string=? (car ls) "")) (car ls)))))
+
+(define (%refnames repository)
+  (git:output-lines (git:query repository '("for-each-ref" "--format=%(refname:short)" "refs/heads" "refs/remotes" "refs/tags"))))
+
+(define (%special-refnames repository)
+  (cons "HEAD"
+        (filter (lambda (f) (let ([n (string-length f)]) (and (fx> n 5) (string=? "_HEAD" (substring f (fx- n 5) n)))))
+                (directory-list (git:repository-git-folder repository)))))
+
+(define (%current-branch repository) (git:head-branch repository))
+
+(define (%local-names repository) (map git:branch-name (git:branches repository "refs/heads")))
+
+;; A name git reads as more than one ref, such as a branch and a tag of
+;; one name, gets its namespace.
+(define (%qualified repository name prefix)
+  (if (%git-line repository (list "rev-parse" "--symbolic-full-name" name)) name (string-append prefix name)))
+
+(define (%name-branch repository commit)
+  (let ([plain (lambda (name) (and name (not (exists (lambda (c) (memv c '(#\~ #\^))) (string->list name))) name))])
+    (or (plain (%git-line repository (list "name-rev" "--name-only" "--no-undefined" "--refs=refs/heads/*" commit)))
+        (let ([remote (plain (%git-line repository (list "name-rev" "--name-only" "--no-undefined" "--refs=refs/remotes/*" commit)))])
+          (and remote (%without-prefix remote "remotes/"))))))
+
+(define (%section-at-point)
+  (let* ([v (views:current)] [b (and v (views:buffer v))])
+    (and b (%git-buffer? b) (ui:section-at v))))
+
+(define (%painted-branch-at-point)
+  (let* ([v (views:current)] [label (%label-at (buffers:document (views:buffer v)) (views:point v))])
+    (and label (%label-value label '(branch)))))
+
+(define (branch-or-commit-at-point)
+  (let ([s (%section-at-point)])
+    (and s
+         (let ([repository (%repository-of (views:buffer (views:current)))] [value (ui:section-value s)])
+           (case (ui:section-type s)
+             [(branch) (%qualified repository value "heads/")]
+             [(commit) (or (%painted-branch-at-point) (%name-branch repository value) value)]
+             [(tag) (%qualified repository value "tags/")]
+             [(unpushed unpulled) (%git-line repository (list "rev-parse" "--verify" "--abbrev-ref" value))]
+             [else #f])))))
+
+(define (%branch-at-point)
+  (let ([s (%section-at-point)])
+    (and s
+         (case (ui:section-type s)
+           [(branch) (ui:section-value s)]
+           [(commit) (or (%painted-branch-at-point)
+                         (%name-branch (%repository-of (views:buffer (views:current))) (ui:section-value s)))]
+           [else #f]))))
+
+(define (%commit-at-point)
+  (let ([s (%section-at-point)]) (and s (eq? (ui:section-type s) 'commit) (ui:section-value s))))
+
+(define (%read-revision prompt candidates default)
+  (let ([answer (ask:line-with-candidates (question prompt default) candidates default)])
+    (cond
+      [(not (string=? answer "")) answer]
+      [default default]
+      [else (error 'git-mode "Nothing selected")])))
+
+(define (%check-prompt who prompt)
+  (unless (string? prompt)
+    (assertion-violation who "not a string" prompt)))
+
+(define (%check-optional-string who v)
+  (unless (or (not v) (string? v))
+    (assertion-violation who "not a string or #f" v)))
+
+(define read-branch-or-commit
+  (case-lambda
+    [(prompt) (read-branch-or-commit prompt #f)]
+    [(prompt secondary-default)
+     (%check-prompt 'git-mode:read-branch-or-commit prompt)
+     (%check-optional-string 'git-mode:read-branch-or-commit secondary-default)
+     (let* ([repository (current-repository)] [branch (%branch-at-point)] [commit (%commit-at-point)]
+            [choices (append (%refnames repository) (%special-refnames repository))])
+       (%read-revision prompt (if (and commit (not branch)) (cons commit choices) choices)
+                       (or branch commit secondary-default (%current-branch repository))))]))
+
+(define (%other-default repository exclude secondary-default)
+  (let* ([current (%current-branch repository)] [at (branch-or-commit-at-point)]
+         [exclude (or exclude current)])
+    (values exclude
+            (or (and at (not (equal? at exclude))
+                     (not (and (not current) (equal? (git:resolve-commit repository at) (git:resolve-commit repository "HEAD"))))
+                     at)
+                (and current (not (equal? current exclude)) current)
+                secondary-default
+                (git:previous-branch repository)))))
+
+(define read-other-branch-or-commit
+  (case-lambda
+    [(prompt) (read-other-branch-or-commit prompt #f #f)]
+    [(prompt exclude) (read-other-branch-or-commit prompt exclude #f)]
+    [(prompt exclude secondary-default)
+     (%check-prompt 'git-mode:read-other-branch-or-commit prompt)
+     (%check-optional-string 'git-mode:read-other-branch-or-commit exclude)
+     (%check-optional-string 'git-mode:read-other-branch-or-commit secondary-default)
+     (let ([repository (current-repository)])
+       (let-values ([(exclude default) (%other-default repository exclude secondary-default)])
+         (%read-revision prompt (remove exclude (%refnames repository)) default)))]))
+
+(define (%split-commas s)
+  (let loop ([i 0] [start 0] [acc '()])
+    (cond
+      [(fx= i (string-length s)) (reverse (cons (substring s start i) acc))]
+      [(char=? (string-ref s i) #\,) (loop (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc))]
+      [else (loop (fx+ i 1) start acc)])))
+
+(define read-other-branches-or-commits
+  (case-lambda
+    [(prompt) (read-other-branches-or-commits prompt #f #f)]
+    [(prompt exclude) (read-other-branches-or-commits prompt exclude #f)]
+    [(prompt exclude secondary-default)
+     (%check-prompt 'git-mode:read-other-branches-or-commits prompt)
+     (%check-optional-string 'git-mode:read-other-branches-or-commits exclude)
+     (%check-optional-string 'git-mode:read-other-branches-or-commits secondary-default)
+     (let ([repository (current-repository)])
+       (let-values ([(exclude default) (%other-default repository exclude secondary-default)])
+         (let ([answers (filter (lambda (s) (not (string=? s "")))
+                                (%split-commas (ask:line-with-candidates (question prompt default) (remove exclude (%refnames repository)) default)))])
+           (cond
+             [(pair? answers) answers]
+             [default (list default)]
+             [else (error 'git-mode "Nothing selected")]))))]))
+
+(define read-other-local-branch
+  (case-lambda
+    [(prompt) (read-other-local-branch prompt #f #f)]
+    [(prompt exclude) (read-other-local-branch prompt exclude #f)]
+    [(prompt exclude secondary-default)
+     (%check-prompt 'git-mode:read-other-local-branch prompt)
+     (%check-optional-string 'git-mode:read-other-local-branch exclude)
+     (%check-optional-string 'git-mode:read-other-local-branch secondary-default)
+     (let* ([repository (current-repository)] [current (%current-branch repository)]
+            [locals (%local-names repository)]
+            [at (let ([b (%branch-at-point)]) (and b (member b locals) b))]
+            [exclude (or exclude current)]
+            [default (or (and at (not (equal? at exclude)) at)
+                         (and current (not (equal? current exclude)) current)
+                         secondary-default
+                         (git:previous-branch repository))]
+            [names (remove exclude locals)])
+       (when (null? names)
+         (error 'git-mode "Nothing to choose from"))
+       (ask:choice (question prompt default)
+                   (map (lambda (n) (cons n n)) (if (and default (member default names)) (cons default (remove default names)) names))))]))
+
 (define (value-at-point types)
   (unless (and (list? types) (for-all symbol? types))
     (assertion-violation 'git-mode:value-at-point "not a list of section types" types))
@@ -764,7 +926,9 @@
                                        (fxmax 0 (fx- (document:column doc p (buffers:with-buffer b (views:tab-width))) width)))
                                      0))))))))))
 
-(define (%visit-target view)
+(define (worktree-place view)
+  (unless (views:view? view)
+    (assertion-violation 'git-mode:worktree-place "not a view" view))
   (let* ([b (views:buffer view)] [repository (%repository-of b)] [root (git:repository-root repository)]
          [section (ui:section-at view)] [file-section (and section (diff-sections:file-section-of section b))]
          [side (and file-section (section-side file-section view))])
@@ -795,7 +959,7 @@
       (%visit-worktree! view other-view?))))
 
 (define (%visit-worktree! view other-view?)
-  (let-values ([(path line column) (%visit-target view)])
+  (let-values ([(path line column) (worktree-place view)])
     (let ([repository (and (file-directory? path) (git:find-repository path))])
       (unless (and repository (string=? (git:repository-root repository) (%with-slash path))
                    (exists (lambda (entry) (entry repository)) (hooks:entries repository-visitors)))

@@ -45,6 +45,8 @@
 
 (tables:define-table cherry-keymap "Keys in cherry buffers.")
 
+(tables:define-table select-keymap "Keys in a log to pick a commit from, git-log:select's.")
+
 (hooks:define-hook mode-hook "Called in each log buffer as its mode is set.")
 
 (hooks:define-hook reflog-mode-hook "Called in each reflog buffer as its mode is set.")
@@ -63,6 +65,15 @@
   (lighter "Git Reflog")
   (keymap reflog-keymap)
   (hook reflog-mode-hook)
+  (plugin-only #t))
+
+(hooks:define-hook select-mode-hook "Called in each log to pick a commit from as its mode is set.")
+
+(modes:define-major-mode select-mode
+  (parent mode)
+  (lighter "Git Select")
+  (keymap select-keymap)
+  (hook select-mode-hook)
   (plugin-only #t))
 
 (modes:define-major-mode cherry-mode
@@ -339,7 +350,9 @@
 
 (ui:define-link more-link double-limit)
 
-(define (%refresh-log! b)
+(define (%refresh-log! b) (%refresh-log-under! b '()))
+
+(define (%refresh-log-under! b header)
   (buffers:with-buffer b
     (let* ([repository (git-mode:repository)] [v (git-mode:value)] [arguments (%value-ref v 'arguments)]
            [files (%value-ref v 'files)]
@@ -348,6 +361,7 @@
            [uncommitted (and (> changed 0) changed)])
       (buffers:reconcile! b (document:token (buffers:document b) 0)
         (append
+          header
           (guard (c [(git:failed-condition? c)
                      (map (lambda (l) (%line '() l "\n")) (%lines (git:command-output (git:failure-command c))))])
             (let-values ([(rows entries) (%rows repository (%value-ref v 'revisions) arguments files uncommitted (and status (git:status-head status)))])
@@ -410,6 +424,70 @@
       (when (eq? (views:buffer view) b)
         (views:set-point! view (or (views:next-stop view 0) 0))))
     b))
+
+;; As Magit's magit-log-select.
+(define %select-arguments '("-n256" "--graph"))
+
+(define-record-type %choice
+  (sealed #t)
+  (fields usage pick quit))
+
+(define %choices (make-weak-eq-hashtable))
+
+(define (%draw-usage node view)
+  (haml (:p.git-log-select-usage (views:draw-children view node))))
+
+(buffers:define-kind %usage (draw %draw-usage))
+
+;; Tuna has no header line, so the usage is the first line of the log.
+(define (%refresh-select! b)
+  (let ([choice (eq-hashtable-ref %choices b #f)])
+    (%refresh-log-under! b (if choice (list (%usage '() (%choice-usage choice) "\n")) '()))))
+
+(define (%squash-subject? s)
+  (exists (lambda (p) (%starts? s p)) '("squash!" "fixup!" "amend!")))
+
+(define (select repository usage pick quit)
+  (unless (git:repository? repository) (assertion-violation 'git-log:select "not a repository" repository))
+  (unless (string? usage) (assertion-violation 'git-log:select "not a string" usage))
+  (unless (procedure? pick) (assertion-violation 'git-log:select "not a procedure" pick))
+  (unless (or (not quit) (procedure? quit)) (assertion-violation 'git-log:select "not a procedure or #f" quit))
+  (let* ([from (git-mode:value-at-point '(commit))] [initial (and from (git:resolve-commit repository from))]
+         [b (git-mode:buffer repository "git-log-select" select-mode %refresh-select!)])
+    (eq-hashtable-set! %choices b (make-%choice usage pick quit))
+    (%set-local! b git-mode:value-name %value-name git-mode:side %side-in-log diff-sections:source (%log-source b)
+                 arguments %select-arguments)
+    (git-mode:show-value! b (%value (list (or (%current-branch repository) "HEAD")) %select-arguments '() #f))
+    (git-mode:show-buffer! b)
+    (let ([v (layout:selected-view)])
+      (when (eq? (views:buffer v) b)
+        (unless (and initial (%go-to-commit! v b initial))
+          (let ([rows (filter (lambda (s) (eq? (ui:section-type s) 'commit)) (ui:top-sections b))])
+            (let ([first (or (find (lambda (s) (not (%squash-subject? (or (git:summary repository (ui:section-value s)) "")))) rows)
+                             (and (pair? rows) (car rows)))])
+              (if first
+                  (views:set-point! v (ui:section-heading-start first))
+                  (views:set-point! v (or (views:next-stop v 0) 0))))))))
+    (ask:message usage)
+    b))
+
+(define (%chosen who)
+  (let* ([b (buffers:current)] [choice (and b (eq-hashtable-ref %choices b #f))])
+    (unless choice (error who "Not in a log to pick a commit from"))
+    choice))
+
+(commands:define-command (select-pick)
+  "Picks the commit at point: kills the log, quitting its view, and calls the procedure that asked for the commit."
+  (let* ([choice (%chosen 'git-log:select-pick)] [commit (git-mode:value-at-point '(commit))])
+    (unless commit (error 'git-log:select-pick "No commit at point"))
+    (commands:run git-mode:quit '(4))
+    ((%choice-pick choice) commit)))
+
+(commands:define-command (select-quit)
+  "Kills the log to pick a commit from, quitting its view, and calls the asker's quit procedure."
+  (let ([choice (%chosen 'git-log:select-quit)])
+    (commands:run git-mode:quit '(4))
+    (when (%choice-quit choice) ((%choice-quit choice)))))
 
 (define (%from-menu! revisions menu-arguments uncommitted?)
   (let-values ([(files arguments) (git-mode:arguments-files menu-arguments)])
@@ -986,6 +1064,13 @@
 (keys:bind! git-mode:keymap "l" show-menu)
 (keys:bind! git-mode:keymap "L" show-section-arguments-menu)
 (keys:bind! git-mode:keymap "Y" cherry)
+(keys:bind! select-keymap "." select-pick)
+(keys:bind! select-keymap "e" select-pick)
+(keys:bind! select-keymap "C-c C-c" select-pick)
+(keys:bind! select-keymap "q" select-quit)
+(keys:bind! select-keymap "C-c C-k" select-quit)
+(keys:bind! select-keymap "C-c C-b" keys:undefined)
+(keys:bind! select-keymap "C-c C-f" keys:undefined)
 (keys:bind! keymap "+" double-limit)
 (keys:bind! keymap "-" half-limit)
 (keys:bind! keymap "=" toggle-limit)

@@ -61,6 +61,38 @@
     (assertion-violation 'with-editor:environment "not a variable name" variable))
   (list (cons variable (program-requests:launcher-command %kind))))
 
+(define %edit-procedures (make-eqv-hashtable))
+
+(define %next-edit-procedure 0)
+
+;; An environment names its procedure by a number, the only thing a
+;; request carries back; the entry goes with the request it answers.
+(define (%serve-procedure request)
+  (let* ([arguments (program-requests:request-arguments request)]
+         [id (string->number (or (program-requests:request-variable request "TUNA_EDIT_PROCEDURE") ""))]
+         [edit (and id (hashtable-ref %edit-procedures id #f))])
+    (when id (hashtable-delete! %edit-procedures id))
+    (if (and edit (pair? arguments)
+             (guard (c [(not (cancelled? c)) (report c) #f])
+               (edit (%resolved (program-requests:request-directory request) (car arguments)))
+               #t))
+        (program-requests:answer! request "")
+        (program-requests:refuse! request))))
+
+(define %procedure-kind
+  (program-requests:define-kind "edit-procedure" '("TUNA_EDIT_PROCEDURE") (lambda (request) #f) %serve-procedure))
+
+(define (procedure-environment variable edit)
+  (unless (and (string? variable) (fx> (string-length variable) 0))
+    (assertion-violation 'with-editor:procedure-environment "not a variable name" variable))
+  (unless (procedure? edit)
+    (assertion-violation 'with-editor:procedure-environment "not a procedure" edit))
+  (let ([id %next-edit-procedure])
+    (set! %next-edit-procedure (+ id 1))
+    (hashtable-set! %edit-procedures id edit)
+    (list (cons variable (program-requests:launcher-command %procedure-kind))
+          (cons "TUNA_EDIT_PROCEDURE" (number->string id)))))
+
 (define (%waiting-buffer who)
   (let ([b (buffers:current)])
     (unless (and b (eq-hashtable-ref %edits b #f))

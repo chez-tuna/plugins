@@ -106,7 +106,7 @@
 
 (define-record-type (%entry %make-entry entry?)
   (sealed #t)
-  (fields key description type command command-arguments argument reader variable choices level))
+  (fields key description type command command-arguments argument reader variable choices level shown?))
 
 (define %default-entry-level 4)
 
@@ -118,19 +118,19 @@
   (%check-entry-parts 'transient:command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:command "not a command" command))
-  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level))
+  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level #f))
 
 (define (staying-command key description command . command-arguments)
   (%check-entry-parts 'transient:staying-command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:staying-command "not a command" command))
-  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level))
+  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level #f))
 
 (define (switch key description argument)
   (%check-entry-parts 'transient:switch key description)
   (unless (string? argument)
     (assertion-violation 'transient:switch "not a string" argument))
-  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level))
+  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level #f))
 
 (define (valued-switch key description argument reader)
   (%check-entry-parts 'transient:valued-switch key description)
@@ -138,7 +138,7 @@
     (assertion-violation 'transient:valued-switch "not a string" argument))
   (unless (procedure? reader)
     (assertion-violation 'transient:valued-switch "not a procedure" reader))
-  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level))
+  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level #f))
 
 (define variable
   (case-lambda
@@ -154,7 +154,7 @@
        (assertion-violation 'transient:variable "neither a list of strings nor a procedure" choices))
      (unless (or (not fallback) (procedure? fallback))
        (assertion-violation 'transient:variable "neither a procedure nor #f" fallback))
-     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level)]))
+     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level #f)]))
 
 (define (%format-parts who format)
   (let ([n (string-length format)])
@@ -171,7 +171,7 @@
   (%format-parts 'transient:switches format)
   (unless (and (list? choices) (pair? choices) (for-all string? choices))
     (assertion-violation 'transient:switches "not a list of strings" choices))
-  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level))
+  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level #f))
 
 (define (%switches-arguments e)
   (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
@@ -183,7 +183,18 @@
   (unless (entry? e)
     (assertion-violation 'transient:at-level "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
-               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) level))
+               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) level (%entry-shown? e)))
+
+;; As Transient's :if: an entry drawn only while its predicate holds, so
+;; a menu offers what its subject's state allows; keyed as every entry,
+;; its keys may be several.
+(define (shown-if predicate e)
+  (unless (procedure? predicate)
+    (assertion-violation 'transient:shown-if "not a procedure" predicate))
+  (unless (entry? e)
+    (assertion-violation 'transient:shown-if "not an entry" e))
+  (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
+               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e) predicate))
 
 (options:define-option default-level 4 (lambda (v) (and (fixnum? v) (fx<= 1 v 7) #t))
   "The level of a menu that has none of its own: a menu shows the entries at or below its level.")
@@ -492,7 +503,10 @@
                      (%text s 'transient:define-menu (%settings-title settings)))]
          [drawn '()] [level (%menu-level menu)])
     (define (entry-datum e)
-      (let ([description (and (fx<= (%entry-level e) level) (%text s (%entry-maker e) (%entry-description e)))])
+      (let ([description (and (fx<= (%entry-level e) level)
+                              (or (not (%entry-shown? e))
+                                  (%call s 'transient:shown-if (%entry-shown? e) (lambda (v) #t) "a predicate that raised"))
+                              (%text s (%entry-maker e) (%entry-description e)))])
         (and description
              (begin
                (set! drawn (cons (cons (%entry-key e) e) drawn))
