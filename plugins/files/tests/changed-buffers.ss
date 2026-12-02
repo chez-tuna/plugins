@@ -1,4 +1,5 @@
-(import (tuna) (test) (hooks) (options) (ask) (commands) (buffers) (files) (files-test))
+(import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (buffers) (files) (files-test)
+        (only (chezscheme) bytes-allocated))
 
 (options:set! files:require-final-newline #t)
 
@@ -88,3 +89,23 @@
       (check-equal? (list '() (list typed)) (list reloaded left))
       (check-equal? '("typed before\n" #t) (list (files-test:text typed) (buffers:modified? typed))))
     (files:not-modified typed)))
+
+(define (ten-megabytes n)
+  (let ([line (format "(define (line-~a x) (+ x ~a)) ; padding padding padding\n" n n)])
+    (apply string-append (make-list (quotient 10000000 (string-length line)) line))))
+
+(test "a 10 MB file reloaded four times keeps none of its old texts in the edit log once each reload's batch ends"
+  (files-test:write-text! "~/big.txt" (ten-megabytes 0))
+  (let ([big (files:visit "~/big.txt")] [retained (lambda () (test-runner:collect-garbage) (bytes-allocated))])
+    (define (reload! n)
+      (files-test:write-text! "~/big.txt" (ten-megabytes n))
+      (files:revert-changed-buffers (lambda (buffer) (eq? buffer big)))
+      (test-runner:wait-for-batch))
+    (reload! 1)
+    (let ([base (retained)])
+      (reload! 2)
+      (reload! 3)
+      (reload! 4)
+      (check (< (- (retained) base) (* 4 1024 1024))))
+    (check-equal? '(() #f) (list (buffers:edits-since big (buffers:version big)) (buffers:edits-since big (- (buffers:version big) 1))))
+    (check-equal? (ten-megabytes 4) (files-test:text big))))

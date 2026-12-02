@@ -5,7 +5,7 @@
   (make-buffer-record buffer-record? buffer-name buffer-name-set! buffer-doc buffer-doc-set!
    buffer-frozen? buffer-frozen?-set! buffer-version buffer-version-set! buffer-save-stamp
    buffer-save-stamp-set! buffer-log buffer-log-set!
-   buffer-logged buffer-logged-set! buffer-scope buffer-scope-set! buffer-layers buffer-layers-set!
+   buffer-logged buffer-logged-set! buffer-log-size buffer-log-size-set! buffer-scope buffer-scope-set! buffer-layers buffer-layers-set!
    buffer-anchors buffer-bare buffer-bare-set! buffer-silent? buffer-silent?-set! buffer-read-only? buffer-read-only?-set!
    make-edit-record edit-record? edit-record-buffer edit-record-version edit-record-start edit-record-removed
    edit-record-inserted edit-record-removed-length edit-record-inserted-length edit-record-moves?
@@ -26,12 +26,12 @@
   (define-record-type (buffer make-buffer-record buffer-record?)
     (sealed #t)
     (fields (mutable name) (mutable doc) (mutable frozen?) (mutable version) (mutable save-stamp)
-            (mutable log) (mutable logged) (mutable scope) (mutable layers) anchors (mutable bare)
+            (mutable log) (mutable logged) (mutable log-size) (mutable scope) (mutable layers) anchors (mutable bare)
             (mutable silent?) (mutable read-only?))
     (protocol
       (lambda (new)
         (lambda (name doc scope silent?)
-          (new name doc #f 0 0 (make-vector 16 #f) 0 scope '() (make-weak-eq-hashtable) '(#f . #f) silent? #f)))))
+          (new name doc #f 0 0 (make-vector 16 #f) 0 0 scope '() (make-weak-eq-hashtable) '(#f . #f) silent? #f)))))
 
   ;; Anchors and the log's trim map positions through thousands of edits,
   ;; so an edit keeps its lengths and whether it moves positions at all.
@@ -97,6 +97,9 @@
   "Whether point also stops between the code points of a grapheme cluster, so that one of its marks can be edited alone.")
 (options:define-option revert-function #f (lambda (v) (or (not v) (commands:command? v)))
   "The command buffers:revert-buffer runs to make the current buffer again from its source, or #f when nothing does; a buffer's mode or maker sets it locally.")
+
+(options:define-option log-limit 160000 (lambda (v) (and (integer? v) (exact? v) (>= v 0)))
+  "The most a buffer's edit log holds once a batch ends: the characters its edits removed and inserted, plus 32 per edit. A log past it then drops its oldest edits until it holds at most half of it. 0 keeps no edit past the batch that made it.")
 
 (options:define-option stale-function #f (lambda (v) (or (not v) (procedure? v)))
   "A procedure of a buffer that returns true when the buffer's source changed since the buffer was made from it, or #f when the buffer declares no test; a buffer's mode or maker sets it locally, beside buffers:revert-function.")
@@ -1162,6 +1165,11 @@
   (define (log-ref b version)
     (vector-ref (buffer-log b) (fx- (fx- version (log-base b)) 1)))
 
+  (define (edit-size e)
+    (fx+ 32 (fx+ (edit-record-removed-length e) (edit-record-inserted-length e))))
+
+  (define logged-in-batch (make-eq-hashtable))
+
   (define (log-append! b e)
     (let* ([log (buffer-log b)] [n (buffer-logged b)]
            [log (if (fx< n (vector-length log))
@@ -1171,7 +1179,9 @@
                       (buffer-log-set! b v)
                       v))])
       (vector-set! log n e)
-      (buffer-logged-set! b (fx+ n 1))))
+      (buffer-logged-set! b (fx+ n 1))
+      (buffer-log-size-set! b (fx+ (buffer-log-size b) (edit-size e)))
+      (eq-hashtable-set! logged-in-batch b #t)))
 
   (define (edits-after b version)
     (and (fx>= version (log-base b))
@@ -1235,6 +1245,7 @@
                      (let ([e (make-edit b (fx+ (buffer-version b) 1) start removed inserted removed-spans
                                          (if travels? (travelling-spans-of b start new-end) '()) silent?)])
                        (buffer-doc-set! b doc)
+                       (buffer-bare-set! b '(#f . #f))
                        (buffer-frozen?-set! b #f)
                        (log-append! b e)
                        (advance-version! b silent?)
@@ -1802,24 +1813,36 @@
           (change-spans! who l lo hi
             (lambda (store) (spans-take! store lo hi (lambda (a e x) (equal? x v)))))))))
 
-  ;; At idle each log keeps its last thousand edits, after its anchors have
-  ;; moved to the present, since an anchor is moved through the log.
-  (define log-limit 1000)
+  ;; Code may take a version and read the edits since without pausing
+  ;; between, as a yank taking back its own edits does, so a log is trimmed
+  ;; only once its batch ends. Its anchors move to the present first, since
+  ;; an anchor is moved through the log. It is trimmed to half its limit,
+  ;; since a trim moves every anchor of the buffer and copies the edits kept.
+  (define (trim-log! b)
+    (let ([limit (with-current b log-limit)])
+      (when (> (buffer-log-size b) limit)
+        (vector-for-each anchor-current-position (hashtable-keys (buffer-anchors b)))
+        (let ([log (buffer-log b)] [n (buffer-logged b)] [target (quotient limit 2)])
+          (let loop ([first 0] [size (buffer-log-size b)])
+            (if (and (fx< first n) (> size target))
+                (loop (fx+ first 1) (fx- size (edit-size (vector-ref log first))))
+                (let ([kept (make-vector (fxmax 16 (fx* 2 (fx- n first))) #f)])
+                  (do ([j first (fx+ j 1)]) ((fx= j n))
+                    (vector-set! kept (fx- j first) (vector-ref log j)))
+                  (call-with-cancellation-masked
+                    (lambda (restore)
+                      (buffer-log-set! b kept)
+                      (buffer-logged-set! b (fx- n first))
+                      (buffer-log-size-set! b size))))))))))
 
-  (define (trim-logs!)
-    (for-each
-      (lambda (b)
-        (let ([n (buffer-logged b)])
-          (when (fx> n log-limit)
-            (vector-for-each anchor-current-position (hashtable-keys (buffer-anchors b)))
-            (let ([kept (make-vector (fx* 2 log-limit) #f)])
-              (do ([j 0 (fx+ j 1)]) ((fx= j log-limit))
-                (vector-set! kept j (vector-ref (buffer-log b) (fx+ (fx- n log-limit) j))))
-              (call-with-cancellation-masked
-                (lambda (restore)
-                  (buffer-log-set! b kept)
-                  (buffer-logged-set! b log-limit)))))))
-      made))
+  (define (trim-logs! ended)
+    (guard (c [(not (cancelled? c)) (report c)])
+      (vector-for-each
+        (lambda (b)
+          (eq-hashtable-delete! logged-in-batch b)
+          (when (buffer-live? b) (trim-log! b)))
+        (hashtable-keys logged-in-batch)))
+    (ended))
 
   (define (atoms-between doc start end)
     (let* ([unit (document:unit atoms)] [first (document:offset doc start unit)])
@@ -1850,7 +1873,7 @@
   (tables:set! kinds 'document:raw-byte
     (make-kind-entry 'document:raw-byte 'atom #f 'both 'all #f #f #f #t #f (lambda (atom) "\xFFFD;") (current-owner)))
 
-  (timers:run-when-idle 1 trim-logs!)
+  (advice-add! batch-ended trim-logs!)
   (timers:run-when-idle 1 forget-unmade!))
 
 (import %internals)

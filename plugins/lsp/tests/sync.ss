@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (timers) (tables) (buffers) (document) (views) (layout)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout)
         (files) (diagnostics) (lsp) (lsp-test servers))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -112,9 +112,10 @@
     (publish! now "now")
     (test-runner:wait-until (lambda () (pair? (diagnostics:in a))))
     (check-equal? '("now") (map diagnostics:diagnostic-message (diagnostics:in a)))
-    (do ([i 0 (+ i 1)]) ((= i 1100)) (buffers:with-silent-edits a (buffers:replace! a 1 1 "x") (buffers:replace! a 1 2 "")))
-    (timers:set-idle! #t)
+    (buffers:with-buffer a (options:set-local! buffers:log-limit 0))
+    (buffers:with-silent-edits a (buffers:replace! a 1 1 "x") (buffers:replace! a 1 2 ""))
     (test-runner:wait-until (lambda () (not (buffers:document-at a now))))
+    (buffers:with-buffer a (options:unset-local! buffers:log-limit))
     (publish! now "too old")
     (publish! (buffers:version a) "newest")
     (test-runner:wait-until (lambda () (equal? '("newest") (map diagnostics:diagnostic-message (diagnostics:in a)))))))

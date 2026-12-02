@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (timers) (buffers) (document) (files) (views) (layout)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (buffers) (document) (files) (views) (layout)
         (docs-at-point) (diagnostics) (diagnostics-test marks) (diagnostics-test reporter))
 
 (define (raised? who message)
@@ -95,9 +95,10 @@
                    (diagnostics:make-diagnostic '(2 . 0) '(2 . 5) (diagnostics:severity hint) "second line"))
              then))
     (check-equal? '(("alpha" info "first word") ("delta" hint "second line")) (diagnostics-test/marks:all-seen notes))
-    (do ([i 0 (+ i 1)]) ((= i 1100)) (buffers:with-silent-edits notes (buffers:replace! notes 1 1 "x") (buffers:replace! notes 1 2 "")))
-    (timers:set-idle! #t)
+    (buffers:with-buffer notes (options:set-local! buffers:log-limit 0))
+    (buffers:with-silent-edits notes (buffers:replace! notes 1 1 "x") (buffers:replace! notes 1 2 ""))
     (test-runner:wait-until (lambda () (not (buffers:document-at notes then))))
+    (buffers:with-buffer notes (options:unset-local! buffers:log-limit))
     (check-equal? #f (diagnostics:report! linter notes (list (diagnostics:make-diagnostic 1 2 (diagnostics:severity info) "late")) then))
     (check-equal? '(("alpha" info "first word") ("delta" hint "second line")) (diagnostics-test/marks:all-seen notes))
     (buffers:replace! notes 1 10 "")))

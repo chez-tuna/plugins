@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (modes) (buffers) (options) (timers) (syntax-highlighting) (syntax-highlighting-test)
+(import (tuna) (test) (test-runner) (modes) (buffers) (options) (syntax-highlighting) (syntax-highlighting-test)
         (syntax-highlighting-test marks))
 
 (define faces syntax-highlighting-test/marks:faces)
@@ -36,10 +36,9 @@
   (let ([q (pieces-buffer "q" "#a\n#b\n#c\n")])
     (open-gate! q 1)
     (faces-become q '(("#a" comment)))
-    (do ([i 0 (+ i 1)]) ((= i 1001)) (buffers:insert! q 1 "\n"))
-    (timers:set-idle! #t)
+    (buffers:with-buffer q (options:set-local! buffers:log-limit 0))
+    (buffers:insert! q 1 "\n")
     (test-runner:wait-until (lambda () (not (buffers:edits-since q 0))))
-    (timers:set-idle! #f)
     (open-gate! q 2)
     (open-gate! q 3)
     (faces-become q '(("#a" comment) ("#b" comment)))))

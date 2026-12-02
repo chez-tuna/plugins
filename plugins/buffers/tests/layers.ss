@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (timers) (buffers) (document) (buffers-test marks) (buffers-test))
+(import (tuna) (test) (buffers) (document) (buffers-test marks) (buffers-test))
 
 (buffers:define-layer hl (priority 10))
 (buffers:define-layer low)
@@ -59,17 +59,6 @@
     (buffers:replace! t 1 1 "abc")
     (check-equal? #t (buffers:set-spans! h 0 4 '((1 3 old)) v))
     (check-equal? '((4 6 old)) (spans-of h t))))
-
-(test "at idle a log keeps its last thousand edits, anchors moved first still follow, and spans from before the log return #f"
-  (let* ([t (buffers-test:fresh "abc\n")] [early (buffers:anchor t 3)])
-    (do ([i 0 (+ i 1)]) ((= i 1500)) (buffers:replace! t 1 1 "x"))
-    (check-equal? 1500 (length (buffers:edits-since t 0)))
-    (timers:set-idle! #t)
-    (test-runner:wait-until (lambda () (not (buffers:edits-since t 0))))
-    (timers:set-idle! #f)
-    (check-equal? '(#f #f 1000) (list (buffers:edits-since t 0) (buffers:edits-since t 499) (length (buffers:edits-since t 500))))
-    (check-equal? '(#f 1003 1503) (list (buffers:map-position t 3 0) (buffers:map-position t 3 500) (buffers:anchor-position early)))
-    (check-equal? #f (buffers:set-spans! (buffers:layer t hl) 0 3 '((1 2 a)) 10))))
 
 (define (spans-in piece)
   (let ([b (buffers-test:fresh "\n")])

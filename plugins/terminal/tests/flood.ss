@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (document) (terminal) (terminal-test))
+(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (document) (terminal) (terminal-test)
+        (only (chezscheme) bytes-allocated))
 
 (define (text-lines t) (terminal-test:lines (terminal-test:text t)))
 
@@ -45,3 +46,17 @@
     (terminal:send! t "yes '' | head -n 6000; echo after\r")
     (terminal-test:wait-for t "\nafter\n$ ")
     (check (exists (lambda (w) (terminal-test:index-of w "[Output was lost here.]")) written))))
+
+(test "a terminal fed output for a long run keeps its edit log within buffers:log-limit"
+  (let ([t (terminal-test:shell!)] [retained (lambda () (test-runner:collect-garbage) (bytes-allocated))])
+    (define (run! n)
+      (terminal:send! t (format "for i in $(seq 1 4000); do echo line $i of run ~a; sleep 0.0001; done; echo done-~a\r" n n))
+      (terminal-test:wait-for t (format "\ndone-~a\n$ " n)))
+    (run! 1)
+    (run! 2)
+    (let ([base (retained)])
+      (run! 3)
+      (run! 4)
+      (run! 5)
+      (check (< (- (retained) base) (* 2 1024 1024))))
+    (buffers:kill! t)))

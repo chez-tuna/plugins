@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (timers) (buffers) (document))
+(import (tuna) (test) (buffers) (document))
 
 (define (raised? who message)
   (lambda (c)
@@ -16,12 +16,3 @@
     (check-equal? '("one\nTWO\n" "one\nTWO\n" "one\ntwo\n" "9876543210one\ntwo\n") (list (at 13) (at 12) (at 11) (at 10)))
     (check-raises (raised? 'buffers:document-at "not a version of the buffer") (buffers:document-at b 14))
     (check-raises (raised? 'buffers:document-at "not a buffer") (buffers:document-at 'b 0))))
-
-(test "once the edit log no longer holds the edits since a version, its content is #f"
-  (let ([t (buffers:make "trimmed" "abc\n")])
-    (do ([i 0 (+ i 1)]) ((= i 1500)) (buffers:replace! t 1 1 "x"))
-    (timers:set-idle! #t)
-    (test-runner:wait-until (lambda () (not (buffers:document-at t 499))))
-    (timers:set-idle! #f)
-    (check-equal? '(#f #f 504)
-      (list (buffers:document-at t 0) (buffers:document-at t 499) (string-length (document:text (buffers:document-at t 500)))))))

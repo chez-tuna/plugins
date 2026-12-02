@@ -1,4 +1,4 @@
-(import (tuna) (test) (tables) (document) (buffers) (kill-ring-test md) (kill-ring-test blocks) (kill-ring))
+(import (tuna) (test) (test-runner) (tables) (options) (document) (buffers) (kill-ring-test md) (kill-ring-test blocks) (kill-ring))
 
 (define (raised? who message)
   (lambda (c)
@@ -202,6 +202,33 @@
     (check-raises (raised? 'buffers:insert! "the text of guarded is read-only") (kill-ring:insert! g 2 two-places))
     (check-equal? "aaa\nbbb\nccc\n" (contents g))
     (buffers:kill! g)))
+
+(define (pausing-kill then)
+  (kill-ring:make-kill (list "x")
+    (lambda (buffer position)
+      (let ([after (buffers:insert! buffer position (make-string 1100 #\x))])
+        (test-runner:wait-for-batch)
+        (then after)))))
+
+;; 1,100 characters weigh 1,132, past the limit of 1,000, so the batch's
+;; end drops the edit.
+(define (limited-buffer name)
+  (let ([b (buffers:make name "one\n")])
+    (buffers:with-buffer b (options:set-local! buffers:log-limit 1000))
+    b))
+
+(test "a kill whose procedure pauses past the batch that dropped its edits from the log goes in, naming no range"
+  (let ([w (limited-buffer "paused")])
+    (check-equal? '() (kill-ring:insert! w 1 (pausing-kill values)))
+    (check-equal? (+ 1100 4) (string-length (contents w)))
+    (buffers:kill! w)))
+
+(test "one that then raises takes back nothing it can no longer find and raises its own condition"
+  (let ([w (limited-buffer "paused-refused")])
+    (check-raises (raised? 'yank "refused")
+      (kill-ring:insert! w 1 (pausing-kill (lambda (after) (error 'yank "refused")))))
+    (check-equal? (+ 1100 4) (string-length (contents w)))
+    (buffers:kill! w)))
 
 (test "a kill with its own procedure is never joined to another, nor another to it"
   (let ([handled (kill-ring:make-kill (list "ab" "cd") (lambda (buffer position) position))])

@@ -257,23 +257,26 @@
   ;; A kill of several parts, or one with its own yank procedure, makes
   ;; several edits, so one refused after others went in would leave half
   ;; a yank. Every edit since, after-edit hooks' too, is taken back with
-  ;; splice!, which asks no kind that could refuse.
+  ;; splice!, which asks no kind that could refuse. A yank procedure that
+  ;; paused may find the log trimmed past the version, and then nothing
+  ;; can be taken back.
   (define (restore! buffer version)
     (for-each
       (lambda (e)
         (let ([start (buffers:edit-start e)])
           (buffers:splice! buffer start (+ start (buffers:piece-length (buffers:edit-inserted e)))
             (buffers:edit-removed e))))
-      (reverse (buffers:edits-since buffer version))))
+      (reverse (or (buffers:edits-since buffer version) '()))))
 
-  ;; The edit log holds every insertion, whatever made it, so a yank
-  ;; procedure need not account for its own, padding and added lines
-  ;; included. An insertion that fitting widened removes the tokens
-  ;; around the place and puts them back; the new ones are those after
-  ;; that many, as buffers:insert! counts the position after. Ranges are
-  ;; kept last first, and an edit moves only those that end past its
-  ;; start, so a yank made from the top down, as a rectangle's is, moves
-  ;; none and is read in one pass.
+  ;; The edit log holds every insertion of a batch, whatever made it, so a
+  ;; yank procedure need not account for its own, padding and added lines
+  ;; included; one that pauses past its batch may find them gone, and then
+  ;; names no range. An insertion that fitting widened removes the tokens
+  ;; around the place and puts them back; the new ones are those after that
+  ;; many, as buffers:insert! counts the position after. Ranges are kept
+  ;; last first, and an edit moves only those that end past its start, so a
+  ;; yank made from the top down, as a rectangle's is, moves none and is
+  ;; read in one pass.
   (define (inserted-since buffer version)
     (define (moved p start removed inserted)
       (cond
@@ -290,7 +293,7 @@
                 (cons (cons (caar acc) (fxmax (cdr r) (cdar acc))) (cdr acc))
                 (cons r acc)))
           '() ascending)))
-    (let loop ([edits (buffers:edits-since buffer version)] [ranges '()])
+    (let loop ([edits (or (buffers:edits-since buffer version) '())] [ranges '()])
       (if (null? edits)
           (filter (lambda (r) (< (car r) (cdr r))) (reverse ranges))
           (let* ([e (car edits)] [start (buffers:edit-start e)]

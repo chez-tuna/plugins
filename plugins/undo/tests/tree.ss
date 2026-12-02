@@ -87,10 +87,8 @@
 (test "edits the buffer no longer keeps when a history is installed start a new history, with a warning naming the buffer"
   (let ([f (buffers:make "trimmed" "\n")])
     (check-equal? #t (undo:attach! f))
-    (do ([i 0 (+ i 1)]) ((= i 1100)) (buffers:replace! f 1 1 "x"))
-    ;; A buffer drops its oldest edits once the user has been idle a
-    ;; second, and only a key starts an idle period.
-    (test-user:press! "C-g")
+    (buffers:with-buffer f (options:set-local! buffers:log-limit 0))
+    (buffers:replace! f 1 1 "x")
     (test-runner:wait-until (lambda () (not (buffers:edits-since f 0))))
     (check-equal? '((undo "edits were made that undo could not record, so the history of trimmed starts again"))
       (undo-test/edits:reports-during (lambda () (check-equal? #f (undo:install! f #f 0)))))

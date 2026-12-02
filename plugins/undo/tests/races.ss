@@ -35,10 +35,8 @@
 
 (test "a skipped first record the buffer no longer keeps is warned of when the history starts, though silent edits came after"
   (let ([f (skip-first-record! "first-dropped")])
-    (do ([i 0 (+ i 1)]) ((= i 1100)) (buffers:with-silent-edits f (buffers:replace! f 1 1 "x")))
-    ;; A buffer drops its oldest edits once the user has been idle a
-    ;; second, and only a key starts an idle period.
-    (test-user:press! "C-g")
+    (buffers:with-buffer f (options:set-local! buffers:log-limit 0))
+    (buffers:with-silent-edits f (buffers:replace! f 1 1 "x"))
     (test-runner:wait-until (lambda () (not (buffers:edits-since f 0))))
     (buffers:with-silent-edits f (buffers:replace! f 1 1 "x"))
     (check-equal? '((undo "edits were made that undo could not record, so the history of first-dropped starts again"))
