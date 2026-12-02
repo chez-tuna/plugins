@@ -269,6 +269,13 @@
     (check-equal? '(#f ()) (list (buffers:read-only? open) (files-test:take-said!)))
     (check-raises (test-runner:raised-with 'buffers:replace! "protected.txt is read-only") (buffers:replace! b 1 1 "x"))))
 
+(test "a visit of a file the user may not read raises, naming the file and the reason, and makes no buffer"
+  (files-test:write-text! "~/unreadable.txt" "secret\n")
+  (files-test:set-mode! "~/unreadable.txt" #o000)
+  (check-equal? '("failed for ~/unreadable.txt: permission denied" #f)
+    (list (guard (c [(i/o-filename-error? c) (condition-message c)]) (files:visit "~/unreadable.txt"))
+          (files:buffer-visiting "~/unreadable.txt"))))
+
 (test "a read-only file buffer is still reverted from its file, and stays read-only"
   (let ([b (files:visit "~/protected.txt")])
     (files-test:set-mode! "~/protected.txt" #o644)

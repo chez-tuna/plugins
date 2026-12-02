@@ -222,7 +222,7 @@
 
 (module %internals
   (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash entry-format
-   entry-left-alone entry-left-alone-set!
+   entry-left-alone entry-left-alone-set! entry-missing
    entry-live? visited-buffers buffer-at open-buffer! remember-read! take-read!
    move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
    open-pending! save-visits! mark-temporary! end-temporary! temporary-buffer?)
@@ -250,7 +250,8 @@
   (define-record-type entry
     (sealed #t)
     (fields buffer (mutable path) (mutable given-name) (mutable length) (mutable hash)
-            (mutable format) (mutable holder) (mutable job) (mutable waiters) (mutable left-alone)))
+            (mutable format) (mutable holder) (mutable job) (mutable waiters) (mutable left-alone)
+            (mutable missing)))
 
   (define by-buffer (make-eq-hashtable))
   (define by-path (make-hashtable string-hash string=?))
@@ -436,7 +437,8 @@
       (lambda ()
         (let* ([b (buffers:make (name-for! path) doc)]
                [e (make-entry b path (buffers:name b) length hash
-                    (if read (contents-format read) plain-text-format) #f #f '() #f)])
+                    (if read (contents-format read) plain-text-format) #f #f '() #f
+                    (and read (contents-missing? read)))])
           (unless (and read (eq? doc (contents-document read)))
             (buffers:set-modified! b #t))
           (when (and read (contents-write-protected? read))
@@ -485,7 +487,7 @@
                 e)
               (let ([name (name-for! path)])
                 (buffers:rename! b name)
-                (let ([e (make-entry b path name 0 fnv-basis plain-text-format #f #f '() #f)])
+                (let ([e (make-entry b path name 0 fnv-basis plain-text-format #f #f '() #f #t)])
                   (add-entry! e)
                   (save-visits!)
                   e)))))))
@@ -500,6 +502,7 @@
             (entry-length-set! e (car result))
             (entry-hash-set! e (cadr result))
             (entry-left-alone-set! e #f)
+            (entry-missing-set! e #f)
             (when (= version (buffers:version b))
               (buffers:set-modified! b #f))
             (save-visits!)))
@@ -514,6 +517,7 @@
         (entry-length-set! e (contents-length read))
         (entry-hash-set! e (contents-hash read))
         (entry-left-alone-set! e #f)
+        (entry-missing-set! e #f)
         (entry-format-set! e (contents-format read)))))
 
   ;; As Emacs's delete-trailing-whitespace, text the buffer refuses to
@@ -735,16 +739,36 @@
       (assertion-violation 'files:visit "a folder visitor returned no buffer" b))
     b))
 
+(define (%tell-reverted b)
+  (ask:message (format "Reverted ~a" (buffers:name b))))
+
 (define (%completed b)
   (when (end-temporary! b)
     (buffers:with-buffer b (after-visit b)))
   b)
 
+;; Emacs's find-file asks before it reads an unmodified buffer again;
+;; the reread loses nothing of the user's, so it is made without asking.
+;; The file is looked at under the entry lock, so a save still writing
+;; it is recorded first, and its write is no other program's change.
+(define (%revisited b)
+  (let ([e (entry-of b)])
+    (with-entry-lock 'files:visit e
+      (lambda ()
+        (when (entry-live? e)
+          (if (and (not (entry-missing e)) (not (file-exists? (entry-path e))))
+              (ask:message (format "File ~a no longer exists" (abbreviated-path (entry-path e))))
+              (let-values ([(reloaded left) (revert-changed-buffers (lambda (x) (eq? x b)))])
+                (cond
+                  [(memq b reloaded) (%tell-reverted b)]
+                  [(memq b left) (ask:message (format "~a changed on disk; unsaved edits kept" (buffers:name b)))]))))))
+    (%completed b)))
+
 (define (visit path)
   (check-path 'files:visit path)
   (let ([path (true-path path)])
     (cond
-      [(buffer-at path) => %completed]
+      [(buffer-at path) => %revisited]
       [else
        (guard (c [(%folder? c) (%visit-folder path c)])
          (let-values ([(doc length hash) (read-document path)])
@@ -839,7 +863,7 @@
   (raise (condition (%make-canceled) (make-who-condition who) (make-message-condition "Canceled"))))
 
 (define (%confirm-overwrite who path)
-  (when (and (file-exists? path) (not (ask:y-or-n? "File exists; overwrite? ")))
+  (when (and (file-exists? path) (not (ask:y-or-n? (format "File ~a exists; overwrite? " (abbreviated-path path)))))
     (%cancel who)))
 
 (define (%confirm-save who path)
@@ -850,7 +874,7 @@
          (%cancel who))
        (run-job who %folder-maker folder (lambda (made) (void)) #f)]
       [(and (file-exists? path) (not (writable? path))
-            (not (ask:yes-or-no? "File is write-protected; try to save anyway? ")))
+            (not (ask:yes-or-no? (format "File ~a is write-protected; try to save anyway? " (abbreviated-path path)))))
        (%cancel who)])))
 
 (define (%check-file-to-save who path buffer)
@@ -889,14 +913,21 @@
 ;; The file is read under the entry lock, so a save still writing it is
 ;; done and recorded first, and its write is no other program's change;
 ;; that save may also leave nothing to save.
-(define (%confirm-changed-on-disk buffer e)
-  (when (and (with-entry-lock 'files:save-buffer e
-               (lambda ()
-                 (and (entry-live? e) (buffers:modified? buffer)
-                      (let ([on-disk (car (run-operation 'files:save-buffer %fingerprinter (list (entry-path e))))])
-                        (and on-disk (not (equal? on-disk (list (entry-length e) (entry-hash e)))))))))
-             (not (ask:yes-or-no? (format "~a changed on disk since it was read; save anyway? " (abbreviated-path (entry-path e))))))
-    (%cancel 'files:save-buffer)))
+(define (%save-over-change? buffer e)
+  (or (not (with-entry-lock 'files:save-buffer e
+             (lambda ()
+               (and (entry-live? e) (buffers:modified? buffer)
+                    (let ([on-disk (car (run-operation 'files:save-buffer %fingerprinter (list (entry-path e))))])
+                      (and on-disk (not (equal? on-disk (list (entry-length e) (entry-hash e))))))))))
+      (case (ask:multiple-choice (format "~a changed on disk since it was read; save anyway? " (abbreviated-path (entry-path e)))
+              (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no)
+                    (ask:option "r" "reload and discard your edits" 'reload)))
+        [(yes) #t]
+        [(reload)
+         (revert-from-file buffer)
+         (%tell-reverted buffer)
+         #f]
+        [else (%cancel 'files:save-buffer)])))
 
 (commands:define-command (save-buffer [buffer (buffers:current)])
   "Saves BUFFER to its file when it is modified, asking for a file when it visits none and files:offer-save? is true there."
@@ -911,11 +942,11 @@
        ;; Asked outside the entry lock, so other saves of the buffer do not
        ;; wait on the user.
        (%confirm-save 'files:save-buffer (entry-path e))
-       (%confirm-changed-on-disk buffer e)
-       (with-entry-lock 'files:save-buffer e
-         (lambda ()
-           (when (and (entry-live? e) (buffers:modified? buffer))
-             (save! 'files:save-buffer e))))]
+       (when (%save-over-change? buffer e)
+         (with-entry-lock 'files:save-buffer e
+           (lambda ()
+             (when (and (entry-live? e) (buffers:modified? buffer))
+               (save! 'files:save-buffer e)))))]
       [else
        (let ([path (%ask-file-name 'files:save-buffer "File to save in: " buffer)])
          (%confirm-overwrite 'files:save-buffer path)
@@ -1057,9 +1088,13 @@
                    (ask:message "Reverted buffer")))])))))))
 
 (commands:define-command (not-modified [buffer (buffers:current)])
-  "Marks BUFFER unmodified, as a save does, without writing."
+  "Marks BUFFER unmodified, as a save does, without writing; run as a command with a prefix argument, marks it modified."
   (check-buffer 'files:not-modified buffer)
-  (buffers:set-modified! buffer #f))
+  (if (eq? (commands:this-command) not-modified)
+      (let ([modified? (and (commands:prefix-argument) #t)])
+        (buffers:set-modified! buffer modified?)
+        (ask:message (if modified? "Modification-flag set" "Modification-flag cleared")))
+      (buffers:set-modified! buffer #f)))
 
 (define (%unsaved-kept? buffer)
   (exists (lambda (entry) (entry buffer)) (hooks:entries unsaved-kept)))
@@ -1154,7 +1189,11 @@
         (%unsaved-kept? buffer)
         (and (not (entry-of buffer)) (not (buffers:with-buffer buffer (offer-save?))))
         (and (fx> (string-length name) 0) (char=? (string-ref name 0) #\space))
-        (ask:y-or-n? (format "Buffer ~a has unsaved text; kill anyway? " name)))))
+        (case (ask:multiple-choice (format "Buffer ~a has unsaved text; kill anyway? " name)
+                (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no) (ask:option "s" "save and then kill" 'save)))
+          [(yes) #t]
+          [(save) (save-buffer buffer) #t]
+          [else #f]))))
 
 (define (%operation-path who path)
   (check-path who path)

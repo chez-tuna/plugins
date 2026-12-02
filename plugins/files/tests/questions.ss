@@ -2,9 +2,6 @@
 
 (options:set! files:require-final-newline #t)
 
-;; The texts of the overwrite, write-protection and kill questions, and a
-;; refusal's message, are left out: they are to change to name the file
-;; and to read as sentences.
 (define (canceled-by who) (lambda (c) (and (files:canceled-condition? c) (eq? who (condition-who c)))))
 
 (define (raised-by who) (lambda (c) (and (error? c) (eq? who (condition-who c)))))
@@ -24,8 +21,7 @@
   (files-test:write-text! "~/taken.txt" "taken\n")
   (readers! "~/taken.txt" #f)
   (check-reported (canceled-by 'files:write-file) (lambda () (buffers:with-buffer draft (commands:run files:write-file))))
-  (let ([asked (files-test:questions)])
-    (check-equal? '("Write file: " 2) (list (car asked) (length asked))))
+  (check-equal? '("Write file: " "File ~/taken.txt exists; overwrite? ") (files-test:questions))
   (check-equal? '(#f "taken\n") (list (files:path draft) (files-test:read-text "~/taken.txt")))
   (parameterize ([commands:prefix-argument '(4)]) (buffers:with-buffer draft (commands:run files:write-file)))
   (check-equal? (list '("Write file: ") (files-test:expand "~/taken.txt") "draft\n")
@@ -38,7 +34,8 @@
   (buffers:replace! draft 1 1 "a ")
   (options:set! ask:yes-or-no-reader (files-test:answer #f))
   (check-raises (canceled-by 'files:save-buffer) (files:save-buffer draft))
-  (check-equal? '(1 "draft\n" #t) (list (length (files-test:questions)) (files-test:read-text "~/taken.txt") (buffers:modified? draft)))
+  (check-equal? '(("File ~/taken.txt is write-protected; try to save anyway? ") "draft\n" #t)
+    (list (files-test:questions) (files-test:read-text "~/taken.txt") (buffers:modified? draft)))
   (options:set! ask:yes-or-no-reader (files-test:answer #t))
   (files:save-buffer draft)
   (check-equal? '(1 "a draft\n" "444")
@@ -52,6 +49,14 @@
   (let ([asked (files-test:questions)])
     (check-equal? '("Write file: " 3) (list (car asked) (length asked))))
   (check-equal? "c b a draft\n" (files-test:read-text "~/taken.txt")))
+
+(test "the question about replacing a file given as a folder names the file in that folder"
+  (files-test:folder! "~/shelf")
+  (files-test:write-text! "~/shelf/taken.txt" "shelved\n")
+  (readers! "~/shelf/" #f)
+  (check-reported (canceled-by 'files:write-file) (lambda () (buffers:with-buffer draft (commands:run files:write-file))))
+  (check-equal? '(("Write file: " "File ~/shelf/taken.txt exists; overwrite? ") "shelved\n")
+    (list (files-test:questions) (files-test:read-text "~/shelf/taken.txt"))))
 
 (test "a buffer written to a file named as the buffer keeps its name"
   (let ([named (buffers:make "named.txt" "named")])
@@ -155,12 +160,14 @@
   (let ([unsaved (buffers:make "*unsaved*" "")] [internal (buffers:make " *internal*" "")] [note (buffers:make "*note*" "")]
         [later (buffers:make "*later*" "")])
     (buffers:replace! unsaved 1 1 "text")
-    (options:set! ask:y-or-n-reader (files-test:answer #f))
-    (check-equal? '(#f 1 #t) (list (commands:run kill unsaved) (length (files-test:questions)) (buffers:live? unsaved)))
-    (options:set! ask:y-or-n-reader (files-test:answer #t))
+    (options:set! ask:multiple-choice-reader (files-test:pressing "n"))
+    (check-equal? '(#f ("Buffer *unsaved* has unsaved text; kill anyway? ") #t)
+      (list (commands:run kill unsaved) (files-test:questions) (buffers:live? unsaved)))
+    (check-equal? '(("y" "yes") ("n" "no") ("s" "save and then kill")) (files-test:offered))
+    (options:set! ask:multiple-choice-reader (files-test:pressing "y"))
     (check-equal? '(#t 1 #f) (list (commands:run kill unsaved) (length (files-test:questions)) (buffers:live? unsaved)))
     (buffers:replace! internal 1 1 "text")
-    (options:set! ask:y-or-n-reader (files-test:answer #f))
+    (options:set! ask:multiple-choice-reader (files-test:pressing "n"))
     (check-equal? '(#f 1 #t) (list (commands:run kill one) (length (files-test:questions)) (buffers:live? one)))
     (hooks:add! files:unsaved-kept keep-all)
     (buffers:replace! note 1 1 "text")
@@ -170,6 +177,13 @@
     (buffers:replace! later 1 1 "text")
     (check (buffers:kill! later))
     (check-equal? '() (files-test:questions))))
+
+(test "save and then kill saves a modified file buffer, then kills it, as Emacs's kill-buffer offers"
+  (let ([saved (files:visit "~/saved-then-killed.txt")])
+    (buffers:replace! saved 1 1 "kept")
+    (options:set! ask:multiple-choice-reader (files-test:pressing "s"))
+    (check-equal? '(#t ("Buffer saved-then-killed.txt has unsaved text; kill anyway? ") #f "kept\n")
+      (list (commands:run kill saved) (files-test:questions) (buffers:live? saved) (files-test:read-text "~/saved-then-killed.txt")))))
 
 (test "files:directory is the folder of a buffer's file, else the home folder; without a buffer it is the current buffer's"
   (check-equal? (map files-test:expand '("~/new/folder/" "~/" "~/"))

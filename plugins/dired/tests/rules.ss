@@ -53,6 +53,21 @@
   (test-user:press! "U")
   (check-equal? '("  ." "  .." "  .hidden" "  A.txt" "  b.txt" "  sub") (marks)))
 
+(test "m on the last two entries marks both and leaves point on the last, since a listing has no line after its entries"
+  (dired-test:goto! "b.txt")
+  (test-user:press! "m m")
+  (check-equal? '("sub" ("  ." "  .." "  .hidden" "  A.txt" "* b.txt" "* sub")) (list (dired-test:point-name) (marks)))
+  (test-user:press! "U"))
+
+(test "U says how many marks it removed, as Dired does"
+  (dired-test:goto! "A.txt")
+  (test-user:press! "m m")
+  (check-equal? "2 marks removed" (dired-test:press-for-message! "U"))
+  (dired-test:goto! "A.txt")
+  (test-user:press! "d")
+  (check-equal? "1 mark removed" (dired-test:press-for-message! "U"))
+  (check-equal? "0 marks removed" (dired-test:press-for-message! "U")))
+
 (test "a prefix repeats, and a negative one marks the entries above"
   (dired-test:goto! "b.txt")
   (test-user:press! "2 m")
@@ -91,6 +106,13 @@
   (check-equal? '("  ." "  .." "  .hidden" "  A.txt" "* b.txt" "* link" "* sub") (marks))
   (test-user:press! "C-u * /")
   (check-equal? '("  ." "  .." "  .hidden" "  A.txt" "* b.txt" "* link" "  sub") (marks))
+  (test-user:press! "U"))
+
+(test "* /, * @ and * * say how many entries they marked, or with a prefix unmarked, in Dired's words, a directory being a folder"
+  (check-equal? '("1 folder marked" "1 symbolic link marked" "1 executable file marked" "0 folders marked")
+    (map dired-test:press-for-message! '("* /" "* @" "* *" "* /")))
+  (check-equal? '("1 folder unmarked" "0 folders unmarked" "1 symbolic link unmarked")
+    (map dired-test:press-for-message! '("C-u * /" "C-u * /" "C-u * @")))
   (test-user:press! "U"))
 
 (test "killing a marked listing asks nothing, and C-x C-s in it asks for no file and writes nothing, since files:offer-save? is #f there"

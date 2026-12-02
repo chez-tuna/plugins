@@ -121,5 +121,5 @@
     (test-user:press! "C-x o")
     (layout:switch-to-buffer (buffers:find "defs.txt"))
     (choose! "M-s r" "five")
-    (test-user:press! "RET")
+    (press-until-shown! "RET" "a.txt")
     (check-equal? (list #t '("a.txt" 5)) (list (eq? (jump-history-test:view) shown-a) (here)))))

@@ -17,7 +17,7 @@
   (options:set! ask:file-name-reader (files-test:answer "~/taken.txt"))
   (options:set! ask:y-or-n-reader (files-test:answer #f))
   (check-equal? '("Canceled" 1) (refused "C-x C-w"))
-  (check-equal? '(("Write file: " "File exists; overwrite? ") "taken\n") (list (files-test:questions) (files-test:read-text "~/taken.txt"))))
+  (check-equal? '(("Write file: " "File ~/taken.txt exists; overwrite? ") "taken\n") (list (files-test:questions) (files-test:read-text "~/taken.txt"))))
 
 (test "C-x x g in a buffer that visits no file says so, naming the buffer"
   (check-equal? '("*draft* visits no file" 1) (refused "C-x x g")))

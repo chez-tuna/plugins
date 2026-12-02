@@ -740,8 +740,8 @@
 (commands:define-command (unmark-all [buffer (buffers:current)])
   "Removes every mark in the listing BUFFER."
   (%check-listing 'dired:unmark-all buffer)
-  (%change-marks! buffer (%entries buffer) (lambda (e) #f))
-  (void))
+  (let ([n (%change-marks! buffer (%entries buffer) (lambda (e) #f))])
+    (ask:message (if (fx= n 1) "1 mark removed" (format "~a marks removed" n)))))
 
 (commands:define-command (toggle-marks [buffer (buffers:current)])
   "Marks with * the unmarked entries of BUFFER and unmarks those marked *, or only the entries in the region."
@@ -756,29 +756,32 @@
           [else (document:node-attribute e 'mark)])))
     (void)))
 
-(define (%mark-kind! who buffer predicate)
+(define (%mark-kind! who buffer predicate kind)
   (%check-listing who buffer)
-  (let ([mark (if (commands:prefix-argument) #f #\*)])
-    (%change-marks! buffer
-      (filter (lambda (e) (predicate (document:node-attribute e 'attributes))) (%entries buffer))
-      (lambda (e) mark))
-    (void)))
+  (let* ([mark (if (commands:prefix-argument) #f #\*)]
+         [n (%change-marks! buffer
+              (filter (lambda (e) (predicate (document:node-attribute e 'attributes))) (%entries buffer))
+              (lambda (e) mark))])
+    (ask:message (format "~a ~a~a ~amarked" n kind (if (fx= n 1) "" "s") (if mark "" "un")))))
 
 (commands:define-command (mark-folders [buffer (buffers:current)])
   "Marks every folder of BUFFER with *; with a prefix argument, unmarks them."
   (%mark-kind! 'dired:mark-folders buffer
-    (lambda (a) (eq? (file-attributes-type a) (file-type folder)))))
+    (lambda (a) (eq? (file-attributes-type a) (file-type folder)))
+    "folder"))
 
 (commands:define-command (mark-links [buffer (buffers:current)])
   "Marks every symbolic link of BUFFER with *; with a prefix argument, unmarks them."
   (%mark-kind! 'dired:mark-links buffer
-    (lambda (a) (eq? (file-attributes-type a) (file-type link)))))
+    (lambda (a) (eq? (file-attributes-type a) (file-type link)))
+    "symbolic link"))
 
 (commands:define-command (mark-executables [buffer (buffers:current)])
   "Marks every file of BUFFER that some user may execute, folders left out, with *; with a prefix argument, unmarks them."
   (%mark-kind! 'dired:mark-executables buffer
     (lambda (a) (and (not (eq? (file-attributes-type a) (file-type folder)))
-                     (not (fx= 0 (fxand (file-attributes-mode a) #o111)))))))
+                     (not (fx= 0 (fxand (file-attributes-mode a) #o111)))))
+    "executable file"))
 
 (define (%count-prefix prefix)
   (and (fixnum? prefix) (not (fx= prefix 0)) prefix))

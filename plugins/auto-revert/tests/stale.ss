@@ -5,12 +5,6 @@
 
 (define (read-file name) (call-with-input-file (home name) get-string-all))
 
-(define asked '())
-
-(define (answering reply) (lambda (question) (set! asked (cons question asked)) reply))
-
-(define (take-asked!) (let ([a (reverse asked)]) (set! asked '()) a))
-
 (define (contains? s part)
   (and s (let loop ([i 0])
            (and (<= (+ i (string-length part)) (string-length s))
@@ -19,7 +13,7 @@
 (define (canceled-reports thunk)
   (map files:canceled-condition? (test-runner:reports-during thunk 1)))
 
-(options:set! ask:yes-or-no-reader (answering #f) ask:y-or-n-reader (answering #t))
+(options:set! ask:multiple-choice-reader (files-test:pressing "n") ask:y-or-n-reader (files-test:answer #t))
 
 (file-watch-test:write! "notes.txt" "one\ntwo\n")
 
@@ -47,23 +41,23 @@
 
 (test "typing in a Stale buffer asks nothing"
   (test-user:type! "more ")
-  (check-equal? '() (take-asked!))
+  (check-equal? '() (files-test:questions))
   (check-equal? "mine more one\ntwo\n" (auto-revert-test:text notes)))
 
 (test "C-x C-s on a Stale buffer asks save anyway, naming the file; no writes nothing and keeps the mark"
   (check-equal? '(#t) (canceled-reports (lambda () (test-user:press! "C-x C-s"))))
-  (check-equal? (list question) (take-asked!))
+  (check-equal? (list question) (files-test:questions))
   (check-equal? "theirs 1, again\n" (read-file "notes.txt"))
   (check (auto-revert:stale? notes)))
 
 (test "yes writes the buffer and clears the mark"
-  (options:set! ask:yes-or-no-reader (answering #t))
+  (options:set! ask:multiple-choice-reader (files-test:pressing "y"))
   (test-user:press! "C-x C-s")
   (test-runner:wait-until (lambda () (not (buffers:modified? notes))))
-  (check-equal? (list question) (take-asked!))
+  (check-equal? (list question) (files-test:questions))
   (check-equal? '("mine more one\ntwo\n" #f #f)
     (list (read-file "notes.txt") (buffers:modified? notes) (auto-revert:stale? notes)))
-  (options:set! ask:yes-or-no-reader (answering #f)))
+  (options:set! ask:multiple-choice-reader (files-test:pressing "n")))
 
 (test "C-x x g on a Stale buffer reverts it, discarding the edits as one edit, and clears the mark; undo brings the edits back"
   (test-user:type! "edit ")
@@ -114,9 +108,9 @@
   (file-watch-test:write! "todo.txt" "todo\n")
   (let ([todo (files:visit (home "todo.txt"))])
     (buffers:replace! todo 1 1 "mine ")
-    (take-asked!)
+    (files-test:questions)
     (check-equal? '(#t) (canceled-reports (lambda () (test-user:press! "C-x s"))))
-    (check-equal? (list "Save file ~/notes.txt? " question) (take-asked!))
+    (check-equal? (list "Save file ~/notes.txt? " question) (files-test:questions))
     (check-equal? '(#t #t) (map buffers:modified? (list notes todo)))
     (files:not-modified todo)))
 

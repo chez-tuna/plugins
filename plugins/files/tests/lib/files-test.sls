@@ -67,6 +67,16 @@
 
 (define (questions) (let ([q (reverse %asked)]) (set! %asked '()) q))
 
+(define %offered '())
+
+(define (pressing key)
+  (lambda (question options)
+    (set! %asked (cons question %asked))
+    (set! %offered (map (lambda (o) (list (ask:option-key o) (ask:option-label o))) options))
+    (ask:option-value (find (lambda (o) (string=? key (ask:option-key o))) options))))
+
+(define (offered) %offered)
+
 (define %said '())
 
 (define (take-said!) (let ([s (reverse %said)]) (set! %said '()) s))
