@@ -1,0 +1,159 @@
+(import (tuna) (test) (test-runner) (options) (ask) (commands) (buffers) (timers) (processes)
+        (processes-test holding) (processes-test fake-holder))
+
+(define (passes file home)
+  (let-values ([(status errors) (test-runner:run-file file home)])
+    (check-equal? 0 status)
+    (check-equal? "" errors)))
+
+(define (new-home name)
+  (let ([home (string-append (getenv "HOME") "/" name)])
+    (test-runner:make-home! home)
+    home))
+
+(define (in-home home file) (string-append home "/" file))
+
+(define asked '())
+
+(options:set! ask:yes-or-no-reader (lambda (question) (set! asked (cons question asked)) #t))
+
+(test "a held program outlives its Tuna's exit; the next Tuna of the data folder reattaches it, and what it wrote meanwhile arrives once, in order"
+  (let ([home (new-home "exited")])
+    (passes "held/first.ss" home)
+    (let ([pid (caddr (processes-test/holding:kept (in-home home "held-program")))])
+      (check (processes-test/holding:running? pid)))
+    (passes "held/second.ss" home)))
+
+;; timeout ends itself by the signal that ended its child, which the
+;; runner takes for its own kill, and the shell that waits for it says so.
+(test "a held program outlives a SIGKILL of its Tuna, and the next Tuna reattaches it as after an exit"
+  (let ([home (new-home "killed")])
+    (let-values ([(status errors) (test-runner:run-file "held/killed.ss" home)])
+      (check-equal? 'timed-out status)
+      (check-equal? "Killed\n" errors))
+    (passes "held/second.ss" home)))
+
+(test "with processes:hold? off, a held start runs the program in Tuna, unheld"
+  (options:set! processes:hold? #f)
+  (let ([p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait)])
+    (options:set! processes:hold? #t)
+    (check-equal? #f (processes:held? p))
+    (check-equal? #t (processes:query-on-exit? p))
+    (processes:stop! p)))
+
+(test "a held program is its holder's child, not Tuna's, and asks nothing at a quit"
+  (let* ([r (processes-test/holding:make-recorder)]
+         [p (processes-test/holding:start r '("sh" "-c" "echo $PPID; sleep 600") 'wait)])
+    (processes-test/holding:wait-until-output r)
+    (check (processes:held? p))
+    (check-equal? #f (processes:query-on-exit? p))
+    (let ([holder (processes-test/holding:parent (processes:pid p))])
+      (check (not (= holder ((foreign-procedure "getpid" () int)))))
+      (check-equal? (number->string holder)
+                    (let ([t (processes-test/holding:text r)]) (substring t 0 (- (string-length t) 1)))))
+    (processes:stop! p)
+    (check-equal? -1 (processes-test/holding:wait-for-exit r))))
+
+(test "a second Tuna of the data folder finds a program attached to the first and starts no duplicate"
+  (let ([p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait)])
+    (test-runner:wait-until (lambda () (processes:pid p)))
+    (processes-test/holding:keep! (in-home (getenv "HOME") "attached-program") (list (processes:id p) (processes:pid p)))
+    (passes "held/other.ss" (getenv "HOME"))
+    (check-equal? #f (processes:status p))
+    (processes:stop! p)))
+
+(test "a holder that dies ends its program, which ends with status -1; its socket is deleted when next found"
+  (let* ([r (processes-test/holding:make-recorder)]
+         [p (processes-test/holding:start r '("sleep" "600") 'wait)])
+    (test-runner:wait-until (lambda () (processes:pid p)))
+    (let* ([pid (processes:pid p)] [holder (processes-test/holding:parent pid)]
+           [socket (processes-test/holding:socket-of (processes:id p))])
+      (processes-test/holding:kill! holder 9)
+      (check-equal? -1 (processes-test/holding:wait-for-exit r))
+      (check (processes-test/holding:ended-within? (list pid holder) 3))
+      (check (file-exists? socket))
+      (check-equal? '() (processes-test/holding:held))
+      (check (not (file-exists? socket))))))
+
+(test "killing a held program's buffer ends the program and its holder"
+  (let* ([p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait)]
+         [b (buffers:make "*held*" "")])
+    (test-runner:wait-until (lambda () (processes:pid p)))
+    (processes:set-buffer! p b)
+    (let* ([pid (processes:pid p)] [holder (processes-test/holding:parent pid)])
+      (buffers:kill! b)
+      (check (processes-test/holding:ended-within? (list pid holder) 3)))))
+
+(test "past processes:log-size with no Tuna attached, wait mode waits and loses nothing, drop mode loses the oldest and never waits"
+  (let ([home (string-append (getenv "HOME") "/flooded")])
+    (test-runner:make-home! home "held/flood-init.ss")
+    (passes "held/flood.ss" home)
+    (passes "held/flooded.ss" home)))
+
+(test "a held program's output past 16 MiB reaches Tuna in pieces, so a log-size above 8 MiB loses nothing"
+  (let ([home (string-append (getenv "HOME") "/big")])
+    (test-runner:make-home! home "held/big-init.ss")
+    (passes "held/big.ss" home)
+    (timers:sleep 3)
+    (passes "held/bigged.ss" home)))
+
+(test "input past 16 MiB in one send reaches a held program whole"
+  (let* ([r (processes-test/holding:make-recorder)]
+         [p (processes-test/holding:start r '("sh" "-c" "head -c 17000000 | wc -c") 'wait)])
+    (processes:send! p (make-bytevector 17000000 65))
+    (check-equal? 0 (processes-test/holding:wait-for-exit r))
+    (check-equal? "17000000\n" (processes-test/holding:text r))))
+
+(test "without XDG_RUNTIME_DIR, every folder on the way to the sockets must be the user's alone, since others may write the one they are in"
+  (let* ([home (string-append (getenv "HOME") "/unsafe")]
+         [uid (let-values ([(status out err) (processes:run "id" '("-u"))])
+                (let ([s (utf8->string out)]) (substring s 0 (- (string-length s) 1))))]
+         [shared (string-append home "/tmp/tuna-" uid)])
+    (test-runner:make-home! home)
+    (mkdir shared #o755)
+    (chmod shared #o755)
+    (let-values ([(status out err)
+                  (processes:run (car (command-line))
+                    (list (string-append "--test-file=" (path-parent (car (command-line))) "/plugins/processes/tests/held/unsafe.ss"))
+                    #f
+                    (processes:options [directory home] [separate-stderr #t]
+                      [environment (cons '("XDG_RUNTIME_DIR" . #f) (test-runner:home-environment home))]))])
+      (check-equal? 0 status)
+      (check-equal? (string-append "! processes: " shared " is not the user's alone; held programs run unheld, and end with Tuna\n")
+                    (utf8->string err)))))
+
+(test "a program no loaded plugin started, and a holder of another version, keep running and are reported at the next start; stop-unclaimed ends them"
+  (test-runner:make-home! (getenv "HOME") "held/report-init.ss")
+  (passes "held/unclaimed.ss" (getenv "HOME"))
+  (let* ([kept (processes-test/holding:kept (in-home (getenv "HOME") "unclaimed-program"))]
+         [socket (processes-test/holding:socket-of (car kept))]
+         [pids (list (cadr kept) (processes-test/holding:parent (cadr kept)))]
+         [fake (processes-test/fake-holder:start (string-append (path-parent socket) "/0123456789abcdef"))])
+    (let-values ([(status errors) (test-runner:run-file "held/reporting.ss" (getenv "HOME"))])
+      (check-equal? 0 status)
+      (check (processes-test/holding:contains? errors "held programs no loaded plugin started keep running: "))
+      (check (processes-test/holding:contains? errors "sleep 600"))
+      (check (processes-test/holding:contains? errors "fake-holder (of another Tuna version)"))
+      (check (processes-test/holding:contains? errors "; processes:stop-unclaimed ends them")))
+    (commands:run processes:stop-unclaimed)
+    (check (processes-test/holding:ended-within? pids 3))
+    (test-runner:wait-until (lambda () (processes-test/fake-holder:stopped? fake)))))
+
+(test "stop-held asks once, naming the held programs, then ends them, attached or not"
+  (passes "held/starting.ss" (getenv "HOME"))
+  (let* ([started (processes-test/holding:kept (in-home (getenv "HOME") "started-program"))]
+         [p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "601") 'wait)])
+    (test-runner:wait-until (lambda () (processes:pid p)))
+    (let ([pids (list (processes:pid p) (processes-test/holding:parent (processes:pid p)) (cadr started) (caddr started))])
+      (set! asked '())
+      (commands:run processes:stop-held)
+      (check-equal? '("End 2 held programs: sleep 601, sleep 600? ") asked)
+      (check (processes-test/holding:ended-within? pids 3)))))
+
+(test "the holders of a data folder that is deleted end within 10 s"
+  (let ([home (new-home "deleted")])
+    (passes "held/deleted.ss" home)
+    (let ([pids (processes-test/holding:kept (in-home home "deleted-program"))])
+      (check (for-all processes-test/holding:running? pids))
+      (processes-test/holding:remove-tree! (string-append home "/.local/share/tuna"))
+      (check (processes-test/holding:ended-within? pids 12)))))

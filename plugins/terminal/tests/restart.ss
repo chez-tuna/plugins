@@ -1,16 +1,80 @@
-(import (tuna) (test) (test-runner))
+(import (tuna) (test) (test-runner) (processes) (processes-test holding))
 
-(test "a shell's terminal outlasts a restart, and only its screen is kept, in a file only the user can read"
-  (let ([home (string-append (getenv "HOME") "/restarted")])
-    (test-runner:make-home! home "restart/init.ss")
-    (for-each
-      (lambda (file)
-        (let-values ([(status errors) (test-runner:run-file file home)])
-          (check-equal? 0 status)
-          (check-equal? "" errors)))
-      '("restart/first.ss" "restart/second.ss"))
+(define (passes file home)
+  (let-values ([(status errors) (test-runner:run-file file home)])
+    (check-equal? 0 status)
+    (check-equal? "" errors)))
+
+(define (made-home name configuration)
+  (let ([home (string-append (getenv "HOME") "/" name)])
+    (test-runner:make-home! home configuration)
+    home))
+
+(test "a terminal outlasts a restart with its program, and only each screen is kept, in a file only the user can read"
+  (let ([home (made-home "restarted" "restart/init.ss")])
+    (passes "restart/first.ss" home)
+    (passes "restart/second.ss" home)
     (let* ([root (string-append home "/.local/share/tuna/terminal")] [folders (directory-list root)])
       (check-equal? 1 (length folders))
-      (let ([files (directory-list (string-append root "/" (car folders)))])
-        (check-equal? 1 (length files))
-        (check-equal? #o600 (fxlogand #o777 (get-mode (string-append root "/" (car folders) "/" (car files)))))))))
+      (let* ([folder (string-append root "/" (car folders))] [files (directory-list folder)])
+        (check-equal? 2 (length files))
+        (check-equal? '(#o600 #o600)
+                      (map (lambda (file) (fxlogand #o777 (get-mode (string-append folder "/" file)))) files))))))
+
+;; timeout ends itself by the signal that ended its child, which the
+;; runner takes for its own kill, and the shell that waits for it says so.
+(test "a shell's terminal outlasts a SIGKILL of Tuna, as an uninterrupted run would show it"
+  (let ([home (made-home "killed" "restart/killed-init.ss")])
+    (let-values ([(status errors) (test-runner:run-file "restart/killed-first.ss" home)])
+      (check-equal? 'timed-out status)
+      (check-equal? "Killed\n" errors))
+    (passes "restart/killed-second.ss" home)))
+
+(test "a shell whose holder is gone comes back as its screen and a new shell"
+  (let ([home (made-home "fallback" "restart/init.ss")])
+    (passes "restart/first.ss" home)
+    (let* ([programs (map (lambda (file) (call-with-input-file (string-append home "/" file) read)) '("shell-pid" "sleep-pid"))]
+           [holders (map processes-test/holding:parent programs)])
+      (for-each (lambda (holder) (processes-test/holding:kill! holder 9)) holders)
+      (check (processes-test/holding:ended-within? (append programs holders) 3)))
+    (passes "restart/fallback.ss" home)))
+
+(define (run program . arguments)
+  (let-values ([(status out err) (processes:run program arguments)])
+    (check-equal? 0 status)))
+
+(define (notes home)
+  (let ([file (string-append home "/service-notes")])
+    (if (file-exists? file)
+        (call-with-input-file file (lambda (p) (let loop ([acc '()]) (let ([x (read p)]) (if (eof-object? x) (reverse acc) (loop (cons x acc)))))))
+        '())))
+
+(test "a shell outlives a systemctl restart of the user unit Tuna runs in"
+  (let* ([home (made-home "service" "restart/init.ss")]
+         [unit (format "tuna-test-restart-~a" ((foreign-procedure "getpid" () int)))]
+         [tuna (car (command-line))])
+    (apply run "systemd-run" "--user" "--quiet" "--collect" (string-append "--unit=" unit) "-p" "MemoryMax=4G"
+      (string-append "--working-directory=" home)
+      (append
+        (map (lambda (setting) (string-append "--setenv=" setting))
+             (list (string-append "HOME=" home) (string-append "TMPDIR=" home "/tmp") "GIT_CONFIG_NOSYSTEM=1"
+                   (string-append "XDG_CONFIG_HOME=" home "/.config") (string-append "XDG_DATA_HOME=" home "/.local/share")
+                   (string-append "XDG_CACHE_HOME=" home "/.cache") (string-append "XDG_STATE_HOME=" home "/.local/state")))
+        (list tuna (string-append "--test-file=" (path-parent tuna) "/plugins/terminal/tests/restart/service.ss"))))
+    (test-runner:wait-until (lambda () (= 1 (length (notes home)))))
+    (run "systemctl" "--user" "restart" unit)
+    (test-runner:wait-until (lambda () (= 2 (length (notes home)))))
+    (run "systemctl" "--user" "stop" unit)
+    (let ([started (notes home)])
+      (check-equal? 'started (car (car started)))
+      (check-equal? (list 'reattached (cadr (car started))) (cadr started)))))
+
+(test "a terminal replays from the oldest output its holder kept when the screen saved is older"
+  (let ([home (made-home "gap" "restart/gap-init.ss")])
+    (let-values ([(status errors) (test-runner:run-file "restart/gap-first.ss" home)])
+      (check-equal? 'timed-out status)
+      (check-equal? "Killed\n" errors))
+    (passes "restart/gap-second.ss" home)))
+
+(test "a terminal's screen is saved while it changes, not only at exit"
+  (passes "restart/saving.ss" (string-append (getenv "HOME") "/saving")))

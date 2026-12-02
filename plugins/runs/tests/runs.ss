@@ -258,8 +258,16 @@
                 (runs:start "*c*" "true" (processes:options [terminal (cons 24 80)])))
   (check-equal? #f (buffers:find "*c*")))
 
-(test "a run's program asks before a quit unless its options turn query-on-exit off, which runs:options and so g keep"
+(test "a run's program is held, so a quit does not end it and asks nothing about it"
+  (let* ([b (runs:start "*held*" "sleep 30" home)]
+         [p (find (lambda (p) (eq? (processes:buffer p) b)) (processes:all))])
+    (check (processes:held? p))
+    (check-equal? #f (processes:query-on-exit? p))
+    (runs:stop b)))
+
+(test "with processes:hold? off, a run's program asks before a quit unless its options turn query-on-exit off, which runs:options and so g keep"
   (define (program-of b) (find (lambda (p) (eq? (processes:buffer p) b)) (processes:all)))
+  (options:set! processes:hold? #f)
   (let ([asking (runs:start "*asking*" "sleep 30" home)]
         [quiet (runs:start "*quiet*" "sleep 30" (processes:options [directory "~/"] [query-on-exit #f]))])
     (check-equal? '(#t #f) (map (lambda (b) (processes:query-on-exit? (program-of b))) (list asking quiet)))
@@ -270,6 +278,7 @@
     (check-equal? #f (processes:query-on-exit? (program-of quiet)))
     (runs:stop asking)
     (runs:stop quiet)
+    (options:unset! processes:hold?)
     (runs-test:ended asking)
     (runs-test:ended quiet))
   (taken-ends)

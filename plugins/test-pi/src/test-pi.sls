@@ -121,6 +121,16 @@
       [(eq? data 'unknown) (refuse! f request "no such entry")]
       [else (respond! f request data)])))
 
+;; A held fake outlives the Tuna that started it, so a later Tuna of the
+;; same home takes it over: the earlier Tuna answered what was already in
+;; its file in.
+(define %earlier
+  (let ([file (string-append %fakes-folder "/started")])
+    (if (file-exists? file)
+        (filter (lambda (pid) (and pid (file-exists? (format "/proc/~a" pid))))
+                (map string->number (%lines (%file-text file))))
+        '())))
+
 ;; A fake announces itself only once its files exist, so the tail of its
 ;; file in starts at the first line Tuna sends it.
 (define (%add-fake! pid)
@@ -131,7 +141,7 @@
       (%fake-leaf-set! f (cdr saved)))
     (hashtable-set! %fakes pid f)
     (fake-started f)
-    (processes:start "tail" (list "-n" "+1" "-f" (string-append (%fake-folder f) "/in"))
+    (processes:start "tail" (list "-n" (if (memv pid %earlier) "0" "+1") "-f" (string-append (%fake-folder f) "/in"))
       (processes:line-receiver
         (lambda (line end) (unless (eof-object? line) (%handle! f (string->json line)))))
       (lambda (status) (void))
@@ -148,6 +158,11 @@
   (reverse (%fake-requests f)))
 
 (define (request-types f) (map (lambda (r) (%ref r "type")) (requests f)))
+
+;; A held fake may have been told things by an earlier Tuna too.
+(define (sent-requests f)
+  (%check-fake 'test-pi:sent-requests f)
+  (map string->json (%lines (%file-text (string-append (%fake-folder f) "/in")))))
 
 (define (last-request f type)
   (%check-fake 'test-pi:last-request f)
@@ -245,7 +260,9 @@
 (putenv "PI_FAKE" %fakes-folder)
 (putenv "PI_CODING_AGENT_DIR" (%home-file "agent"))
 (unless (file-exists? %fakes-folder) (mkdir %fakes-folder))
-(call-with-output-file (string-append %fakes-folder "/started") (lambda (p) (void)) 'replace)
+(call-with-output-file (string-append %fakes-folder "/started")
+  (lambda (p) (for-each (lambda (pid) (put-string p (format "~a\n" pid))) %earlier))
+  'replace)
 
 (processes:start "tail" (list "-n" "+1" "-f" (string-append %fakes-folder "/started"))
   (processes:line-receiver (lambda (line end) (unless (eof-object? line) (%add-fake! (string->number line)))))

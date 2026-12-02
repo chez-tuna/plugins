@@ -1,817 +1,129 @@
 #!tuna
-(import (buffers) (hooks) (options) (prefix (process) native-))
+(import (buffers) (hooks) (options) (plugins) (commands) (ask) (prefix (processes running) running:)
+        (only (plugins files) make-folders! runtime-folder string-prefix?)
+        (rename (only (chezscheme) command-line) (command-line chez:command-line)))
 
 (define %self (current-owner))
-
-;; The threads here are Chez's own, which no task runs: they wait in reads
-;; and in waits for programs, where no stop reaches them, so exit must not
-;; wait for them, and they act for no module.
-(module %running
-  (make-options options? options-directory options-environment options-terminal options-separate-stderr
-   options-query-on-exit options-with-separate-stderr
-   process? process-id process-pid process-command-line
-   process-status process-terminal process-buffer process-buffer-set! process-input-ended?
-   process-query-on-exit? process-query-on-exit?-set!
-   output-end error-output foreground-group on-main-thread?
-   start! start-run! send! close-input! resize! stop! signal!
-   all-processes set-log-limit! set-cancel-holder! set-poster!
-   watched-groups wait-for-spawns!)
-  (import (only (chezscheme) fork-thread with-mutex condition-wait sleep with-interrupts-disabled))
-
-  ;; Threads forked here act for no owner, so what they post goes through
-  ;; the plugin's module, which hands over its poster as it loads.
-  (define poster #f)
-
-  (define (set-poster! post) (set! poster post))
-
-  (define main-thread (get-thread-id))
-
-  (define (on-main-thread?) (eqv? (get-thread-id) main-thread))
-
-  (define read-size 65536)
-
-  ;; Small reads are joined into one chunk, so a program that writes a
-  ;; byte at a time does not make the log a list of a million bytevectors.
-  (define small-chunk 4096)
-
-  (define one-second (make-time 'time-duration 0 1))
-
-  (define one-millisecond (make-time 'time-duration 1000000 0))
-
-  (define end-of-file-character (bytevector 4))
-
-  ;; Ids are kept in modules' saved data, which outlives this run of Tuna,
-  ;; so they hold the time processes loaded and Tuna's process id.
-  (define loaded-at (time-second (current-time 'time-utc)))
-  (define tuna-pid ((foreign-procedure "getpid" () int)))
-  (define count 0)
-
-  (define limit 1048576)
-
-  (define-record-type options
-    (sealed #t)
-    (fields directory environment terminal separate-stderr query-on-exit))
-
-  (define (options-with-separate-stderr o)
-    (make-options (options-directory o) (options-environment o) (options-terminal o) #t (options-query-on-exit o)))
-
-  ;; A chunk handed to a module is never changed; the log replaces it
-  ;; instead.
-  (define-record-type byte-log
-    (sealed #t)
-    (fields (mutable chunks) (mutable last) (mutable start) (mutable end))
-    (protocol (lambda (new) (lambda () (new '() #f 0 0)))))
-
-  (define (bytevector-part bv start end)
-    (let ([part (make-bytevector (fx- end start))])
-      (bytevector-copy! bv start part 0 (fx- end start))
-      part))
-
-  (define (join chunks)
-    (let ([joined (make-bytevector (fold-left (lambda (n chunk) (fx+ n (bytevector-length chunk))) 0 chunks))])
-      (fold-left
-        (lambda (at chunk)
-          (bytevector-copy! chunk 0 joined at (bytevector-length chunk))
-          (fx+ at (bytevector-length chunk)))
-        0 chunks)
-      joined))
-
-  (define (byte-log-append! log bv)
-    (let ([last (byte-log-last log)])
-      (cond
-        [(not last)
-         (let ([cell (list bv)])
-           (byte-log-chunks-set! log cell)
-           (byte-log-last-set! log cell))]
-        [(fx< (fx+ (bytevector-length (car last)) (bytevector-length bv)) small-chunk)
-         (set-car! last (join (list (car last) bv)))]
-        [else
-         (let ([cell (list bv)])
-           (set-cdr! last cell)
-           (byte-log-last-set! log cell))]))
-    (byte-log-end-set! log (+ (byte-log-end log) (bytevector-length bv))))
-
-  ;; A dropped cell's cdr is cleared: once the collector has moved the
-  ;; cell to an older generation, it would keep every later chunk alive
-  ;; until that generation is collected, gigabytes under a flood.
-  (define (byte-log-drop-before! log offset)
-    (when (> offset (byte-log-start log))
-      (let loop ([cell (byte-log-chunks log)] [start (byte-log-start log)])
-        (cond
-          [(null? cell)
-           (byte-log-chunks-set! log '())
-           (byte-log-last-set! log #f)
-           (byte-log-start-set! log start)]
-          [(<= (+ start (bytevector-length (car cell))) offset)
-           (let ([next (cdr cell)] [chunk-end (+ start (bytevector-length (car cell)))])
-             (set-cdr! cell '())
-             (loop next chunk-end))]
-          [else
-           (let ([chunk (car cell)])
-             (when (< start offset)
-               (set-car! cell (bytevector-part chunk (- offset start) (bytevector-length chunk)))))
-           (byte-log-chunks-set! log cell)
-           (byte-log-start-set! log (max start offset))]))))
-
-  ;; A range of whole chunks becomes one chunk, so later readers of the
-  ;; range share it.
-  (define (byte-log-bytes! log from to)
-    (let loop ([cell (byte-log-chunks log)] [start (byte-log-start log)])
-      (cond
-        [(or (null? cell) (>= from to)) (make-bytevector 0)]
-        [(<= (+ start (bytevector-length (car cell))) from)
-         (loop (cdr cell) (+ start (bytevector-length (car cell))))]
-        [else (byte-log-take! log cell start from to)])))
-
-  (define (byte-log-take! log first first-start from to)
-    (let take ([cell first] [start first-start] [parts '()])
-      (let* ([chunk (car cell)] [chunk-end (+ start (bytevector-length chunk))]
-             [part (if (and (<= from start) (<= chunk-end to))
-                       chunk
-                       (bytevector-part chunk (max 0 (- from start)) (- (min chunk-end to) start)))])
-        (cond
-          [(< chunk-end to) (take (cdr cell) chunk-end (cons part parts))]
-          [(null? parts) part]
-          [else
-           (let ([joined (join (reverse (cons part parts)))])
-             (when (and (= from first-start) (= chunk-end to))
-               (set-car! first joined)
-               (set-cdr! first (cdr cell))
-               (set-cdr! cell '())
-               (when (eq? cell (byte-log-last log))
-                 (byte-log-last-set! log first)))
-             joined)]))))
-
-  ;; The fields from native to watched? are shared with the process's
-  ;; threads and change only with its mutex held; next, eof-sent?,
-  ;; exit-sent?, buffer, input-ended? and query-on-exit? belong to the
-  ;; main thread. A program processes:run runs has no receivers, since
-  ;; its output is handed back whole.
-  (define-record-type process
-    (sealed #t)
-    (fields id number command-line run? owner terminal on-output on-exit on-errors
-            mutex room input-ready output errors
-            (mutable native) (mutable pid) (mutable pty) (mutable size) (mutable signals)
-            (mutable status) (mutable readers) (mutable eof?) (mutable failure)
-            (mutable inputs) (mutable closing?) (mutable writer?) (mutable input-closed?) (mutable input-released?)
-            (mutable stopped?) (mutable posted) (mutable watched?)
-            (mutable next) (mutable eof-sent?) (mutable exit-sent?)
-            (mutable buffer) (mutable input-ended?)
-            (mutable start-reported?) (mutable query-on-exit?)
-            (mutable errors-next) (mutable errors-eof?) (mutable errors-eof-sent?))
-    (protocol
-      (lambda (new)
-        (lambda (id number command-line run? owner terminal separate-stderr query-on-exit? on-output on-exit on-errors)
-          (new id number command-line run? owner terminal on-output on-exit on-errors
-               (make-mutex) (make-condition) (make-condition) (make-byte-log)
-               (and separate-stderr (make-byte-log))
-               #f #f #f terminal '()
-               #f 0 #f #f
-               '() #f #f #f #f
-               #f #f #f
-               0 #f #f
-               #f #f
-               #f query-on-exit?
-               0 #f #f)))))
-
-  (define busy (list 'busy))
-
-  ;; A cancel can land anywhere in code on the main thread, so the main
-  ;; thread holds a process's mutex only with interrupts disabled. A
-  ;; blocked acquire with interrupts disabled would keep a collection
-  ;; waiting for the main thread, so it only tries the mutex, which the
-  ;; process's threads hold for a few instructions at a time. The body
-  ;; must neither raise nor wait.
-  (define-syntax with-process-mutex
-    (syntax-rules ()
-      [(_ p e1 e2 ...)
-       (let ([m (process-mutex p)])
-         (cond
-           [(on-main-thread?)
-            (let retry ()
-              (let ([v (with-interrupts-disabled
-                         (cond
-                           [(mutex-acquire m #f)
-                            (let ([v (begin e1 e2 ...)])
-                              (mutex-release m)
-                              v)]
-                           [else busy]))])
-                (if (eq? v busy) (retry) v)))]
-           [else (with-mutex m e1 e2 ...)]))]))
-
-  ;; A program on pipes leads a group of its own, which no signal to Tuna
-  ;; reaches, so a watcher outside Tuna ends the groups it holds when Tuna
-  ;; ends, however it ends. A group is held until it is empty, not until
-  ;; its leader ends, since the leader's children may stay in it.
-  (define watcher-script
-    (let-values ([(source object found?)
-                  (default-library-search-handler 'processes '(processes)
-                    (library-directories) (library-extensions))])
-      (and source (string-append (path-parent source) "/processes/watcher.sh"))))
-
-  ;; Advice on report may change what only the main thread may change, so
-  ;; another thread's warning is posted there.
-  (define (warn! message)
-    (let ([c (condition (make-warning) (make-who-condition 'processes) (make-message-condition message))])
-      (if (on-main-thread?)
-          (report c)
-          (when poster (poster (lambda () (report c)))))))
-
-  (define (watcher-failed!)
-    (warn! "cannot start the watcher; programs on pipes outlive Tuna")
-    #f)
-
-  (define (start-watcher)
-    (or (and watcher-script
-             (file-regular? watcher-script)
-             (guard (c [(native-system-error? c) #f])
-               (native-process-stdin
-                 (native-spawn-process "sh" (list watcher-script)
-                   (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new])))))
-        (watcher-failed!)))
-
-  ;; Held for as long as Tuna runs, since the watcher's input closes when
-  ;; its port is collected.
-  (define watcher-input (start-watcher))
-
-  ;; Taken before a process's mutex, never while one is held. The list is
-  ;; replaced, never changed, so it can be read without the mutex.
-  (define watch-mutex (make-mutex))
-  (define watched '())
-
-  (define (watched-groups) (map process-pid watched))
-
-  (define (sent? port text)
-    (guard (c [(i/o-error? c)
-               (guard (e [(i/o-error? e) (void)])
-                 (clear-output-port port)
-                 (close-port port))
-               #f])
-      (put-bytevector port (string->utf8 text))
-      (flush-output-port port)
-      #t))
-
-  ;; Called with watch-mutex held, after watched has taken the change the
-  ;; line tells, so a watcher started in place of a dead one is told every
-  ;; group held.
-  (define (tell-watcher! line)
-    (when (and watcher-input (not (sent? watcher-input line)))
-      (set! watcher-input (start-watcher))
-      (when (and watcher-input
-                 (not (sent? watcher-input
-                        (apply string-append (map (lambda (p) (format "+~a\n" (process-pid p))) watched)))))
-        (set! watcher-input (watcher-failed!)))))
-
-  (define (watch! p)
-    (with-mutex watch-mutex
-      (set! watched (cons p watched))
-      (with-mutex (process-mutex p) (process-watched?-set! p #t))
-      (tell-watcher! (format "+~a\n" (process-pid p)))))
-
-  ;; A raise would end the thread that asks, the probe's for good; a group
-  ;; taken to be alive stays held, the safe side.
-  (define (group-alive? p)
-    (guard (c [(native-system-error? c) #t])
-      (native-process-group-alive? (process-native p))))
-
-  ;; An empty group's id may be given to a program Tuna did not start, so
-  ;; the group is let go as soon as a probe finds it empty.
-  (define (let-go-if-empty! p)
-    (with-mutex watch-mutex
-      (when (and (memq p watched) (not (group-alive? p)))
-        (set! watched (remq p watched))
-        (with-mutex (process-mutex p) (process-watched?-set! p #f))
-        (tell-watcher! (format "-~a\n" (process-pid p))))))
-
-  (define probe-interval (make-time 'time-duration 0 10))
-
-  ;; A group whose leader has ended is probed here, not through the
-  ;; registry, since a process is forgotten once its exit is delivered,
-  ;; while its group may still have members.
-  (define (probe-leaderless-groups!)
-    (sleep probe-interval)
-    (for-each let-go-if-empty!
-      (with-mutex watch-mutex
-        (filter (lambda (p) (with-mutex (process-mutex p) (process-status p))) watched)))
-    (probe-leaderless-groups!))
-
-  ;; Called with the mutex held.
-  (define (spawning? p)
-    (not (or (process-terminal p) (process-status p) (process-watched? p))))
-
-  ;; Tuna can end between a program's spawn and the watcher's hold on its
-  ;; group, and a program started or stopped just before a quit would then
-  ;; run on. A spawn that has not ended within a second, such as one
-  ;; searching a hung network folder, is not waited for.
-  (define (wait-for-spawns!)
-    (let wait ([tries 1000])
-      (when (exists (lambda (p) (with-process-mutex p (spawning? p))) registry)
-        (cond
-          [(fx> tries 0) (sleep one-millisecond) (wait (fx- tries 1))]
-          [else (warn! "a program still starting may outlive Tuna")]))))
-
-  (define (group-held? p)
-    (and (with-mutex (process-mutex p) (process-watched? p))
-         (group-alive? p)))
-
-  (define registry '())
-
-  (define (all-processes) (reverse registry))
-
-  (define (forget-process! p)
-    (set! registry (remq p registry)))
-
-  (define (resolve-environment changes)
-    (and changes
-         (let loop ([changes changes] [seen '()] [added '()])
-           (cond
-             [(null? changes)
-              (append (remp (lambda (binding) (member (car binding) seen)) (native-environment-variables))
-                      (reverse added))]
-             [(member (caar changes) seen) (loop (cdr changes) seen added)]
-             [else
-              (loop (cdr changes) (cons (caar changes) seen)
-                (if (cdar changes) (cons (car changes) added) added))]))))
-
-  (define (next-id!)
-    (set! count (+ count 1))
-    (format "~a-~a-~a" loaded-at tuna-pid count))
-
-  (define-ftype passwd
-    (struct [name uptr] [password uptr] [uid unsigned-32] [gid unsigned-32] [gecos uptr] [home uptr] [shell uptr]))
-
-  (define (c-string address)
-    (let ([n (let loop ([i 0]) (if (fx= (foreign-ref 'unsigned-8 address i) 0) i (loop (fx+ i 1))))])
-      (let ([bytes (make-bytevector n)])
-        (do ([i 0 (fx+ i 1)]) ((fx= i n) (utf8->string bytes))
-          (bytevector-u8-set! bytes i (foreign-ref 'unsigned-8 address i))))))
-
-  (define (foreign-string s)
-    (let* ([bytes (string->utf8 s)] [n (bytevector-length bytes)] [address (foreign-alloc (fx+ n 1))])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) (foreign-set! 'unsigned-8 address n 0) address)
-        (foreign-set! 'unsigned-8 address i (bytevector-u8-ref bytes i)))))
-
-  ;; The lookup can wait on a network directory, so it runs on a spawning
-  ;; thread with collection allowed; getpwnam and getpwuid return one
-  ;; static entry that two spawning threads would share.
-  (define user-entry (foreign-procedure __collect_safe "getpwnam_r" (uptr uptr uptr size_t uptr) int))
-  (define own-entry (foreign-procedure __collect_safe "getpwuid_r" (unsigned-32 uptr uptr size_t uptr) int))
-  (define user-id (foreign-procedure "getuid" () unsigned-32))
-  (define erange 34)
-
-  (define (passwd-home lookup)
-    (let ([entry (foreign-alloc (ftype-sizeof passwd))] [found (foreign-alloc (foreign-sizeof 'uptr))])
-      (let retry ([size 1024])
-        (let* ([buffer (foreign-alloc size)]
-               [error (lookup entry buffer size found)]
-               [home (and (fx= error 0) (not (fx= (foreign-ref 'uptr found 0) 0))
-                          (c-string (ftype-ref passwd (home) (make-ftype-pointer passwd entry))))])
-          (foreign-free buffer)
-          (cond
-            [(fx= error erange) (retry (fx* size 2))]
-            [else
-             (foreign-free entry)
-             (foreign-free found)
-             home])))))
-
-  ;; Chez expands a leading ~ or ~user in every file name it opens, so
-  ;; Tuna's paths keep the ~ as typed; the system does not expand a
-  ;; program's directory.
-  (define (expand-home directory)
-    (if (and directory (fx> (string-length directory) 0) (char=? (string-ref directory 0) #\~))
-        (let* ([n (string-length directory)]
-               [end (let loop ([i 1]) (if (or (fx= i n) (char=? (string-ref directory i) #\/)) i (loop (fx+ i 1))))]
-               [home (if (fx= end 1)
-                         (or (getenv "HOME")
-                             (passwd-home (lambda (entry buffer size found) (own-entry (user-id) entry buffer size found))))
-                         (let* ([name (foreign-string (substring directory 1 end))]
-                                [home (passwd-home (lambda (entry buffer size found) (user-entry name entry buffer size found)))])
-                           (foreign-free name)
-                           home))])
-          (if home (string-append home (substring directory end n)) directory))
-        directory))
-
-  (define (start! program arguments options owner on-output on-exit on-errors)
-    (let* ([id (next-id!)]
-           [p (make-process id count (cons program arguments) #f owner
-                (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
-                on-output on-exit on-errors)]
-           [directory (options-directory options)]
-           [environment (resolve-environment (options-environment options))])
-      (set! registry (cons p registry))
-      (fork-thread (lambda () (run-child! p program arguments directory environment)))
-      p))
-
-  (define (start-run! program arguments input options owner resume)
-    (let* ([id (next-id!)]
-           [p (make-process id count (cons program arguments) #t owner #f #f #f #f #f #f)]
-           [directory (options-directory options)]
-           [environment (resolve-environment (options-environment options))])
-      (set! registry (cons p registry))
-      (fork-thread
-        (lambda ()
-          (run-to-end! p program arguments directory environment (options-separate-stderr options) input resume)))
-      p))
-
-  (define (status-of exit)
-    (or (native-exit-status-code exit) (- (native-exit-status-signal exit))))
-
-  (define (ended? p) (and (process-status p) (fx= (process-readers p) 0)))
-
-  ;; Called with the mutex held.
-  (define (claim-delivery! p)
-    (and (not (process-posted p))
-         (begin (process-posted-set! p 'waiting) #t)))
-
-  ;; The plugin's module hands over its mask as it loads, so a cancel
-  ;; cannot split a change to a process.
-  (define without-cancels #f)
-
-  (define (set-cancel-holder! hold) (set! without-cancels hold))
-
-  (define (post-delivery! p)
-    (if poster
-        (poster (lambda () (without-cancels (lambda () (deliver! p)))))
-        (with-process-mutex p (process-posted-set! p #f))))
-
-  ;; A cancel can land in a posted delivery before it holds cancels off, and
-  ;; nothing would then post the process's delivery again. One still
-  ;; waiting a whole round later is posted again; a delivery that runs
-  ;; twice delivers nothing twice.
-  (define (post-late-deliveries!)
-    (sleep one-second)
-    (for-each
-      (lambda (p)
-        (when (with-mutex (process-mutex p)
-                (case (process-posted p)
-                  [(waiting) (process-posted-set! p 'late) #f]
-                  [(late) (process-posted-set! p 'waiting) #t]
-                  [else #f]))
-          (post-delivery! p)))
-      registry)
-    (post-late-deliveries!))
-
-  (define (set-log-limit! size)
-    (set! limit size)
-    (for-each (lambda (p) (with-process-mutex p (condition-broadcast (process-room p)))) registry))
-
-  (define (spawn-child p program arguments directory environment)
-    (let ([size (with-mutex (process-mutex p) (process-size p))] [directory (expand-home directory)])
-      (cond
-        [size
-         (let ([pty (native-open-pty (car size) (cdr size))])
-           (guard (c [#t (native-pty-close! pty) (raise c)])
-             (list (native-spawn-process program arguments
-                     (native-process-options [directory directory] [environment environment] [pty pty]))
-                   pty size)))]
-        [else
-         (list (native-spawn-process program arguments
-                 (native-process-options [directory directory] [environment environment]
-                   [stderr (if (process-errors p) 'pipe 'stdout)] [process-group 'new]))
-               #f #f)])))
-
-  (define (run-child! p program arguments directory environment)
-    (let ([spawned (guard (c [#t (end-unstarted! p c) #f])
-                     (spawn-child p program arguments directory environment))])
-      (when spawned
-        (let-values ([(native pty opened-size) (apply values spawned)])
-          ;; Only the wait reaps the program and ends the process, so a
-          ;; raise before it is reported instead of ending this thread.
-          (guard (c [#t (with-mutex (process-mutex p) (process-failure-set! p c))])
-            (started! p native pty opened-size))
-          (unless pty (watch! p))
-          (let ([status (status-of (native-process-wait native))])
-            (unless pty (let-go-if-empty! p))
-            (when (with-mutex (process-mutex p)
-                    (process-status-set! p status)
-                    (claim-delivery! p))
-              (post-delivery! p))
-            (release-input! p))))))
-
-  (define (started! p native pty opened-size)
-    (let ([state (with-mutex (process-mutex p)
-                   (process-native-set! p native)
-                   (process-pid-set! p (native-process-id native))
-                   (process-pty-set! p pty)
-                   (process-readers-set! p (if (process-errors p) 2 1))
-                   (let ([writer? (and (not (process-stopped? p))
-                                       (or (pair? (process-inputs p)) (process-closing? p)))])
-                     (when writer? (process-writer?-set! p #t))
-                     (list (process-stopped? p) writer? (reverse (process-signals p))
-                           (process-size p))))])
-      (let-values ([(stopped? writer? signals size) (apply values state)])
-        (fork-thread
-          (lambda ()
-            (read-stream! p (if pty (native-pty-input-port pty) (native-process-stdout native)) #t)))
-        (when (process-errors p)
-          (fork-thread (lambda () (read-stream! p (native-process-stderr native) #f))))
-        (when writer? (fork-thread (lambda () (write-input! p))))
-        (for-each (lambda (name) (native-process-group-signal! native name)) signals)
-        (when (and pty (not (equal? size opened-size)))
-          (guard (c [(native-system-error? c) (void)])
-            (native-pty-resize! pty (car size) (cdr size))))
-        (when stopped? (hang-up! p)))))
-
-  (define (end-unstarted! p c)
-    (when (with-mutex (process-mutex p)
-            (process-status-set! p c)
-            (process-eof?-set! p #t)
-            (claim-delivery! p))
-      (post-delivery! p)))
-
-  (define (run-to-end! p program arguments directory environment separate-stderr input resume)
-    (let ([result
-           (guard (c [#t (with-mutex (process-mutex p)
-                           (process-status-set! p c)
-                           (process-eof?-set! p #t))
-                         (lambda () (raise c))])
-             (let ([native (native-spawn-process program arguments
-                             (native-process-options [directory (expand-home directory)] [environment environment]
-                               [stderr (if separate-stderr 'pipe 'stdout)] [process-group 'new]))])
-               (when (with-mutex (process-mutex p)
-                       (process-native-set! p native)
-                       (process-pid-set! p (native-process-id native))
-                       (process-stopped? p))
-                 (hang-up! p))
-               (watch! p)
-               (let* ([r (native-process-communicate native input)]
-                      [status (status-of (native-process-result-status r))]
-                      [out (native-process-result-stdout r)]
-                      [err (or (native-process-result-stderr r) (bytevector))])
-                 (let-go-if-empty! p)
-                 (with-mutex (process-mutex p)
-                   (process-status-set! p status)
-                   (process-eof?-set! p #t))
-                 (lambda () (values status out err)))))])
-      ;; The delivery, which takes the process out of the list, is posted
-      ;; first, so it runs before the caller resumes.
-      (when (with-mutex (process-mutex p) (claim-delivery! p))
-        (post-delivery! p))
-      (resume result)))
-
-  ;; Called with the mutex held.
-  (define (room p)
-    (let ([output (process-output p)])
-      (if (process-stopped? p)
-          read-size
-          (max 0 (min read-size (- limit (- (byte-log-end output) (byte-log-start output))))))))
-
-  (define (read-stream! p port output?)
-    (let ([buffer (make-bytevector read-size)])
-      (let loop ()
-        (let* ([wanted (if output?
-                          (with-mutex (process-mutex p)
-                            (let wait ()
-                              (let ([n (room p)])
-                                (cond
-                                  [(fx> n 0) n]
-                                  [else (condition-wait (process-room p) (process-mutex p)) (wait)]))))
-                          read-size)]
-               [n (guard (c [#t (with-mutex (process-mutex p)
-                                  (unless (process-stopped? p) (process-failure-set! p c)))
-                                (eof-object)])
-                    (get-bytevector-some! port buffer 0 wanted))])
-          (cond
-            [(eof-object? n)
-             (close-port port)
-             (reader-ended! p output?)]
-            [output? (add-output! p (bytevector-part buffer 0 n)) (loop)]
-            [else (add-errors! p (bytevector-part buffer 0 n)) (loop)])))))
-
-  (define (add-output! p bytes)
-    (when (with-mutex (process-mutex p)
-            (and (not (process-stopped? p))
-                 (begin
-                   (byte-log-append! (process-output p) bytes)
-                   (claim-delivery! p))))
-      (post-delivery! p)))
-
-  (define (add-errors! p bytes)
-    (when (with-mutex (process-mutex p)
-            (let ([errors (process-errors p)])
-              (byte-log-append! errors bytes)
-              (byte-log-drop-before! errors (- (byte-log-end errors) limit))
-              (and (process-on-errors p) (not (process-stopped? p)) (claim-delivery! p))))
-      (post-delivery! p)))
-
-  (define (reader-ended! p output?)
-    (when (with-mutex (process-mutex p)
-            (process-readers-set! p (fx- (process-readers p) 1))
-            (if output? (process-eof?-set! p #t) (process-errors-eof?-set! p #t))
-            (claim-delivery! p))
-      (post-delivery! p)))
-
-  ;; Standard error is not held back for a slow reader, as output is,
-  ;; since a program that blocks writing it would stop; past the log's
-  ;; size, the oldest is lost.
-  (define (deliver-errors! p)
-    (let ([on-errors (process-on-errors p)])
-      (when (and on-errors (not (process-stopped? p)))
-        (let-values ([(bytes end eof?)
-                      (apply values
-                        (with-process-mutex p
-                          (let* ([errors (process-errors p)]
-                                 [end (byte-log-end errors)]
-                                 [from (max (process-errors-next p) (byte-log-start errors))])
-                            (process-errors-next-set! p end)
-                            (list (and (< from end) (byte-log-bytes! errors from end)) end
-                                  (process-errors-eof? p)))))])
-          (when bytes (call-as-owner (process-owner p) (lambda () (on-errors bytes end))))
-          (when (and eof? (not (process-errors-eof-sent? p)))
-            (process-errors-eof-sent?-set! p #t)
-            (call-as-owner (process-owner p) (lambda () (on-errors (eof-object) end))))))))
-
-  (define (input-port p)
-    (let ([pty (process-pty p)])
-      (if pty (native-pty-output-port pty) (native-process-stdin (process-native p)))))
-
-  ;; Only the thread that writes the input closes it, since closing a port
-  ;; first writes what it holds, which could wait on a program that does
-  ;; not read.
-  (define (release-input! p)
-    (when (with-process-mutex p
-            (process-input-released?-set! p #t)
-            (cond
-              [(process-input-closed? p) #f]
-              [(process-writer? p) (condition-broadcast (process-input-ready p)) #f]
-              [else (process-input-closed?-set! p #t) #t]))
-      (close-port (input-port p))))
-
-  (define (write-input! p)
-    (let ([port (input-port p)])
-      (define (write-all inputs)
-        (guard (c [(i/o-error? c) #f])
-          (for-each (lambda (bv) (put-bytevector port bv)) inputs)
-          (flush-output-port port)
-          #t))
-      (define (close!)
-        (with-mutex (process-mutex p) (process-input-closed?-set! p #t))
-        (guard (c [(i/o-error? c) (void)])
-          (clear-output-port port)
-          (close-port port)))
-      (let loop ()
-        (let ([next (with-mutex (process-mutex p)
-                      (let wait ()
-                        (cond
-                          [(process-input-released? p) 'close]
-                          ;; A stop hangs up the program before it releases the
-                          ;; input, so one that ends at the end of its input
-                          ;; still ends by the signal.
-                          [(or (process-stopped? p) (process-status p))
-                           (condition-wait (process-input-ready p) (process-mutex p))
-                           (wait)]
-                          [(pair? (process-inputs p))
-                           (let ([inputs (reverse (process-inputs p))])
-                             (process-inputs-set! p '())
-                             inputs)]
-                          [(process-closing? p) (process-closing?-set! p #f) 'end]
-                          [else (condition-wait (process-input-ready p) (process-mutex p)) (wait)])))])
-          (cond
-            [(pair? next) (if (write-all next) (loop) (close!))]
-            [(and (eq? next 'end) (process-pty p))
-             (if (write-all (list end-of-file-character)) (loop) (close!))]
-            [else (close!)])))))
-
-  ;; Called with the mutex held.
-  (define (start-writer? p)
-    (and (process-native p)
-         (not (process-writer? p))
-         (begin (process-writer?-set! p #t) #t)))
-
-  (define (send! p bytes)
-    (when (with-process-mutex p
-            (and (not (process-stopped? p))
-                 (not (process-status p))
-                 (not (process-input-closed? p))
-                 (begin
-                   (process-inputs-set! p (cons bytes (process-inputs p)))
-                   (condition-signal (process-input-ready p))
-                   (start-writer? p))))
-      (fork-thread (lambda () (write-input! p)))))
-
-  (define (close-input! p)
-    (process-input-ended?-set! p #t)
-    (when (with-process-mutex p
-            (and (not (process-input-closed? p))
-                 (begin
-                   (process-closing?-set! p #t)
-                   (condition-signal (process-input-ready p))
-                   (start-writer? p))))
-      (fork-thread (lambda () (write-input! p)))))
-
-  (define (resize! p rows columns)
-    (let ([pty (with-process-mutex p
-                 (process-size-set! p (cons rows columns))
-                 (and (not (process-stopped? p)) (not (process-status p)) (process-pty p)))])
-      (when pty
-        (guard (c [(native-system-error? c) (void)])
-          (native-pty-resize! pty rows columns)))))
-
-  (define (signal! p name)
-    (let ([native (with-process-mutex p
-                    (cond
-                      [(and (process-status p) (not (process-watched? p))) #f]
-                      [(process-native p)]
-                      [else (process-signals-set! p (cons name (process-signals p))) #f]))])
-      (when native (native-process-group-signal! native name))))
-
-  ;; A shell's foreground job is in a group of its own, which the group's
-  ;; signal misses; closing the terminal's master makes the kernel hang up
-  ;; the session, which ends it.
-  (define (hang-up! p)
-    (let ([native (process-native p)] [pty (process-pty p)])
-      (when (with-process-mutex p (or (not (process-status p)) (process-watched? p)))
-        (native-process-group-signal! native 'hup)
-        (fork-thread
-          (lambda ()
-            (when (cond
-                    [pty (not (native-process-wait native one-second))]
-                    [else (sleep one-second) (group-held? p)])
-              (guard (c [(native-system-error? c) (void)])
-                (native-process-group-signal! native 'kill))))))
-      (if pty
-          (close-port (native-pty-input-port pty))
-          (for-each (lambda (port) (when port (close-port port)))
-            (list (native-process-stdout native) (native-process-stderr native))))
-      (release-input! p)))
-
-  (define (stop! p)
-    (when (with-process-mutex p
-            (and (not (process-stopped? p))
-                 (begin
-                   (process-stopped?-set! p #t)
-                   (condition-broadcast (process-room p))
-                   (and (process-native p) #t))))
-      (hang-up! p)))
-
-  (define (foreground-group p)
-    (let ([pty (process-pty p)])
-      (and pty (not (process-status p)) (not (process-stopped? p))
-           (guard (c [(native-system-error? c) #f])
-             (native-pty-foreground-process-group pty)))))
-
-  (define (output-end p) (byte-log-end (process-output p)))
-
-  (define (error-output p)
-    (let ([errors (process-errors p)])
-      (and errors
-           (with-process-mutex p (byte-log-bytes! errors (byte-log-start errors) (byte-log-end errors))))))
-
-  (define (deliver! p)
-    (let ([state (with-process-mutex p
-                   (process-posted-set! p #f)
-                   (let ([failure (process-failure p)])
-                     (process-failure-set! p #f)
-                     (list failure (byte-log-end (process-output p)) (process-eof? p)
-                           (and (ended? p) (process-status p)))))])
-      (let-values ([(failure end eof? status) (apply values state)])
-        (define (call-back procedure . arguments)
-          (call-as-owner (process-owner p) (lambda () (apply procedure arguments))))
-        (when failure (report failure))
-        (deliver-errors! p)
-        (unless (process-run? p)
-          (when (and status (not (integer? status)) (not (process-stopped? p)) (not (process-start-reported? p)))
-            (process-start-reported?-set! p #t)
-            (call-back report status))
-          (when (< (process-next p) end)
-            (let ([from (process-next p)])
-              (process-next-set! p end)
-              (unless (process-stopped? p)
-                (call-back (process-on-output p)
-                  (with-process-mutex p (byte-log-bytes! (process-output p) from end)) end))))
-          (when (and eof? (not (process-eof-sent? p)))
-            (process-eof-sent?-set! p #t)
-            (unless (process-stopped? p)
-              (call-back (process-on-output p) (eof-object) end)))
-          (when (and status (not (process-exit-sent? p)))
-            (process-exit-sent?-set! p #t)
-            (call-back (process-on-exit p) status))
-          (with-process-mutex p
-            (byte-log-drop-before! (process-output p) (process-next p))
-            (condition-broadcast (process-room p))))
-        (when status (forget-process! p)))))
-
-  (record-writer (record-type-descriptor options)
-    (lambda (o port write) (display "#<processes:options>" port)))
-
-  (record-writer (record-type-descriptor process)
-    (lambda (p port write)
-      (fprintf port "#<process ~a ~a>" (process-number p) (car (process-command-line p)))))
-
-  (fork-thread post-late-deliveries!)
-  (fork-thread probe-leaderless-groups!))
-
-(import (prefix %running running:))
 
 (options:define-option log-size 1048576 (lambda (v) (and (fixnum? v) (fx> v 0)))
   "How many bytes of output Tuna holds per process."
   running:set-log-limit!)
 
+(options:define-option hold? #t boolean?
+  "Whether a program started with the held option runs under a holder of its own, so that it outlives Tuna.")
+
 (define-enumeration signal (hup int quit kill term cont stop tstp usr1 usr2) %signals)
+
+(define-enumeration held-mode (wait drop) %held-modes)
+
+(define (%path-folders path)
+  (let loop ([i 0] [start 0] [folders '()])
+    (cond
+      [(fx= i (string-length path)) (reverse (cons (substring path start i) folders))]
+      [(char=? (string-ref path i) #\:) (loop (fx+ i 1) (fx+ i 1) (cons (substring path start i) folders))]
+      [else (loop (fx+ i 1) start folders)])))
+
+(define (program-path program)
+  (unless (and (string? program) (fx> (string-length program) 0))
+    (assertion-violation 'processes:program-path "not a program's name" program))
+  (if (memv #\/ (string->list program))
+      (and (file-regular? program) program)
+      (exists (lambda (folder)
+                (and (fx> (string-length folder) 0)
+                     (let ([path (string-append folder "/" program)])
+                       (and (file-regular? path) path))))
+              (%path-folders (or (getenv "PATH") "")))))
+
+;;; Held programs
+
+(define %held-folder (string-append (runtime-folder) "/held/" (plugins:instance-key)))
+
+(define %log-folder
+  (string-append
+    (let ([state (getenv "XDG_STATE_HOME")])
+      (if (and state (fx> (string-length state) 0)) state (string-append (or (getenv "HOME") "") "/.local/state")))
+    "/tuna/held"))
+
+;; A unit's stop ends every process in its control group. The unified
+;; hierarchy's line is the one systemd's units are in, whatever lines a
+;; hybrid system lists before it.
+(define %own-unit?
+  (let ([line (guard (c [#t #f])
+                (call-with-input-file "/proc/self/cgroup"
+                  (lambda (port)
+                    (let loop ()
+                      (let ([line (get-line port)])
+                        (cond
+                          [(eof-object? line) #f]
+                          [(string-prefix? "0::" line) line]
+                          [else (loop)]))))))])
+    (and (string? line)
+         (exists (lambda (suffix)
+                   (let ([n (string-length line)] [k (string-length suffix)])
+                     (and (fx>= n k) (string=? suffix (substring line (fx- n k) n)))))
+                 '(".service" ".scope")))))
+
+(define (%holder-directories)
+  (filter values
+    (map (lambda (file)
+           (find (lambda (pair) (file-regular? (string-append (car pair) "/" file))) (library-directories)))
+         '("processes/running.sls" "plugins/files.sls" "process.sls" "unix-socket.sls"))))
+
+;; A configuration may change the PATH that programs are found on, which
+;; must not keep the holder from starting.
+(define %setsid (program-path "setsid"))
+(define %systemd-run (program-path "systemd-run"))
+
+;; Without XDG_RUNTIME_DIR the folders are in one every user may write,
+;; where another user could make one first and put what they like below.
+(define (%folders-to-check)
+  (let ([runtime (getenv "XDG_RUNTIME_DIR")])
+    (if (and runtime (fx> (string-length runtime) 0))
+        (list %held-folder)
+        (list (path-parent (runtime-folder)) (runtime-folder) (path-parent %held-folder) %held-folder))))
+
+(define %refusal #f)
+
+(define (%refuse-holding! message)
+  (unless (equal? %refusal message)
+    (set! %refusal message)
+    (report (condition (make-warning) (make-who-condition 'processes)
+              (make-message-condition (string-append message "; held programs run unheld, and end with Tuna"))))))
+
+;; As Emacs's server-ensure-safe-dir: a folder another user can reach
+;; would let them talk to the user's programs.
+(define (%place)
+  (cond
+    [(fx> (fx+ (string-length %held-folder) 17) running:path-limit)
+     (%refuse-holding! (format "the folder for held programs' sockets, ~a, is too long" %held-folder))
+     #f]
+    [(guard (c [(i/o-error? c) #f])
+       (make-folders! %log-folder #o700)
+       (make-folders! (plugins:data-folder) #o755)
+       (make-folders! %held-folder #o700)
+       #t)
+     (cond
+       [(find (lambda (folder) (not (running:safe-folder? folder))) (%folders-to-check))
+        => (lambda (folder)
+             (%refuse-holding! (format "~a is not the user's alone" folder))
+             #f)]
+       [(not running:holder-script)
+        (%refuse-holding! "the holder's script is missing")
+        #f]
+       [(not %setsid)
+        (%refuse-holding! "setsid is not on the PATH")
+        #f]
+       [else
+        (running:make-place %held-folder (plugins:instance-key) (plugins:data-folder) %log-folder
+          %setsid (car (chez:command-line)) running:holder-script (format "~s" (%holder-directories))
+          (and %own-unit? %systemd-run))])]
+    [else
+     (%refuse-holding! (format "cannot make ~a" %held-folder))
+     #f]))
 
 (module %internals
   (check-main-thread check-process check-procedure input-bytes environment-changes? command-line-strings? make-checked-options no-options
-   ignore-exit without-cancels start-program run-program first-line)
+   ignore-exit without-cancels start-program run-program first-line call-back reporting)
 
   (define (check-main-thread who)
     (unless (running:on-main-thread?)
@@ -862,7 +174,7 @@
 
   (define (dimension? v) (and (fixnum? v) (fx<= 0 v 65535)))
 
-  (define (make-checked-options directory environment terminal separate-stderr query-on-exit)
+  (define (make-checked-options directory environment terminal separate-stderr query-on-exit held)
     (define who 'processes:options)
     (unless (or (not directory) (c-string? directory))
       (assertion-violation who "not a directory string or #f" directory))
@@ -874,11 +186,13 @@
       (assertion-violation who "not a boolean" separate-stderr))
     (unless (boolean? query-on-exit)
       (assertion-violation who "not a boolean" query-on-exit))
+    (unless (or (not held) (memq held (enum-set->list (enum-set-universe (%held-modes)))))
+      (assertion-violation who "not a processes:held-mode name or #f" held))
     (when (and terminal separate-stderr)
       (assertion-violation who "a terminal joins standard error to the output" terminal))
-    (running:make-options directory environment terminal separate-stderr query-on-exit))
+    (running:make-options directory environment terminal separate-stderr query-on-exit held))
 
-  (define no-options (running:make-options #f #f #f #f #t))
+  (define no-options (running:make-options #f #f #f #f #t #f))
 
   (define (ignore-exit status) (void))
 
@@ -914,10 +228,17 @@
         (assertion-violation 'processes:start "a terminal joins standard error to the output" options)))
     (without-cancels
       (lambda ()
-        (running:start! program arguments
-          (if on-error-output (running:options-with-separate-stderr options) options)
-          (current-owner)
-          (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))
+        (let ([options (if on-error-output (running:options-with-separate-stderr options) options)]
+              [place (and (running:options-held options) (hold?) (%place))])
+          (if place
+              (running:start-held! program arguments options (call-back) (current-owner) (running:options-held options)
+                place (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output)))
+              (running:start! program arguments options (call-back)
+                (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))))
+
+  (define (call-back)
+    (let ([owner (current-owner)])
+      (lambda (thunk) (call-as-owner owner thunk))))
 
   ;; A cancel, stop or raise that ends the task, such as the stop exit
   ;; sends, reaches the task where it paused, and stops the program on its
@@ -938,7 +259,7 @@
               (without-cancels
                 (lambda ()
                   (set! process
-                    (running:start-run! program arguments bytes options (current-owner) resume))))))))))
+                    (running:start-run! program arguments bytes options (call-back) resume))))))))))
 
   (define (first-line bytes)
     (let ([text (utf8->string bytes)])
@@ -954,7 +275,7 @@
   (lambda (x)
     (define defaults
       (list (cons 'directory #'#f) (cons 'environment #'#f) (cons 'terminal #'#f) (cons 'separate-stderr #'#f)
-            (cons 'query-on-exit #'#t)))
+            (cons 'query-on-exit #'#t) (cons 'held #'#f)))
     (define names (map car defaults))
     (define (check-names given)
       (let loop ([given given] [seen '()])
@@ -1007,6 +328,11 @@
   (unless (running:options? options)
     (assertion-violation 'processes:options-query-on-exit "not processes:options" options))
   (running:options-query-on-exit options))
+
+(define (options-held options)
+  (unless (running:options? options)
+    (assertion-violation 'processes:options-held "not processes:options" options))
+  (running:options-held options))
 
 (define start
   (case-lambda
@@ -1178,24 +504,6 @@
   (running:signal! process name)
   (void))
 
-(define (%path-folders path)
-  (let loop ([i 0] [start 0] [folders '()])
-    (cond
-      [(fx= i (string-length path)) (reverse (cons (substring path start i) folders))]
-      [(char=? (string-ref path i) #\:) (loop (fx+ i 1) (fx+ i 1) (cons (substring path start i) folders))]
-      [else (loop (fx+ i 1) start folders)])))
-
-(define (program-path program)
-  (unless (and (string? program) (fx> (string-length program) 0))
-    (assertion-violation 'processes:program-path "not a program's name" program))
-  (if (memv #\/ (string->list program))
-      (and (file-regular? program) program)
-      (exists (lambda (folder)
-                (and (fx> (string-length folder) 0)
-                     (let ([path (string-append folder "/" program)])
-                       (and (file-regular? path) path))))
-              (%path-folders (or (getenv "PATH") "")))))
-
 (define (all) (running:all-processes))
 
 (define (id process)
@@ -1224,7 +532,11 @@
 
 (define (foreground-group process)
   (check-process 'processes:foreground-group process)
-  (running:foreground-group process))
+  (if (running:process-held? process)
+      (suspend
+        (lambda (resume)
+          (running:foreground-group process (lambda (group) (resume (lambda () group))))))
+      (running:foreground-group process values)))
 
 (define (output-end process)
   (check-process 'processes:output-end process)
@@ -1257,7 +569,7 @@
 
 (define (query-on-exit? process)
   (check-process 'processes:query-on-exit? process)
-  (running:process-query-on-exit? process))
+  (and (running:process-query-on-exit? process) (not (running:process-held? process))))
 
 (define (set-query-on-exit! process query?)
   (check-main-thread 'processes:set-query-on-exit!)
@@ -1269,6 +581,205 @@
 
 (define (process? v) (running:process? v))
 
+(define (%held-paths)
+  (if (file-directory? %held-folder)
+      (map (lambda (name) (string-append %held-folder "/" name))
+           (filter (lambda (name) (not (memv #\. (string->list name)))) (directory-list %held-folder)))
+      '()))
+
+(define (%on-thread thunk)
+  (let-values ([(how detail) (join-task (fork-task (lambda (restore) (thunk))))])
+    (case how
+      [(returned) (apply values detail)]
+      [(raised) (raise detail)]
+      [else (raise (make-cancelled detail))])))
+
+;; A holder attached to this Tuna would keep a scan waiting, as for a
+;; Tuna that has just died, so a reattach waits for a scan under way and
+;; a scan passes over what is attached. Callers at once share one scan.
+(define %scan-waiters #f)
+
+(define (%scan!)
+  (let ([attached (map running:process-id (filter running:process-held? (running:all-processes)))])
+    (%on-thread
+      (lambda ()
+        (filter values
+          (map (lambda (path)
+                 (and (not (member (path-last path) attached))
+                      (let ([c (running:connect-held path)])
+                        (and (pair? c)
+                             (begin (running:close-connection! c) (cdr c))))))
+               (%held-paths)))))))
+
+(define (%await-scan)
+  (when %scan-waiters
+    (suspend (lambda (resume) (set! %scan-waiters (cons resume %scan-waiters))))))
+
+(define (%holders)
+  (cond
+    [%scan-waiters (suspend (lambda (resume) (set! %scan-waiters (cons resume %scan-waiters))))]
+    [else
+     (set! %scan-waiters '())
+     (let ([outcome (guard (c [#t (lambda () (raise c))])
+                      (let ([found (%scan!)]) (lambda () found)))])
+       (let ([waiters %scan-waiters])
+         (set! %scan-waiters #f)
+         (for-each (lambda (resume) (resume outcome)) waiters))
+       (outcome))]))
+
+(define (%attached? info)
+  (exists (lambda (p) (string=? (running:process-id p) (running:holder-info-id info))) (running:all-processes)))
+
+(define (%current? info) (eqv? (running:holder-info-version info) running:protocol-version))
+
+(define (held)
+  (check-main-thread 'processes:held)
+  (let ([owner (current-owner)])
+    (filter (lambda (info)
+              (and (%current? info) (equal? (running:holder-info-starter info) owner) (not (%attached? info))))
+            (%holders))))
+
+(define (held-program? v) (running:holder-info? v))
+
+(define (%check-held who v)
+  (unless (running:holder-info? v) (assertion-violation who "not a held program" v)))
+
+(define (held-id held)
+  (%check-held 'processes:held-id held)
+  (running:holder-info-id held))
+
+(define (held-command-line held)
+  (%check-held 'processes:held-command-line held)
+  (running:holder-info-command-line held))
+
+(define (held-directory held)
+  (%check-held 'processes:held-directory held)
+  (running:holder-info-directory held))
+
+(define (held-started held)
+  (%check-held 'processes:held-started held)
+  (running:holder-info-started held))
+
+(define (held-status held)
+  (%check-held 'processes:held-status held)
+  (running:holder-info-status held))
+
+(define (%id? v)
+  (and (string? v) (fx= (string-length v) 16)
+       (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list v))))
+
+;; The receivers exist before output can arrive, as at a start, so a
+;; plugin makes its buffer or chat first.
+(define reattach
+  (case-lambda
+    [(id on-output on-exit) (reattach id on-output on-exit 0 #f)]
+    [(id on-output on-exit from) (reattach id on-output on-exit from #f)]
+    [(id on-output on-exit from on-error-output)
+     (check-main-thread 'processes:reattach)
+     (unless (%id? id) (assertion-violation 'processes:reattach "not a held program's id" id))
+     (check-procedure 'processes:reattach on-output)
+     (check-procedure 'processes:reattach on-exit)
+     (unless (or (not on-error-output) (procedure? on-error-output))
+       (assertion-violation 'processes:reattach "not a procedure or #f" on-error-output))
+     (unless (and (integer? from) (exact? from) (>= from 0))
+       (assertion-violation 'processes:reattach "not an offset" from))
+     (%await-scan)
+     (let ([path (string-append %held-folder "/" id)])
+       (and (not (exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)))
+            (file-exists? path)
+            (let ([c (%on-thread (lambda () (running:connect-held path)))])
+              (cond
+                [(not (pair? c)) #f]
+                [(not (%current? (cdr c))) (running:close-connection! c) #f]
+                [else
+                 (without-cancels
+                   (lambda ()
+                     (running:reattach! c from (call-back) (reporting on-output) (reporting on-exit)
+                       (and on-error-output (reporting on-error-output)))))]))))]))
+
+;; A holder answers one Tuna at a time, so one that refuses is attached to
+;; another Tuna of this data folder, which has its program; a plugin then
+;; starts no second program in its place.
+(define (held-elsewhere? id)
+  (check-main-thread 'processes:held-elsewhere?)
+  (unless (%id? id) (assertion-violation 'processes:held-elsewhere? "not a held program's id" id))
+  (%await-scan)
+  (let ([path (string-append %held-folder "/" id)])
+    (and (not (exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)))
+         (file-exists? path)
+         (eq? 'busy
+              (%on-thread
+                (lambda ()
+                  (let ([c (running:connect-held path)])
+                    (when (pair? c) (running:close-connection! c))
+                    c)))))))
+
+(define (held? process)
+  (check-process 'processes:held? process)
+  (running:process-held? process))
+
+(define (seen process)
+  (check-process 'processes:seen process)
+  (running:process-held-seen process))
+
+(define (%unclaimed infos)
+  (filter (lambda (info)
+            (and (not (%attached? info))
+                 (not (and (%current? info) (member (running:holder-info-starter info) (loaded-modules))))))
+          infos))
+
+(define (%described info)
+  (let ([command (running:holder-info-command-line info)])
+    (string-append
+      (if (and (list? command) (for-all string? command))
+          (apply string-append (car command) (map (lambda (a) (string-append " " a)) (cdr command)))
+          "an unknown program")
+      (if (%current? info) "" " (of another Tuna version)"))))
+
+(define (%stop-unattached! infos)
+  (%on-thread
+    (lambda ()
+      (for-each
+        (lambda (info)
+          (let ([c (running:connect-held (string-append %held-folder "/" (running:holder-info-id info)))])
+            (when (pair? c) (running:stop-connection! c))))
+        infos))))
+
+(commands:define-command (stop-held)
+  "Ends every held program of this Tuna's data folder, after asking, as tmux's kill-server ends every pane."
+  (let* ([attached (filter (lambda (p) (and (running:process-held? p) (not (running:process-status p)))) (all))]
+         [unattached (filter (lambda (info) (not (%attached? info))) (%holders))]
+         [names (append (map (lambda (p) (apply string-append (car (command-line p))
+                                           (map (lambda (a) (string-append " " a)) (cdr (command-line p)))))
+                             attached)
+                        (map %described unattached))])
+    (cond
+      [(null? names) (ask:message "No held programs")]
+      [(ask:yes-or-no? (format "End ~a held program~a: ~{~a~^, ~}? " (length names) (if (null? (cdr names)) "" "s") names))
+       (for-each stop! attached)
+       (%stop-unattached! unattached)])))
+
+(commands:define-command (stop-unclaimed)
+  "Ends the held programs that no loaded plugin started, which Tuna reports at its start."
+  (let ([unclaimed (%unclaimed (%holders))])
+    (if (null? unclaimed)
+        (ask:message "No unclaimed held programs")
+        (%stop-unattached! unclaimed))))
+
+;; A mistaken edit of the configuration must end no work, so a held
+;; program whose plugin is not loaded keeps running, and is told once.
+(define (%report-unclaimed next)
+  (next)
+  (when (file-directory? %held-folder)
+    (spawn-task
+      (lambda (restore)
+        (let ([unclaimed (%unclaimed (%holders))])
+          (unless (null? unclaimed)
+            (report (condition (make-warning) (make-who-condition 'processes)
+                      (make-message-condition
+                        (format "held programs no loaded plugin started keep running: ~{~a~^, ~}; processes:stop-unclaimed ends them"
+                          (map %described unclaimed)))))))))))
+
 (define (%stop-buffer-processes killed)
   (for-each
     (lambda (process)
@@ -1276,9 +787,21 @@
         (stop! process)))
     (all)))
 
-(hooks:add! buffers:killed %stop-buffer-processes)
+(define (%post thunk)
+  (call-as-owner %self (lambda () (spawn-task (lambda (restore) (thunk))))))
 
-(running:set-cancel-holder! without-cancels)
-(running:set-poster! (lambda (thunk) (call-as-owner %self (lambda () (spawn-task (lambda (restore) (thunk)))))))
+(hooks:add! buffers:killed %stop-buffer-processes)
+(advice-add! plugins:configuration-loaded %report-unclaimed)
+
+;; Threads forked by the library act for no owner, so what they post goes
+;; through this module; advice on report may change what only the main
+;; thread may change, so another thread's report is posted there.
+(running:set-poster! (lambda (p) (%post (lambda () (without-cancels (lambda () (running:deliver! p)))))))
+(running:set-reporter! (lambda (c) (if (running:on-main-thread?) (report c) (%post (lambda () (report c))))))
 (running:set-log-limit! (log-size))
 (on-exit running:wait-for-spawns!)
+(on-exit running:flush-held!)
+;; A held program's socket, or its spec while it starts, is in the folder
+;; for as long as its holder runs, so an empty folder at exit has no
+;; holder that this Tuna started or could start.
+(on-exit (lambda () (delete-directory %held-folder)))

@@ -1,6 +1,6 @@
 #!tuna
 (import (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
-        (ansi-colors) (hooks) (options) (tables))
+        (ansi-colors) (hooks) (options) (tables) (saved))
 
 (define %self (current-owner))
 
@@ -43,10 +43,31 @@
 
 (define %output-kind (buffers:kind-name (buffers:constructor-kind %output)))
 
+(saved:define-saved %runs '()
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (e)
+                    (and (vector? e) (fx= (vector-length e) 8)
+                         (string? (vector-ref e 0)) (string? (vector-ref e 1))
+                         (or (string? (vector-ref e 2)) (processes:command-line? (vector-ref e 2)))
+                         (string? (vector-ref e 3))
+                         (or (not (vector-ref e 4)) (processes:environment? (vector-ref e 4)))
+                         (boolean? (vector-ref e 5)) (symbol? (vector-ref e 6)) (real? (vector-ref e 7))))
+                  v))))
+
+(define (%entry-name e) (vector-ref e 0))
+(define (%entry-id e) (vector-ref e 1))
+(define (%entry-command e) (vector-ref e 2))
+(define (%entry-directory e) (vector-ref e 3))
+(define (%entry-environment e) (vector-ref e 4))
+(define (%entry-query-on-exit? e) (vector-ref e 5))
+(define (%entry-mode e) (vector-ref e 6))
+(define (%entry-started e) (vector-ref e 7))
+
 (module %internals
   (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-command quoted-line run-mode
    run-directory run-environment run-query-on-exit? run-end run-killed? going?
-   forget-killed! end-words)
+   forget-killed! end-words save-runs! remake-run! reattach-run!)
 
   (define main-thread (get-thread-id))
 
@@ -246,6 +267,7 @@
           (run-ended-at-set! r (now))
           (when (and footer? (buffers:live? b) (eq? (run-of b) r))
             (write-footer! b r))
+          (save-runs!)
           (if (buffers:live? b)
               (buffers:with-buffer b (ended b end))
               (ended b end))))))
@@ -280,35 +302,89 @@
     (let* ([given (processes:options-environment options)]
            [query? (processes:options-query-on-exit options)]
            [program-options (processes:options [directory directory] [environment (merged-environment given)]
-                              [query-on-exit query?])])
+                              [query-on-exit query?] [held (processes:held-mode drop)])])
       (set! last-number (fx+ last-number 1))
       (let* ([r (make-run last-number #f command major-mode directory given query? (now) 0 #f #f #f #f #f '() #f)]
-             [b (if b
-                    (begin
-                      (buffers:splice! b 0 (document:length (buffers:document b))
-                        (document:from-datum (%output (list (cons 'run (run-number r))) (header r))))
-                      (buffers:set-spans! (buffers:layer b %styles) 0 (document:length (buffers:document b)) '())
-                      (buffers:set-read-only! b #t)
-                      b)
-                    (make-run-buffer! name r (header r)))])
-        (run-line-start-set! r (buffers:anchor b (end-position b)))
-        (run-filter-set! r (new-filter r))
-        (eq-hashtable-set! runs b r)
-        (unless (eq? (modes:major-mode b) major-mode)
-          (modes:set-major-mode major-mode b))
+             [b (prepared-buffer! b name r)])
         (when (going? r)
           (let* ([line (program-line command)]
                  [p (call-as-owner %self
                       (lambda ()
                         (processes:start (car line) (cdr line)
-                          (processes:text-receiver
-                            (lambda (text end) (unless (eof-object? text) (receive! b r text end))))
+                          (receiver b r)
                           (lambda (status) (end-run! b r status #t))
                           program-options)))])
             (run-process-set! r p)
             (processes:close-input! p)
-            (processes:set-buffer! p b)))
+            (processes:set-buffer! p b)
+            (save-runs!)))
         b)))
+
+  (define (receiver b r)
+    (processes:text-receiver
+      (lambda (text end) (unless (eof-object? text) (receive! b r text end)))))
+
+  (define (prepared-buffer! b name r)
+    (let ([b (if b
+                 (begin
+                   (buffers:splice! b 0 (document:length (buffers:document b))
+                     (document:from-datum (%output (list (cons 'run (run-number r))) (header r))))
+                   (buffers:set-spans! (buffers:layer b %styles) 0 (document:length (buffers:document b)) '())
+                   (buffers:set-read-only! b #t)
+                   b)
+                 (make-run-buffer! name r (header r)))])
+      (run-line-start-set! r (buffers:anchor b (end-position b)))
+      (run-filter-set! r (new-filter r))
+      (eq-hashtable-set! runs b r)
+      (unless (eq? (modes:major-mode b) (run-mode r))
+        (modes:set-major-mode (run-mode r) b))
+      b))
+
+  (define (save-runs!)
+    (saved:set! %runs
+      (filter values
+        (map (lambda (entry)
+               (let ([b (car entry)] [r (cdr entry)])
+                 (and (going? r) (run-process r) (processes:held? (run-process r)) (buffers:live? b)
+                      (vector (buffers:name b) (processes:id (run-process r)) (run-command r) (run-directory r)
+                              (run-environment r) (run-query-on-exit? r) (run-mode r) (run-started r)))))
+             (let-values ([(bs rs) (hashtable-entries runs)])
+               (map cons (vector->list bs) (vector->list rs)))))))
+
+  ;; A run's mode may belong to a plugin no longer loaded.
+  (define (remake-run! entry)
+    (hold-quits
+      (lambda ()
+        (set! last-number (fx+ last-number 1))
+        (let* ([kept-mode (let ([m (%entry-mode entry)]) (if (modes:derived? m mode) m mode))]
+               [r (make-run last-number #f (%entry-command entry) kept-mode (%entry-directory entry)
+                    (%entry-environment entry) (%entry-query-on-exit? entry) (%entry-started entry) 0 #f #f #f #f #f '() #f)])
+          (cons (prepared-buffer! (buffers:find (%entry-name entry)) (%entry-name entry) r) r)))))
+
+  ;; The holder kept the newest output, so a run whose first output kept
+  ;; comes after its start says that earlier output was not kept.
+  (define (reattach-run! b r id)
+    (let* ([told? #f]
+           [receive (receiver b r)]
+           [p (call-as-owner %self
+                (lambda ()
+                  (processes:reattach id
+                    (lambda (bytes end)
+                      (unless (or told? (eof-object? bytes))
+                        (set! told? #t)
+                        (when (> (- end (bytevector-length bytes)) 0)
+                          (append-text! b "[Earlier output was not kept.]\n" '())
+                          (run-line-start-set! r (buffers:anchor b (end-position b)))))
+                      (receive bytes end))
+                    (lambda (status) (end-run! b r status #t))
+                    0)))])
+      (cond
+        [p (run-process-set! r p)
+           (processes:set-buffer! p b)]
+        [else
+         (run-end-set! r 'stopped)
+         (buffers:kill! b)])
+      p))
 
   (define (forget-killed! b)
     (let ([r (run-of b)])
@@ -424,8 +500,33 @@
 (define (%set-local-options)
   (options:set-local! views:point-after-insertion? #t buffers:revert-function run-again))
 
+;; A run is made again once the configuration has loaded the plugins
+;; whose modes runs use, which load after this body. As Emacs does not
+;; run a compilation again, a run whose holder is gone is told and
+;; forgotten.
+(define (%restore!)
+  (let ([entries (%runs)])
+    (spawn-task
+      (lambda (restore)
+        (let ([held (map processes:held-id (processes:held))])
+          (for-each
+            (lambda (entry)
+              (guard (c [(not (cancelled? c)) (report c)])
+                (let ([remade (and (member (%entry-id entry) held) (remake-run! entry))])
+                  (cond
+                    [(and remade (reattach-run! (car remade) (cdr remade) (%entry-id entry)))
+                     (buffers:with-buffer (car remade) (started (car remade)))]
+                    [else
+                     (report (condition (make-warning) (make-who-condition 'runs)
+                               (make-message-condition
+                                 (format "the run in ~a ended while Tuna was away, and how it ended was not kept"
+                                   (%entry-name entry)))))]))))
+            entries)
+          (save-runs!))))))
+
 (hooks:add! mode-hook %set-local-options)
 (hooks:add! ended tell-end)
 (hooks:add! buffers:killed forget-killed!)
 (hooks:add! files:directory-finders %run-directory)
 (keys:bind! keymap "C-c C-k" stop)
+(%restore!)

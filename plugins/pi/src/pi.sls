@@ -26,8 +26,24 @@
 (saved:define-saved %chats '()
   (lambda (v)
     (and (list? v)
-         (for-all (lambda (e) (and (vector? e) (fx= (vector-length e) 2) (string? (vector-ref e 0)) (string? (vector-ref e 1))))
+         (for-all (lambda (e)
+                    (and (vector? e) (fx= (vector-length e) 8) (string? (vector-ref e 0)) (string? (vector-ref e 1))
+                         (or (not (vector-ref e 2)) (string? (vector-ref e 2)))
+                         (and (integer? (vector-ref e 3)) (exact? (vector-ref e 3)) (>= (vector-ref e 3) 0))
+                         (list? (vector-ref e 4)) (for-all (lambda (d) (and (vector? d) (fx= (vector-length d) 8))) (vector-ref e 4))
+                         (list? (vector-ref e 5)) (for-all string? (vector-ref e 5))
+                         (list? (vector-ref e 6)) (for-all (lambda (s) (and (pair? s) (string? (car s)) (string? (cdr s)))) (vector-ref e 6))
+                         (list? (vector-ref e 7)) (for-all (lambda (w) (and (vector? w) (fx= (vector-length w) 3))) (vector-ref e 7))))
                   v))))
+
+(define (%saved-session-id e) (vector-ref e 0))
+(define (%saved-directory e) (vector-ref e 1))
+(define (%saved-held-id e) (vector-ref e 2))
+(define (%saved-resume-offset e) (vector-ref e 3))
+(define (%saved-dialogs e) (vector-ref e 4))
+(define (%saved-answered e) (vector-ref e 5))
+(define (%saved-statuses e) (vector-ref e 6))
+(define (%saved-widgets e) (vector-ref e 7))
 
 (define-record-type (%item %make-item %item?)
   (fields (immutable key item-key) (immutable entry-id item-entry-id)))
@@ -106,19 +122,25 @@
 
 ;; Pi's output is split into lines and parsed off the main thread, since
 ;; one answer holds a whole session, which reaches a hundred megabytes.
-(jobs:define-worker (%parser input emit receive)
+;; Each record goes with the offset after its line. Output that starts
+;; after the offset asked for, which a held Pi's holder no longer kept,
+;; starts within a line.
+(jobs:define-worker (%parser from emit receive)
   (import (json-rpc framing) (json))
-  (let ([reader (make-line-reader)])
-    (let loop ()
-      (let ([bytes (receive)])
-        (unless (eq? bytes 'end)
-          (for-each
-            (lambda (line)
-              (emit (and (bytevector? (car line))
-                         (guard (c [(json-error? c) #f]) (bytevector->json (car line))))))
-            (line-reader-read! reader bytes))
-          (loop))))
-    (emit 'end)))
+  (let loop ([reader #f] [base #f])
+    (let ([chunk (receive)])
+      (if (eq? chunk 'end)
+          (emit 'end)
+          (let* ([start (- (cdr chunk) (bytevector-length (car chunk)))]
+                 [reader (or reader (if (> start from) (make-mid-stream-line-reader) (make-line-reader)))]
+                 [base (or base start)])
+            (for-each
+              (lambda (line)
+                (emit (cons (+ base (cdr line))
+                            (and (bytevector? (car line))
+                                 (guard (c [(json-error? c) #f]) (bytevector->json (car line)))))))
+              (line-reader-read! reader (car chunk)))
+            (loop reader base))))))
 
 ;; Only the lines that name a session or hold a message are parsed, so a
 ;; long session is read without building its entries.
@@ -185,7 +207,8 @@
    %chat-transcript-cache %chat-transcript-cache-set!
    make-link link-process link-process-set! link-job link-job-set! link-pending
    link-ended? link-ended?-set! link-status link-status-set! link-parsed-end? link-parsed-end?-set!
-   link-end-sent? link-end-sent?-set! link-held link-held-set!
+   link-end-sent? link-end-sent?-set! link-held link-held-set! link-record-end link-record-end-set!
+   link-open link-open-set! %chat-answered %chat-answered-set! %chat-elsewhere %chat-elsewhere-set!
    %chat-entries %chat-entries-set! %chat-leaf %chat-leaf-set! %chat-cursor %chat-cursor-set! %chat-items %chat-items-set!
    %chat-results %chat-results-set! %chat-live %chat-live-set! %chat-tools %chat-notices %chat-notices-set!
    %chat-running? %chat-running?-set!
@@ -226,13 +249,15 @@
             (mutable notices %chat-notices %chat-notices-set!)
             (mutable running? %chat-running? %chat-running?-set!)
             (mutable refreshing %chat-refreshing %chat-refreshing-set!)
-            (mutable timers %chat-timers %chat-timers-set!))
+            (mutable timers %chat-timers %chat-timers-set!)
+            (mutable answered %chat-answered %chat-answered-set!)
+            (mutable elsewhere %chat-elsewhere %chat-elsewhere-set!))
     (protocol
       (lambda (new)
         (lambda (directory session-id)
           (new directory #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() #f
                (make-hashtable string-hash string=?) #f #f '#() (make-hashtable string-hash string=?) '()
-               (make-hashtable string-hash string=?) '() #f '() '())))))
+               (make-hashtable string-hash string=?) '() #f '() '() '() #f)))))
 
   ;; Apart from the chat, since a restart follows a second process until
   ;; its Pi answers.
@@ -245,11 +270,13 @@
             (mutable status link-status link-status-set!)
             (mutable parsed-end? link-parsed-end? link-parsed-end?-set!)
             (mutable end-sent? link-end-sent? link-end-sent?-set!)
-            (mutable held link-held link-held-set!))
+            (mutable held link-held link-held-set!)
+            (mutable record-end link-record-end link-record-end-set!)
+            (mutable open link-open link-open-set!))
     (protocol
       (lambda (new)
-        (lambda ()
-          (new #f #f (make-hashtable string-hash string=?) #f #f #f #f '())))))
+        (lambda (from)
+          (new #f #f (make-hashtable string-hash string=?) #f #f #f #f '() from '())))))
 
   ;; Pi announces no entry id, so a message is live until the entries
   ;; read after it hold it.
@@ -320,9 +347,13 @@
 
   (define request-count 0)
 
+  ;; A held Pi's replayed answers carry the ids an earlier Tuna sent, so
+  ;; each run of Tuna names its own.
+  (define loaded-at (now-ms))
+
   (define (next-request-id)
     (set! request-count (+ request-count 1))
-    (number->string request-count)))
+    (format "~a-~a" loaded-at request-count)))
 
 (import %internals)
 
@@ -388,8 +419,36 @@
   (let loop ([n (string-length s)])
     (if (and (fx> n 0) (char-whitespace? (string-ref s (fx- n 1)))) (loop (fx- n 1)) (substring s 0 n))))
 
+;; A held Pi is reattached from its oldest record still open, so the
+;; reply it is giving, a tool it runs or its queue is rebuilt; what came
+;; before is read again from its session.
+(define (%resume-offset link)
+  (fold-left (lambda (low open) (min low (cdr open))) (link-record-end link) (link-open link)))
+
+;; A question and a widget are kept as their constructor's arguments.
+(define (%dialog->saved d)
+  (vector (dialog-id d) (dialog-method d) (dialog-title d) (dialog-message d) (dialog-options d) (dialog-text d)
+          (%dialog-arrived d) (%dialog-timeout d)))
+
+(define (%saved->dialog v) (apply %make-dialog (vector->list v)))
+
+(define (%widget->saved w) (vector (widget-key w) (widget-placement w) (widget-lines w)))
+
+(define (%saved->widget v) (apply %make-widget (vector->list v)))
+
+;; A chat whose Pi another Tuna of this data folder holds keeps what it
+;; was saved as, so that Tuna's Pi is found again at the next start.
 (define (%chat->saved chat)
-  (vector (%chat-session-id chat) (%chat-directory chat)))
+  (or (and (not (%chat-link chat)) (%chat-elsewhere chat))
+      (%chat->saved-now chat)))
+
+(define (%chat->saved-now chat)
+  (let* ([link (%chat-link chat)]
+         [held (and link (not (link-ended? link)) (processes:held? (link-process link)) link)])
+    (vector (%chat-session-id chat) (%chat-directory chat)
+            (and held (processes:id (link-process held))) (if held (%resume-offset held) 0)
+            (map %dialog->saved (%chat-dialogs chat)) (%chat-answered chat)
+            (%chat-statuses chat) (map %widget->saved (%chat-widgets chat)))))
 
 (define (%save!)
   (saved:set! %chats (map %chat->saved %live-chats)))
@@ -796,6 +855,7 @@
   (unless (exists (lambda (o) (equal? (dialog-id o) (dialog-id d))) (%chat-dialogs chat))
     (%chat-dialogs-set! chat (append (%chat-dialogs chat) (list d)))
     (%watch-deadline! chat d)
+    (%save!)
     (%changed! chat)))
 
 (define (%watch-deadline! chat d)
@@ -834,7 +894,7 @@
   (let ([kind (ref request "method")])
     (cond
       [(member kind '("select" "confirm" "input" "editor"))
-       (when (string? (ref request "id"))
+       (when (and (string? (ref request "id")) (not (member (ref request "id") (%chat-answered chat))))
          (%add-dialog! chat (%dialog-of request)))]
       [(equal? kind "notify")
        (%notice! chat (let ([t (ref request "notifyType")])
@@ -959,8 +1019,37 @@
     [(eq? value 'end)
      (link-parsed-end?-set! link #t)
      (%maybe-ended! chat link)]
-    [(pair? value) (%record! chat link value)]
-    [else (void)]))
+    [else
+     (let ([start (link-record-end link)] [record (cdr value)])
+       (link-record-end-set! link (car value))
+       (when (pair? record)
+         (%track-open! chat link start record)
+         (%record! chat link record)))]))
+
+(define (%track-open! chat link start record)
+  (let* ([type (ref record "type")]
+         [open (link-open link)]
+         [changed
+          (cond
+            [(and (member type '("message_start" "message_end")) (equal? (ref (ref record "message") "role") "assistant"))
+             (let ([others (remp (lambda (o) (eq? (car o) 'reply)) open)])
+               (if (equal? type "message_start") (cons (cons 'reply start) others) others))]
+            [(equal? type "tool_execution_start") (cons (cons (or (ref record "toolCallId") "") start) open)]
+            [(equal? type "tool_execution_end")
+             (remp (lambda (o) (equal? (car o) (or (ref record "toolCallId") ""))) open)]
+            [(equal? type "queue_update")
+             (let ([others (remp (lambda (o) (eq? (car o) 'queue)) open)]
+                   [waiting? (exists (lambda (key) (let ([v (ref record key)]) (and (vector? v) (fx> (vector-length v) 0))))
+                                     '("steering" "followUp"))])
+               (if waiting? (cons (cons 'queue start) others) others))]
+            [(equal? type "agent_settled") '()]
+            [else open])])
+    (unless (equal? changed open)
+      (link-open-set! link changed)
+      ;; An answered question matters only while the record that asked it
+      ;; can be read again, which ends when nothing before is open.
+      (when (null? changed) (%chat-answered-set! chat '()))
+      (when (eq? link (%chat-link chat)) (%save!)))))
 
 (define (%exited! chat link status)
   (link-status-set! link status)
@@ -1001,26 +1090,44 @@
        (if (fx= (fx+ count 1) n) (substring text i (string-length text)) (loop (fx- i 1) (fx+ count 1)))]
       [else (loop (fx- i 1) count)])))
 
+(define (%receivers chat link)
+  (values
+    (lambda (bytes end)
+      (unless (link-ended? link)
+        (if (eof-object? bytes)
+            (%end-parsing! link)
+            (jobs:send! (link-job link) (cons bytes end)))))
+    (lambda (status)
+      (%end-parsing! link)
+      (%exited! chat link status))))
+
 (define (%launch chat)
   (call-as-owner %self
     (lambda ()
-      (let ([link (make-link)] [cmd (command)]
-            [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f])])
+      (let ([link (make-link 0)] [cmd (command)]
+            [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f]
+                       [held (processes:held-mode drop)])])
         (link-job-set! link
-          (jobs:start %parser #f (lambda (value) (%parsed! chat link value))))
-        (link-process-set! link
-          (processes:start (car cmd)
-            (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat)))
-            (lambda (bytes end)
-              (unless (link-ended? link)
-                (if (eof-object? bytes)
-                    (%end-parsing! link)
-                    (jobs:send! (link-job link) bytes))))
-            (lambda (status)
-              (%end-parsing! link)
-              (%exited! chat link status))
-            options))
+          (jobs:start %parser 0 (lambda (value) (%parsed! chat link value))))
+        (let-values ([(on-output on-exit) (%receivers chat link)])
+          (link-process-set! link
+            (processes:start (car cmd)
+              (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat)))
+              on-output on-exit options)))
         link))))
+
+;; The link and its parser exist before the reattach, as before a start.
+(define (%reattach chat id from)
+  (call-as-owner %self
+    (lambda ()
+      (let ([link (make-link from)])
+        (link-job-set! link
+          (jobs:start %parser from (lambda (value) (%parsed! chat link value))))
+        (let-values ([(on-output on-exit) (%receivers chat link)])
+          (let ([p (processes:reattach id on-output on-exit from)])
+            (cond
+              [p (link-process-set! link p) link]
+              [else (jobs:stop! (link-job link)) #f])))))))
 
 ;; A process that is stopped, or that never started, delivers its exit
 ;; without an end of output.
@@ -1037,14 +1144,33 @@
     (%refresh-all! chat)))
 
 ;; The configuration's setting of pi:command arrives after this body
-;; runs, and so before the task starts.
+;; runs, and so before the task starts. A chat whose Pi is still held
+;; takes it back, with the questions, statuses and widgets it had; one
+;; whose holder is gone starts Pi again on its session.
 (define (%reopen! saved)
-  (let ([chat (make-chat (vector-ref saved 1) (vector-ref saved 0))])
+  (let ([chat (make-chat (%saved-directory saved) (%saved-session-id saved))] [id (%saved-held-id saved)])
+    (%chat-answered-set! chat (%saved-answered saved))
+    (%chat-statuses-set! chat (%saved-statuses saved))
+    (%chat-widgets-set! chat (map %saved->widget (%saved-widgets saved)))
     (set! %live-chats (append %live-chats (list chat)))
     (spawn-task
       (lambda (restore)
         (when (and (memq chat %live-chats) (not (%chat-link chat)))
-          (%start-process! chat)
+          (let ([link (and id (member id (map processes:held-id (processes:held))) (%reattach chat id (%saved-resume-offset saved)))])
+            (cond
+              [link
+               (%chat-link-set! chat link)
+               (for-each (lambda (d) (%add-dialog! chat (%saved->dialog d))) (%saved-dialogs saved))
+               (%set-activity! chat (activity starting))
+               (%refresh-all! chat)]
+              [(and id (processes:held-elsewhere? id))
+               (%chat-elsewhere-set! chat saved)
+               (%set-activity! chat (activity exited))
+               (%notice! chat 'error "Pi runs in another Tuna of this data folder, which has this chat; no second Pi is started here.")]
+              [else
+               (%chat-statuses-set! chat '())
+               (%chat-widgets-set! chat '())
+               (%start-process! chat)]))
           (%changed! chat))))))
 
 (define start
@@ -1198,6 +1324,7 @@
   (%check-dialog who d)
   (when (memq d (%chat-dialogs chat))
     (%chat-dialogs-set! chat (remq d (%chat-dialogs chat)))
+    (%chat-answered-set! chat (cons (dialog-id d) (%chat-answered chat)))
     (let ([link (%chat-link chat)])
       (when (and link (not (link-ended? link)))
         (%send-json! link (append (list '("type" . "extension_ui_response") (cons "id" (dialog-id d))) obj))))
@@ -1402,3 +1529,4 @@
 (spawn-task (lambda (restore) (%check-version!)))
 
 (for-each %reopen! (%chats))
+(on-exit %save!)

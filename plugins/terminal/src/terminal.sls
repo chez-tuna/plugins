@@ -1,7 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
         (files) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
-        (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved))
+        (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers))
 
 (define %self (current-owner))
 
@@ -134,6 +134,9 @@
   "How many lines of scrollback a terminal keeps, in its buffer and in libghostty's history."
   (lambda (v) (%limit-scrollback!)))
 
+(options:define-option save-interval 5 (lambda (v) (and (real? v) (positive? v) (finite? v)))
+  "How many seconds apart a terminal's screen is saved while it changes, so a crash of Tuna loses little of it.")
+
 (options:define-option kill-buffer-on-exit? #t boolean?
   "Whether a terminal's buffer is killed when its program ends.")
 
@@ -186,7 +189,7 @@
           (mutable input-mode) (mutable mode-before-copy) (mutable client) (mutable title)
           (mutable directory) (mutable status) (mutable held?) (mutable events) (mutable changed?)
           (mutable focused?) (mutable sizes) (mutable alternate?) (mutable pressed) (mutable seen-views)
-          (mutable size))
+          (mutable size) (mutable replayed-to) (mutable quiet?) (mutable unsaved?))
   (protocol
     (lambda (new)
       (lambda (buffer process emulator command directory input-mode client)
@@ -196,7 +199,8 @@
              0 (vector) #f 'block
              input-mode 'semi-char client "" directory #f #f '() #f
              #f #f #f #f (make-weak-eq-hashtable)
-             (cons (ghostty:terminal-columns emulator) (ghostty:terminal-rows emulator)))))))
+             (cons (ghostty:terminal-columns emulator) (ghostty:terminal-rows emulator))
+             0 #f #f)))))
 
 (define %by-buffer (make-weak-eq-hashtable))
 
@@ -764,9 +768,11 @@
   (%follow! t following))
 
 ;; Effects arrive inside libghostty's callbacks, where the terminal
-;; cannot change, so the hooks run once the output is applied.
+;; cannot change, so the hooks run once the output is applied. Output an
+;; earlier Tuna processed already ran its hooks.
 (define (%event! t thunk)
-  (%terminal-events-set! t (cons thunk (%terminal-events t))))
+  (unless (%terminal-quiet? t)
+    (%terminal-events-set! t (cons thunk (%terminal-events t)))))
 
 (define (%run-events! t)
   (let ([events (reverse (%terminal-events t))])
@@ -775,32 +781,63 @@
 
 (define %slice 8192)
 
-(define (%apply-output! t bytes end)
-  (let ([emu (%terminal-emulator t)] [n (bytevector-length bytes)] [following (%following-views t)])
-    (let loop ([start 0])
-      (when (fx< start n)
-        (let ([stop (fxmin n (fx+ start %slice))])
+(define (%apply-output! t bytes from to end)
+  (let ([emu (%terminal-emulator t)] [following (%following-views t)])
+    (let loop ([start from])
+      (when (fx< start to)
+        (let ([stop (fxmin to (fx+ start %slice))])
           (ghostty:terminal-write! emu bytes start stop)
           (when (and (%writing? t) (eq? (ghostty:terminal-active-screen emu) 'primary))
             (%copy-history! t))
           (loop stop))))
     (%terminal-applied-set! t end)
+    (%terminal-unsaved?-set! t #t)
+    (%arm-saving!)
     (%refresh! t following)
     (%run-events! t)))
+
+;; Output below the offset a reattach gave was processed by an earlier
+;; Tuna, which answered its queries and ran its hooks, so it only
+;; rebuilds the screen.
+(define (%apply-replayed! t bytes from to end)
+  (dynamic-wind
+    (lambda () (%terminal-quiet?-set! t #t))
+    (lambda () (%apply-output! t bytes from to end))
+    (lambda () (%terminal-quiet?-set! t #f))))
+
+;; The screen saved no longer follows from what the holder kept, so the
+;; program is made to draw it again.
+(define (%lost-output! t)
+  (ghostty:terminal-reset! (%terminal-emulator t))
+  ;; The reset erases libghostty's history, which the buffer's scrollback
+  ;; already holds; the newest row copied is tracked afresh.
+  (let ([tracked (%terminal-tracked t)])
+    (when tracked
+      (ghostty:tracked-point-close! tracked)
+      (%terminal-tracked-set! t #f)))
+  (%note! t "[Earlier output was not kept.]")
+  (let ([p (%terminal-process t)] [size (%terminal-size t)])
+    (when (and p (not (%terminal-status t)))
+      (processes:resize! p (cdr size) (fx+ (car size) 1))
+      (processes:resize! p (cdr size) (car size)))))
 
 (define (%on-output t)
   (lambda (bytes end)
     (when (buffers:live? (%terminal-buffer t))
       (unless (eof-object? bytes)
-        (%apply-output! t bytes end)))))
+        (let* ([n (bytevector-length bytes)] [start (- end n)]
+               [quiet (max 0 (min n (- (%terminal-replayed-to t) start)))])
+          (when (> start (%terminal-applied t)) (%lost-output! t))
+          (when (fx> quiet 0) (%apply-replayed! t bytes 0 quiet (+ start quiet)))
+          (when (fx< quiet n) (%apply-output! t bytes quiet n end)))))))
 
 ;; The line goes through the emulator, as the program's output would, so
 ;; it follows what the screen shows and following views move to it.
 (define (%write-end-line! t status)
-  (let ([cursor (%terminal-cursor t)])
-    (%apply-output! t
-      (string->utf8 (format "~a[The program ~a.]\r\n" (if (and cursor (fx= (cdr cursor) 0)) "" "\r\n") (processes:status-text status)))
-      (%terminal-applied t))))
+  (let* ([cursor (%terminal-cursor t)]
+         [line (string->utf8 (format "~a[The program ~a.]\r\n" (if (and cursor (fx= (cdr cursor) 0)) "" "\r\n")
+                                (processes:status-text status)))])
+    (%apply-output! t line 0 (bytevector-length line) (%terminal-applied t))))
 
 (define (%on-exit t)
   (lambda (status)
@@ -851,7 +888,7 @@
     (ghostty:terminal-set-pty-write-handler! emu
       (lambda (bytes)
         (let ([p (%terminal-process t)])
-          (when (and p (not (%terminal-status t)) (not (processes:status p)))
+          (when (and p (not (%terminal-quiet? t)) (not (%terminal-status t)) (not (processes:status p)))
             (processes:send! p bytes)))))
     (ghostty:terminal-set-bell-handler! emu (lambda () (%event! t (lambda () (bell b)))))
     (ghostty:terminal-set-title-changed-handler! emu
@@ -1065,7 +1102,8 @@
                       [directory (%terminal-directory t)]
                       [environment (append environment-changes (environment) extra (%own-environment))]
                       [terminal (cons (cdr size) (car size))]
-                      [query-on-exit query?]))))])
+                      [query-on-exit query?]
+                      [held (processes:held-mode wait)]))))])
       (%terminal-process-set! t p)
       (processes:set-buffer! p (%terminal-buffer t)))))
 
@@ -1602,6 +1640,7 @@
 (define (%screen-file id) (string-append (%screens-folder) "/" id ".screen"))
 
 (define (%keep-screens!)
+  (when %saving (timers:cancel! %saving))
   (for-each
     (lambda (t)
       (when (and (%terminal-process t) (not (%terminal-status t)))
@@ -1665,20 +1704,91 @@
           (%start-program! t #f '() #t)
           (%refresh! t (%following-views t)))))))
 
+;; The terminal exists before the reattach, as before a start, so the
+;; program's output has somewhere to go.
+(define (%attach! t id from)
+  (let ([p (processes:reattach id (%on-output t) (%on-exit t) from)])
+    (and p
+         (begin
+           (%terminal-process-set! t p)
+           (%terminal-replayed-to-set! t (or (processes:seen p) 0))
+           (processes:set-buffer! p (%terminal-buffer t))
+           (%refresh! t (%following-views t))
+           #t))))
+
+(define (%give-up! t)
+  (%terminal-status-set! t -1)
+  (buffers:kill! (%terminal-buffer t)))
+
+(define (%reattach! entry)
+  (let* ([id (%entry-id entry)]
+         [restored (%restored-emulator id)]
+         [b (%make-buffer (buffers:free-name (%entry-name entry)))]
+         [directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))]
+         [mode (if (eq? (%entry-input-mode entry) 'copy) 'semi-char (%entry-input-mode entry))]
+         [t (%make-terminal b #f (if restored (car restored) (ghostty:make-terminal 80 24)) (%entry-command entry)
+              directory mode #f)])
+    (%register! t)
+    (when restored
+      (%terminal-applied-set! t (cdr restored))
+      (%fill-from-emulator! t))
+    (unless (%attach! t id (if restored (cdr restored) 0))
+      (%give-up! t)
+      (if (%entry-command entry)
+          (screens:delete-screen! (%screen-file id))
+          (%revive-shell! entry)))))
+
+;; A program held with no entry, as one whose Tuna crashed before saving
+;; it, is shown from the oldest output its holder kept.
+(define (%adopt! held)
+  (let* ([command (processes:held-command-line held)]
+         [b (%make-buffer (buffers:free-name (string-append "*" (%program-name command) "*")))]
+         [directory (let ([d (processes:held-directory held)]) (if (and (string? d) (file-directory? d)) d (files:directory)))]
+         [t (%make-terminal b #f (ghostty:make-terminal 80 24) command directory 'semi-char #f)])
+    (%register! t)
+    (unless (%attach! t (processes:held-id held) 0)
+      (%give-up! t))))
+
 ;; A shell is revived only once the configuration has set the options it
 ;; starts with, which reach a module after its body has run.
 (define (%restore!)
   (let ([entries (%terminals)])
     (spawn-task
       (lambda (restore)
-        (for-each
-          (lambda (entry)
-            (guard (c [(not (cancelled? c)) (report c)])
-              (if (%entry-command entry)
-                  (screens:delete-screen! (%screen-file (%entry-id entry)))
-                  (%revive-shell! entry))))
-          entries)
+        (let ([held (guard (c [(not (cancelled? c)) (report c) '()]) (processes:held))])
+          (define (held? id) (exists (lambda (h) (string=? id (processes:held-id h))) held))
+          (for-each
+            (lambda (entry)
+              (guard (c [(not (cancelled? c)) (report c)])
+                (cond
+                  [(held? (%entry-id entry)) (%reattach! entry)]
+                  [(%entry-command entry) (screens:delete-screen! (%screen-file (%entry-id entry)))]
+                  [else (%revive-shell! entry)])))
+            entries)
+          (for-each
+            (lambda (h)
+              (unless (exists (lambda (entry) (string=? (%entry-id entry) (processes:held-id h))) entries)
+                (guard (c [(not (cancelled? c)) (report c)]) (%adopt! h))))
+            held))
         (%save-entries!)))))
+
+(define (%save-changed-screens!)
+  (set! %saving #f)
+  (let ([changed (filter (lambda (t) (and (%terminal-unsaved? t) (%terminal-process t) (not (%terminal-status t)))) (%all))])
+    (unless (null? changed)
+      (for-each
+        (lambda (t)
+          (%terminal-unsaved?-set! t #f)
+          (screens:write-screen! (%screen-file (processes:id (%terminal-process t)))
+            (ghostty:terminal->snapshot (%terminal-emulator t)) (%terminal-applied t)))
+        changed)
+      (%save-entries!))))
+
+(define %saving #f)
+
+(define (%arm-saving!)
+  (unless %saving
+    (set! %saving (call-as-owner %self (lambda () (timers:run-after (save-interval) %save-changed-screens!))))))
 
 (define (%named-key-names) (map car %named-keys))
 

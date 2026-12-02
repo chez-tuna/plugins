@@ -32,10 +32,10 @@
     (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
-(test "at SIGTERM, which no plugin handles, programs on pipes end within 2 s with their groups"
+(test "at SIGUSR1, which no plugin handles, programs on pipes end within 2 s with their groups"
   (let-values ([(tuna r home) (start-tuna "terminated" "quitting/staying.ss" processes-test/quitting:kinds)])
-    (processes:signal! tuna (processes:signal term))
-    (check-equal? '(exit -15) (car (reverse (processes-test/recorder:wait-for-exit r))))
+    (processes:signal! tuna (processes:signal usr1))
+    (check-equal? '(exit -10) (car (reverse (processes-test/recorder:wait-for-exit r))))
     (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 

@@ -1,5 +1,6 @@
 #!tuna
-(import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version))
+(import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version)
+        (only (plugins files) owner-and-mode runtime-folder))
 
 (define (%variable name)
   (let ([value (getenv name)])
@@ -7,22 +8,7 @@
 
 (define %uid (begin (load-shared-object #f) (foreign-procedure "getuid" () unsigned-32)))
 
-(define %lstat (foreign-procedure "lstat" (string uptr) int))
-
-;; Offsets in x86-64 Linux's struct stat, the only layout Tuna is built
-;; for.
-(define (owner-and-mode path)
-  (let ([buffer (foreign-alloc 144)])
-    (let ([result (and (fx= (%lstat path buffer) 0)
-                       (cons (foreign-ref 'unsigned-32 buffer 28) (foreign-ref 'unsigned-32 buffer 24)))])
-      (foreign-free buffer)
-      result)))
-
-(define (socket-folder)
-  (string-append
-    (or (%variable "XDG_RUNTIME_DIR")
-        (format "~a/tuna-~a" (or (%variable "TMPDIR") "/tmp") (%uid)))
-    "/tuna/server"))
+(define (socket-folder) (string-append (runtime-folder) "/server"))
 
 ;; The readers are threads of Chez's own, which no task runs: one waits in
 ;; a read of standard input, where no stop reaches it, so exit must not

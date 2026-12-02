@@ -15,6 +15,10 @@
 (options:set! ask:yes-or-no-reader refusing)
 (options:set! ask:y-or-n-reader refusing)
 
+;; A held Pi outlives a quit, so the questions about Pi at a quit are
+;; about a Pi that is not held.
+(options:set! processes:hold? #f)
+
 (define chat (pi-test:started (getenv "HOME")))
 
 (test "C-x C-c does not ask about an idle chat's Pi, since the chat reopens on its session after a restart"
@@ -38,3 +42,13 @@
     (check (not (eq? old (pi:chat-process chat))))
     (check-equal? #f (processes:query-on-exit? (pi:chat-process chat)))
     (check-equal? '("Really exit Tuna? ") (questions-at-exit))))
+
+(test "a held Pi asks nothing at a quit, even while it replies, since the quit does not end it"
+  (options:set! processes:hold? #t)
+  (let* ([held (pi-test:started (getenv "HOME"))] [f (pi-test:fake held)])
+    (check (processes:held? (pi:chat-process held)))
+    (test-pi:say! f (test-pi:event "agent_start"))
+    (test-runner:wait-until (lambda () (pi:chat-working? held)))
+    (check-equal? #f (processes:query-on-exit? (pi:chat-process held)))
+    (check-equal? '("Really exit Tuna? ") (questions-at-exit))
+    (pi:stop! held)))

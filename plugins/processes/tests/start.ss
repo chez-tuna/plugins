@@ -12,13 +12,6 @@
 
 (define (ignore-output bytes end) (void))
 
-(define (split-on-dash s)
-  (let loop ([i 0] [start 0] [parts '()])
-    (cond
-      [(= i (string-length s)) (reverse (cons (substring s start i) parts))]
-      [(char=? (string-ref s i) #\-) (loop (+ i 1) (+ i 1) (cons (substring s start i) parts))]
-      [else (loop (+ i 1) start parts)])))
-
 (define (start-recorded program arguments . options)
   (let ([r (processes-test/recorder:make)])
     (apply processes:start program arguments (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r) options)
@@ -34,12 +27,13 @@
     (check-equal? '("printf" "one\ntwo\n") (processes:command-line p))
     (check (not (memq p (processes:all))))))
 
-(test "a process's id holds three numbers, so an id kept in saved data never names another process"
-  (let ([sleeper (processes:start "sleep" '("5") ignore-output)])
-    (let ([parts (split-on-dash (processes:id sleeper))])
-      (check-equal? 3 (length parts))
-      (check (for-all string->number parts)))
-    (processes:stop! sleeper)))
+(test "a process's id is 16 random hexadecimal digits, so an id kept in saved data never names another process"
+  (let ([sleeper (processes:start "sleep" '("5") ignore-output)] [other (processes:start "sleep" '("5") ignore-output)])
+    (check-equal? 16 (string-length (processes:id sleeper)))
+    (check (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list (processes:id sleeper))))
+    (check (not (string=? (processes:id sleeper) (processes:id other))))
+    (processes:stop! sleeper)
+    (processes:stop! other)))
 
 (test "a process asks before a quit ends it unless started with query-on-exit #f or told not to, as Emacs's process-query-on-exit-flag"
   (let ([asking (processes:start "sleep" '("600") ignore-output)]

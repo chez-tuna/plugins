@@ -13,6 +13,8 @@
 
 (define (text b) (document:text (buffers:document b)))
 
+(define (index-of s needle) (%index s needle 0))
+
 (define (%index s needle from)
   (let ([n (string-length needle)])
     (let loop ([i from])

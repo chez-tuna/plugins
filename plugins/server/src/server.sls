@@ -1,5 +1,6 @@
 #!tuna
-(import (plugins) (plugins conditions) (options) (ask) (jsonrpc) (json-rpc) (unix-socket) (server client)
+(import (plugins) (plugins conditions) (only (plugins files) make-folders! owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
+        (unix-socket) (server client)
         (only (tuna version) tuna-version))
 
 (define %self (current-owner))
@@ -8,19 +9,7 @@
   "#f, or the absolute path of the socket file to listen on in place of the one Tuna's data folder names, as Emacs's server-name."
   (lambda (v) (%listen-where-asked!)))
 
-(define (%hex64 n)
-  (let ([s (number->string n 16)])
-    (string-append (make-string (fx- 16 (string-length s)) #\0) (string-downcase s))))
-
-;; Each run of Tuna with one data folder is the same instance, at another
-;; time, so the programs it started reach the next run at the same path.
-(define %instance-key
-  (let ([prime #x100000001b3] [mask #xffffffffffffffff])
-    (%hex64
-      (fold-left (lambda (hash byte) (bitwise-and (* (bitwise-xor hash byte) prime) mask))
-                 #xcbf29ce484222325 (bytevector->u8-list (string->utf8 (plugins:data-folder)))))))
-
-(define (%default-path) (string-append (server/client:socket-folder) "/" %instance-key))
+(define (%default-path) (string-append (server/client:socket-folder) "/" (plugins:instance-key)))
 
 (define %started (time-second (current-time 'time-utc)))
 
@@ -28,16 +17,12 @@
 
 (define %uid (begin (load-shared-object #f) ((foreign-procedure "getuid" () unsigned-32))))
 
-(define (%make-folders! folder)
-  (unless (or (string=? folder "") (file-directory? folder))
-    (%make-folders! (path-parent folder))
-    (mkdir folder #o700)))
 
 ;; Anyone who can open the socket's folder can connect, and so run code as
 ;; the user, so it must be the user's alone, as Emacs's
 ;; server-ensure-safe-dir asks.
 (define (%unsafe-folder folder)
-  (let ([found (server/client:owner-and-mode folder)])
+  (let ([found (owner-and-mode folder)])
     (cond
       [(not found) "it is missing"]
       [(not (fx= (fxand (cdr found) #o170000) #o040000)) "it is not a folder"]
@@ -98,7 +83,7 @@
 
   (define (listen! path)
     (let ([folder (path-parent path)])
-      (%make-folders! folder)
+      (make-folders! folder #o700)
       (cond
         [(%unsafe-folders path)
          => (lambda (found) (%refuse! "not listening at ~a: the folder ~a is not safe: ~a" path (car found) (cdr found)))]

@@ -48,9 +48,17 @@
                   (terminal:start '("printf" "a\x0;b")))
     (check-equal? before (length (buffers:all)))))
 
-(test "a terminal's program asks before a quit unless its options turn query-on-exit off"
+(test "a terminal's program is held, so a quit does not end it and asks nothing about it"
+  (let ([held (terminal:start '("sh" "-c" "sleep 30"))])
+    (check (processes:held? (terminal:process held)))
+    (check-equal? #f (processes:query-on-exit? (terminal:process held)))
+    (buffers:kill! held)))
+
+(test "with processes:hold? off, a terminal's program asks before a quit unless its options turn query-on-exit off"
+  (options:set! processes:hold? #f)
   (let ([asking (terminal:start '("sh" "-c" "sleep 30"))]
         [quiet (terminal:start '("sh" "-c" "sleep 30") (processes:options [query-on-exit #f]))])
+    (options:set! processes:hold? #t)
     (check-equal? '(#t #f) (map (lambda (t) (processes:query-on-exit? (terminal:process t))) (list asking quiet)))
     (for-each buffers:kill! (list asking quiet))))
 
