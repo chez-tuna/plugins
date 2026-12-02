@@ -2,7 +2,7 @@
 
 (define home (getenv "HOME"))
 
-(test "a chat runs Pi as a user process in its folder, in Pi's mode for editors, on a session id pi chooses, its error output kept apart"
+(test "a chat runs Pi in its folder, in Pi's mode for editors, on a session id pi chooses, its error output kept apart"
   (pi-test:activities!)
   (let* ([chat (pi:start home)] [activity (pi:chat-activity chat)] [f (pi-test:fake chat)] [args (test-pi:arguments f)])
     (check-equal? #t (pi:chat? chat))
@@ -11,9 +11,7 @@
     (check-equal? 36 (string-length (list-ref args 3)))
     (check-equal? home (test-pi:folder f))
     (check-equal? home (pi:chat-directory chat))
-    (let ([p (pi:chat-process chat)])
-      (check-equal? #f (processes:owner p))
-      (check (bytevector? (processes:error-output p))))
+    (check (bytevector? (processes:error-output (pi:chat-process chat))))
     (pi-test:idle chat)
     (check-equal? '(idle) (pi-test:activities!))
     (check-equal? (list-ref args 3) (pi:chat-session-id chat))))

@@ -40,28 +40,27 @@
     (test-runner:wait-until (lambda () (> (processes:output-end p) (+ before 100000))))
     #t))
 
-(test "quits from another thread while an own process floods output lose and repeat nothing, and reading and the exit go on"
+(test "quits from another thread while a process floods output lose and repeat nothing, and reading and the exit go on"
   (let-values ([(follow holes) (following)])
-    (let* ([r (processes-test/recorder:make)] [own (processes:start "cat" '("/dev/zero") follow (processes-test/recorder:on-exit r))])
+    (let* ([r (processes-test/recorder:make)] [flood (processes:start "cat" '("/dev/zero") follow (processes-test/recorder:on-exit r))])
       (quits-for 2)
       (check-equal? 0 (holes))
-      (check (advancing? own))
-      (processes:stop! own)
+      (check (advancing? flood))
+      (processes:stop! flood)
       (check-equal? '((exit -1)) (processes-test/recorder:wait-for-exit r)))))
 
-(test "quits from another thread while a pausing user process with a small log floods output lose and repeat nothing"
+(test "quits from another thread while a process with a small log floods output lose and repeat nothing"
   (processes-test/setting:with processes:log-size 4096
     (lambda ()
       (let-values ([(follow holes) (following)])
-        (let ([r (processes-test/recorder:make)]
-              [user (processes:start-for-user "cat" '("/dev/zero") (processes:options [full-log (processes:full-log pause)]))])
-          (processes:attach! user follow (processes-test/recorder:on-exit r))
+        (let* ([r (processes-test/recorder:make)]
+               [small (processes:start "cat" '("/dev/zero") follow (processes-test/recorder:on-exit r))])
           (quits-for 2)
           (check-equal? 0 (holes))
-          (check (advancing? user))
-          (processes:stop! user)
+          (check (advancing? small))
+          (processes:stop! small)
           (check-equal? '((exit -1)) (processes-test/recorder:wait-for-exit r))
-          (check (not (memq user (processes:all)))))))))
+          (check (not (memq small (processes:all)))))))))
 
 (test "standard error kept apart reaches on-error-output as output reaches on-output, then its end, before the exit status"
   (let ([r (processes-test/recorder:make)])
@@ -89,7 +88,7 @@
       (let* ([r (processes-test/recorder:make)] [lines '()]
              [p (processes:start "sh" '("-c" "i=1; while [ $i -le 40 ]; do echo \"error line $i\" >&2; i=$((i+1)); done")
                   ignore-output (processes-test/recorder:on-exit r) (processes:options)
-                  (processes:line-receiver 0 (lambda (line end) (set! lines (cons (list line end) lines)))))]
+                  (processes:line-receiver (lambda (line end) (set! lines (cons (list line end) lines)))))]
              [give-up (+ (real-time) 5000)])
         ;; The main thread stays busy until all of it is written, so nothing
         ;; is delivered before.

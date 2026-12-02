@@ -152,7 +152,7 @@
           (cond
             [arguments
              (let* ([found '()] [cleared? #f] [process #f] [parse (%line-parser directory (and (member "--column" (cdr command)) #t))]
-                    [receive-line! (processes:line-receiver 0
+                    [receive-line! (processes:line-receiver
                                      (lambda (line end)
                                        (unless (eof-object? line)
                                          (let ([c (parse line)])
@@ -177,7 +177,7 @@
                        (when (fixnum? status) (processes:report-error-output process 'grep:grep))
                        (clear!)
                        (emit 'done)))
-                   (processes:options [directory directory] [separate-stderr #t])))
+                   (processes:options [directory directory] [separate-stderr #t] [query-on-exit #f])))
                (set! running process)
                (processes:close-input! process))]
             [else

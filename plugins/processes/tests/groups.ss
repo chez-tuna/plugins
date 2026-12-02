@@ -4,27 +4,28 @@
 
 (define (watched? pid) (and (memv pid (eval-in-module '(running:watched-groups) '(processes))) #t))
 
+(define (ignore-output bytes end) (void))
+
 (define (ended-on-status p)
   (test-runner:wait-until (lambda () (processes:status p))))
 
 (test "a program on pipes is watched from its start, and one whose group is empty when its status arrives is dropped at once"
   (let* ([r (processes-test/recorder:make)]
-         [p (processes:start-for-user "sleep" '("0.3"))])
-    (processes:attach! p (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
+         [p (processes:start "sleep" '("0.3") (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))])
     (test-runner:wait-until (lambda () (processes:pid p)))
     (check (watched? (processes:pid p)))
     (processes-test/recorder:wait-for-exit r)
     (check (not (watched? (processes:pid p))))))
 
 (test "a program on a terminal is not watched: the kernel hangs up its session"
-  (let ([p (processes:start-for-user "sh" (processes-test/family:staying (file "terminal"))
+  (let ([p (processes:start "sh" (processes-test/family:staying (file "terminal")) ignore-output (lambda (status) (void))
              (processes:options [terminal '(24 . 80)]))])
     (processes-test/family:wait-for-pids (file "terminal"))
     (check (not (watched? (processes:pid p))))
     (processes:stop! p)))
 
 (test "processes:signal! reaches the child left in a group whose leader has ended"
-  (let* ([p (processes:start-for-user "sh" (processes-test/family:leaving (file "signalled") 600))]
+  (let* ([p (processes:start "sh" (processes-test/family:leaving (file "signalled") 600) ignore-output)]
          [pids (processes-test/family:wait-for-pids (file "signalled"))])
     (ended-on-status p)
     (check (watched? (car pids)))
@@ -34,7 +35,7 @@
     (processes:stop! p)))
 
 (test "processes:stop! hangs up a group whose leader has ended, then sends SIGKILL a second later since a member ignores the hangup"
-  (let* ([p (processes:start-for-user "sh" (processes-test/family:leaving-ignoring-hangup (file "stopped")))]
+  (let* ([p (processes:start "sh" (processes-test/family:leaving-ignoring-hangup (file "stopped")) ignore-output)]
          [pids (processes-test/family:wait-for-pids (file "stopped"))])
     (ended-on-status p)
     (processes:stop! p)
@@ -44,7 +45,7 @@
       (check (<= 900 (- (real-time) from) 2000)))))
 
 (test "once the child left in a group ends, the group stops being watched within 10 s"
-  (let* ([p (processes:start-for-user "sh" (processes-test/family:leaving (file "emptied") 1))]
+  (let* ([p (processes:start "sh" (processes-test/family:leaving (file "emptied") 1) ignore-output)]
          [pids (processes-test/family:wait-for-pids (file "emptied"))])
     (ended-on-status p)
     (check (watched? (car pids)))
@@ -55,11 +56,14 @@
     (processes:signal! p (processes:signal term))
     (processes:stop! p)))
 
-(test "a stopped user process that processes:all forgets keeps its group watched until the group empties"
-  (let* ([p (processes:start-for-user "sh" (processes-test/family:leaving (file "forgotten") 600))]
+(test "a stopped process leaves processes:all once its exit is delivered, and its group stays watched until the group empties"
+  (let* ([r (processes-test/recorder:make)]
+         [p (processes:start "sh" (processes-test/family:leaving-ignoring-hangup (file "forgotten")) ignore-output
+              (processes-test/recorder:on-exit r))]
          [pids (processes-test/family:wait-for-pids (file "forgotten"))])
     (ended-on-status p)
     (processes:stop! p)
+    (processes-test/recorder:wait-for-exit r)
     (check (not (memq p (processes:all))))
     (check (watched? (car pids)))
     (test-runner:wait-until (lambda () (not (processes-test/family:running? (cadr pids)))))

@@ -4,7 +4,7 @@
 (define %self (current-owner))
 
 (options:define-option command '("pi")
-  (lambda (v) (and (list? v) (pair? v) (for-all string? v)))
+  processes:command-line?
   "The program and its first arguments that start Pi; pi adds --mode rpc and --session-id.")
 
 (hooks:define-hook chat-changed "Called with a chat whenever Pi's output changes it, and when a chat starts or ends.")
@@ -108,20 +108,17 @@
 ;; one answer holds a whole session, which reaches a hundred megabytes.
 (jobs:define-worker (%parser input emit receive)
   (import (json-rpc framing) (json))
-  (let loop ([reader #f] [start 0])
-    (let ([chunk (receive)])
-      (if (eq? chunk 'end)
-          (emit 'end)
-          (let* ([bytes (car chunk)]
-                 [start (if reader start (- (cdr chunk) (bytevector-length bytes)))]
-                 [reader (or reader (make-line-reader))])
-            (for-each
-              (lambda (line)
-                (emit (cons (+ start (cdr line))
-                            (and (bytevector? (car line))
-                                 (guard (c [(json-error? c) #f]) (bytevector->json (car line)))))))
-              (line-reader-read! reader bytes))
-            (loop reader start))))))
+  (let ([reader (make-line-reader)])
+    (let loop ()
+      (let ([bytes (receive)])
+        (unless (eq? bytes 'end)
+          (for-each
+            (lambda (line)
+              (emit (and (bytevector? (car line))
+                         (guard (c [(json-error? c) #f]) (bytevector->json (car line))))))
+            (line-reader-read! reader bytes))
+          (loop))))
+    (emit 'end)))
 
 ;; Only the lines that name a session or hold a message are parsed, so a
 ;; long session is read without building its entries.
@@ -186,7 +183,7 @@
    %chat-usage %chat-usage-set! %chat-commands %chat-commands-set! %chat-dialogs %chat-dialogs-set! %chat-statuses %chat-statuses-set!
    %chat-widgets %chat-widgets-set! %chat-steering %chat-steering-set! %chat-follow-ups %chat-follow-ups-set!
    %chat-transcript-cache %chat-transcript-cache-set!
-   make-link link-process link-job link-job-set! link-pending
+   make-link link-process link-process-set! link-job link-job-set! link-pending
    link-ended? link-ended?-set! link-status link-status-set! link-parsed-end? link-parsed-end?-set!
    link-end-sent? link-end-sent?-set! link-held link-held-set!
    %chat-entries %chat-entries-set! %chat-leaf %chat-leaf-set! %chat-cursor %chat-cursor-set! %chat-items %chat-items-set!
@@ -241,7 +238,7 @@
   ;; its Pi answers.
   (define-record-type (link make-link link?)
     (sealed #t)
-    (fields (immutable process link-process)
+    (fields (mutable process link-process link-process-set!)
             (mutable job link-job link-job-set!)
             (immutable pending link-pending)
             (mutable ended? link-ended? link-ended?-set!)
@@ -251,8 +248,8 @@
             (mutable held link-held link-held-set!))
     (protocol
       (lambda (new)
-        (lambda (process)
-          (new process #f (make-hashtable string-hash string=?) #f #f #f #f '())))))
+        (lambda ()
+          (new #f #f (make-hashtable string-hash string=?) #f #f #f #f '())))))
 
   ;; Pi announces no entry id, so a message is live until the entries
   ;; read after it hold it.
@@ -962,7 +959,7 @@
     [(eq? value 'end)
      (link-parsed-end?-set! link #t)
      (%maybe-ended! chat link)]
-    [(pair? (cdr value)) (%record! chat link (cdr value))]
+    [(pair? value) (%record! chat link value)]
     [else (void)]))
 
 (define (%exited! chat link status)
@@ -1004,23 +1001,26 @@
        (if (fx= (fx+ count 1) n) (substring text i (string-length text)) (loop (fx- i 1) (fx+ count 1)))]
       [else (loop (fx- i 1) count)])))
 
-(define (%follow! chat process)
-  (let ([link (make-link process)])
-    (processes:set-query-on-exit! process #f)
-    (call-as-owner %self
-      (lambda ()
+(define (%launch chat)
+  (call-as-owner %self
+    (lambda ()
+      (let ([link (make-link)] [cmd (command)]
+            [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f])])
         (link-job-set! link
           (jobs:start %parser #f (lambda (value) (%parsed! chat link value))))
-        (processes:attach! process
-          (lambda (bytes end)
-            (unless (link-ended? link)
-              (if (eof-object? bytes)
-                  (%end-parsing! link)
-                  (jobs:send! (link-job link) (cons bytes end)))))
-          (lambda (status)
-            (%end-parsing! link)
-            (%exited! chat link status)))))
-    link))
+        (link-process-set! link
+          (processes:start (car cmd)
+            (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat)))
+            (lambda (bytes end)
+              (unless (link-ended? link)
+                (if (eof-object? bytes)
+                    (%end-parsing! link)
+                    (jobs:send! (link-job link) bytes))))
+            (lambda (status)
+              (%end-parsing! link)
+              (%exited! chat link status))
+            options))
+        link))))
 
 ;; A process that is stopped, or that never started, delivers its exit
 ;; without an end of output.
@@ -1029,15 +1029,8 @@
     (link-end-sent?-set! link #t)
     (jobs:send! (link-job link) 'end)))
 
-(define (%launch chat session-id)
-  (let ([cmd (command)])
-    (processes:start-for-user (car cmd)
-      (append (cdr cmd) (list "--mode" "rpc" "--session-id" session-id))
-      (processes:options [directory (%chat-directory chat)] [separate-stderr #t]
-                         [full-log (processes:full-log pause)]))))
-
 (define (%start-process! chat)
-  (let ([link (%follow! chat (%launch chat (%chat-session-id chat)))])
+  (let ([link (%launch chat)])
     (%chat-link-set! chat link)
     (%set-activity! chat (activity starting))
     (%save!)
@@ -1092,7 +1085,7 @@
   (when (chat-working? chat)
     (%refuse 'pi:restart! "Pi is working; two Pis on one session would each write their own tree"))
   (let ([old (%chat-link chat)])
-    (let ([new (%follow! chat (%launch chat (%chat-session-id chat)))])
+    (let ([new (%launch chat)])
       (suspend
         (lambda (resume)
           (call-as-owner %self

@@ -279,7 +279,7 @@
      (unless (and (symbol? framing) (enum-set-member? framing (enum-set-universe (%framings))))
        (assertion-violation 'jsonrpc:start "not a jsonrpc:framing" framing))
      (let* ([c (make-connection name framing handlers (current-owner))]
-            [stderr (processes:line-receiver 0
+            [stderr (processes:line-receiver
                       (lambda (line end)
                         (unless (or (eof-object? line) (%connection-finished? c)) (%log! c (log-line "stderr: " line)))))])
        (%connection-job-set! c
@@ -298,7 +298,8 @@
              (lambda (status) (unless (%connection-finished? c) (%exited! c status)))
              (processes:options
                [directory (processes:options-directory options)]
-               [environment (processes:options-environment options)])
+               [environment (processes:options-environment options)]
+               [query-on-exit #f])
              stderr)))
        c)]))
 

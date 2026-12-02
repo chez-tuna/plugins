@@ -13,10 +13,10 @@
       (buffers:replace! %transcript text-end text-end (string-append line "\n")))))
 
 (define (chat)
-  (let ([process (processes:start-for-user "pi" '("--mode" "rpc") (processes:options [separate-stderr #t]))])
+  (let ([process (call-as-owner %self
+                   (lambda ()
+                     (processes:start "pi" '("--mode" "rpc") (processes:line-receiver %add-line!)
+                       (lambda (status) (set! %process #f))
+                       (processes:options [separate-stderr #t]))))])
     (set! %process process)
-    (processes:set-buffer! process %transcript)
-    (call-as-owner %self
-      (lambda ()
-        (processes:attach! process (processes:line-receiver 0 %add-line!)
-          (lambda (status) (set! %process #f)))))))
+    (processes:set-buffer! process %transcript)))

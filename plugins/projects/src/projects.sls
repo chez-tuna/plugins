@@ -204,7 +204,7 @@
     (let ([left (length runs)] [stopped? #f] [started '()])
       (define (start! run)
         (let* ([found '()] [path-of (run-path-of run)] [process #f]
-               [receive! (processes:line-receiver 0
+               [receive! (processes:line-receiver
                            (lambda (line end)
                              (unless (eof-object? line)
                                (let ([path (path-of line)])
@@ -224,7 +224,7 @@
                   (when (fixnum? status) (processes:report-error-output process 'projects:list-files))
                   (set! left (fx- left 1))
                   (when (fx= left 0) (on-files (eof-object)))))
-              (processes:options [directory (run-directory run)] [separate-stderr #t])))
+              (processes:options [directory (run-directory run)] [separate-stderr #t] [query-on-exit #f])))
           (processes:close-input! process)
           (set! started (cons process started))))
       (for-each start! runs)
@@ -463,7 +463,7 @@
         (start-listing)
         (let* ([stopped? #f] [stop-listing #f] [line #f]
                [probe (processes:start "git" '("version")
-                        (processes:line-receiver 0
+                        (processes:line-receiver
                           (lambda (text end)
                             (unless (or line (eof-object? text))
                               (set! line text))))
@@ -474,7 +474,8 @@
                                (unless git-version
                                  (set! git-version (version-numbers (or line ""))))
                                (set! stop-listing (start-listing))]
-                              [else (on-files (eof-object))]))))])
+                              [else (on-files (eof-object))])))
+                        (processes:options [query-on-exit #f]))])
           (processes:close-input! probe)
           (lambda ()
             (unless stopped?

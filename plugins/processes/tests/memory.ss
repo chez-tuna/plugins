@@ -15,13 +15,8 @@
       [(= n 0) peak]
       [else (timers:sleep 0.25) (loop (- n 1) (max peak (resident-mib)))])))
 
-(test "a user process that floods output keeps Tuna's memory near the size of the log, whether a module follows it or none does"
-  (let ([followed (processes:start-for-user "cat" '("/dev/zero") (processes:options [full-log (processes:full-log pause)]))])
-    (processes:attach! followed (lambda (bytes end) (void)))
+(test "a process that floods output keeps Tuna's memory near the size of the log"
+  (let ([flood (processes:start "cat" '("/dev/zero") (lambda (bytes end) (void)))])
     (check (< (peak-for 3) 400))
-    (check (> (processes:output-end followed) 100000000))
-    (processes:stop! followed))
-  (let ([unfollowed (processes:start-for-user "cat" '("/dev/zero"))])
-    (check (< (peak-for 3) 400))
-    (check (> (processes:output-end unfollowed) 100000000))
-    (processes:stop! unfollowed)))
+    (check (> (processes:output-end flood) 100000000))
+    (processes:stop! flood)))

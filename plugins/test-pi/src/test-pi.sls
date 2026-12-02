@@ -132,8 +132,10 @@
     (hashtable-set! %fakes pid f)
     (fake-started f)
     (processes:start "tail" (list "-n" "+1" "-f" (string-append (%fake-folder f) "/in"))
-      (processes:line-receiver 0
-        (lambda (line end) (unless (eof-object? line) (%handle! f (string->json line))))))))
+      (processes:line-receiver
+        (lambda (line end) (unless (eof-object? line) (%handle! f (string->json line)))))
+      (lambda (status) (void))
+      (processes:options [query-on-exit #f]))))
 
 (define (fake process)
   (unless (processes:process? process) (assertion-violation 'test-pi:fake "not a process" process))
@@ -246,4 +248,6 @@
 (call-with-output-file (string-append %fakes-folder "/started") (lambda (p) (void)) 'replace)
 
 (processes:start "tail" (list "-n" "+1" "-f" (string-append %fakes-folder "/started"))
-  (processes:line-receiver 0 (lambda (line end) (unless (eof-object? line) (%add-fake! (string->number line))))))
+  (processes:line-receiver (lambda (line end) (unless (eof-object? line) (%add-fake! (string->number line)))))
+  (lambda (status) (void))
+  (processes:options [query-on-exit #f]))

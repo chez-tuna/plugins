@@ -1,5 +1,9 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (ask) (buffers) (views) (modes) (commands) (processes)
-        (buffers-test) (terminal) (terminal-test))
+        (timers) (buffers-test) (terminal) (terminal-test))
+
+(define pausing-mode-change? #f)
+
+(hooks:add! modes:major-mode-changed (lambda (b) (when pausing-mode-change? (timers:sleep 0.5))))
 
 (test "a terminal runs a program on a pseudo-terminal and shows its screen in a buffer named after the program"
   (let ([t (terminal:start '("sh" "-c" "echo hello; echo world; read x; echo got $x; read y"))])
@@ -8,7 +12,6 @@
     (check-equal? '(#t #f "*sh*") (list (terminal:terminal? t) (terminal:terminal? (buffers:make "plain" "")) (buffers:name t)))
     (check (eq? terminal:mode (modes:major-mode t)))
     (let ([p (terminal:process t)])
-      (check-equal? #f (processes:owner p))
       (check (eq? t (processes:buffer p)))
       (terminal:send! t "it\r")
       (terminal-test:wait-for t "got it")
@@ -34,13 +37,22 @@
     (check-equal? '("/tmp" "") (list (terminal:directory a) (terminal:title a)))
     (for-each buffers:kill! (list a b))))
 
-(test "options that give the clauses the terminal sets itself raise before any program starts"
-  (for-each
-    (lambda (options)
-      (check-raises (buffers-test:raised? 'terminal:start "options other than a directory and an environment")
-                    (terminal:start '("true") options)))
-    (list (processes:options [separate-stderr #t]) (processes:options [terminal (cons 24 80)])
-          (processes:options [full-log (processes:full-log drop)]))))
+(test "options that give the clauses the terminal sets itself, and a command with a NUL character, raise before any buffer is made"
+  (let ([before (length (buffers:all))])
+    (for-each
+      (lambda (options)
+        (check-raises (buffers-test:raised? 'terminal:start "options other than a directory, an environment and query-on-exit")
+                      (terminal:start '("true") options)))
+      (list (processes:options [separate-stderr #t]) (processes:options [terminal (cons 24 80)])))
+    (check-raises (buffers-test:raised? 'terminal:start "not a list of strings free of NUL characters, or #f")
+                  (terminal:start '("printf" "a\x0;b")))
+    (check-equal? before (length (buffers:all)))))
+
+(test "a terminal's program asks before a quit unless its options turn query-on-exit off"
+  (let ([asking (terminal:start '("sh" "-c" "sleep 30"))]
+        [quiet (terminal:start '("sh" "-c" "sleep 30") (processes:options [query-on-exit #f]))])
+    (check-equal? '(#t #f) (map (lambda (t) (processes:query-on-exit? (terminal:process t))) (list asking quiet)))
+    (for-each buffers:kill! (list asking quiet))))
 
 (test "new programs get the plugin's terminal type and its compiled entry"
   (let ([c (terminal:start '("sh" "-c" "echo $TERM $COLORTERM $TERM_PROGRAM; infocmp -x | grep -c Ms=; sleep 30"))])
@@ -97,3 +109,16 @@
       (commands:run kill-idle))
     (check-equal? '() asked))
   (check-equal? #f (buffers:live? idle)))
+
+(test "a terminal whose start pauses in a major-mode hook still gets its program's output and exit"
+  (let ([exits '()] [seen #f])
+    (define (note-exit t status) (set! seen (terminal:screen-text t)) (set! exits (cons status exits)))
+    (hooks:add! terminal:exited note-exit)
+    (set! pausing-mode-change? #t)
+    (let ([t (terminal:start '("sh" "-c" "echo hello"))])
+      (set! pausing-mode-change? #f)
+      (test-runner:wait-until (lambda () (pair? exits)))
+      (hooks:remove! terminal:exited note-exit)
+      (check-equal? '(0) exits)
+      (check (string? seen))
+      (check-equal? "hello" (substring seen 0 5)))))

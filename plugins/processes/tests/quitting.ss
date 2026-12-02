@@ -29,21 +29,21 @@
 (test "at exit, programs on pipes end within 2 s with their groups: one whose group ignores SIGHUP by SIGKILL a second later, a child whose leader has ended; a terminal's session is hung up; a child that left its group runs on"
   (let-values ([(tuna r home) (start-tuna "exiting" "quitting/exiting.ss" processes-test/quitting:kinds)])
     (processes-test/recorder:wait-for-exit r)
-    (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
+    (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
-(test "at SIGTERM, which no plugin handles, user and own programs on pipes end within 2 s with their groups"
+(test "at SIGTERM, which no plugin handles, programs on pipes end within 2 s with their groups"
   (let-values ([(tuna r home) (start-tuna "terminated" "quitting/staying.ss" processes-test/quitting:kinds)])
     (processes:signal! tuna (processes:signal term))
     (check-equal? '(exit -15) (car (reverse (processes-test/recorder:wait-for-exit r))))
-    (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
+    (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
 (test "at SIGKILL, programs on pipes end within 2 s with their groups"
   (let-values ([(tuna r home) (start-tuna "killed" "quitting/staying.ss" processes-test/quitting:kinds)])
     (processes:signal! tuna (processes:signal kill))
     (check-equal? '(exit -9) (car (reverse (processes-test/recorder:wait-for-exit r))))
-    (check (ended-kinds home '("user" "own" "leaving" "ignoring" "terminal")))
+    (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
 (test "at exit, programs whose start is still under way, stopped or not, end with Tuna"
@@ -55,7 +55,7 @@
     (timers:sleep 0.5)
     (let ([written (filter values
                      (map (lambda (name) (pids-of home name))
-                          (apply append (map (lambda (i) (list (format "user-~a" i) (format "own-~a" i))) (iota 8)))))])
+                          (apply append (map (lambda (i) (list (format "running-~a" i) (format "stopped-~a" i))) (iota 8)))))])
       (check (pair? written))
       (check (ended-within-two-seconds? (apply append written))))))
 

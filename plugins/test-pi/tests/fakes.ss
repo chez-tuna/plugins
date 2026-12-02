@@ -8,7 +8,7 @@
 (define (start-pi session-id lines)
   (let* ([seen '()]
          [p (processes:start "pi" (list "--mode" "rpc" "--session-id" session-id)
-              (processes:line-receiver 0 (lambda (line end) (unless (eof-object? line) (set! seen (cons (string->json line) seen)))))
+              (processes:line-receiver (lambda (line end) (unless (eof-object? line) (set! seen (cons (string->json line) seen)))))
               (lambda (status) (void))
               (processes:options [separate-stderr #t]))])
     (for-each (lambda (l) (processes:send! p (string-append (json->string l) "\n"))) lines)

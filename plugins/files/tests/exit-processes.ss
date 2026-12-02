@@ -17,9 +17,11 @@
 ;; Each case refuses the last question, so Tuna stays for the next.
 (options:set! files:confirm-exit? #t)
 
-(define sleeper (processes:start-for-user "sleep" '("600")))
+(define (ignore-output bytes end) (void))
 
-(test "C-x C-c asks before it ends a running user process, as Emacs does, and then does not ask files:confirm-exit?'s question"
+(define sleeper (processes:start "sleep" '("600") ignore-output))
+
+(test "C-x C-c asks before it ends a running process, as Emacs does, and then does not ask files:confirm-exit?'s question"
   (check-equal? #t (files:confirm-kill-processes?))
   (check-equal? #t (processes:query-on-exit? sleeper))
   (options:set! ask:yes-or-no-reader (answering #f))
@@ -34,16 +36,15 @@
       (questions-at-exit))
     (files:not-modified kept)))
 
-(test "it does not ask about a process whose processes:query-on-exit? is off, an own process or one that has ended"
+(test "it does not ask about a process whose processes:query-on-exit? is off, one started with query-on-exit #f or one that has ended"
   (processes:set-query-on-exit! sleeper #f)
-  (let ([own (processes:start "sleep" '("600") (lambda (bytes end) (void)))]
-        [ended (processes:start-for-user "true" '())])
+  (let ([quiet (processes:start "sleep" '("600") ignore-output (lambda (status) (void)) (processes:options [query-on-exit #f]))]
+        [ended (processes:start "true" '() ignore-output)])
     (test-runner:wait-until (lambda () (processes:status ended)))
-    (check-equal? #f (processes:query-on-exit? own))
+    (check-equal? #f (processes:query-on-exit? quiet))
     (options:set! ask:y-or-n-reader (answering #f))
     (check-equal? '("Really exit Tuna? ") (questions-at-exit))
-    (processes:stop! own)
-    (processes:stop! ended))
+    (processes:stop! quiet))
   (processes:set-query-on-exit! sleeper #t))
 
 (test "with files:confirm-kill-processes? off it does not ask about processes"

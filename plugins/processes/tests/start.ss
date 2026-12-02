@@ -12,21 +12,47 @@
 
 (define (ignore-output bytes end) (void))
 
+(define (split-on-dash s)
+  (let loop ([i 0] [start 0] [parts '()])
+    (cond
+      [(= i (string-length s)) (reverse (cons (substring s start i) parts))]
+      [(char=? (string-ref s i) #\-) (loop (+ i 1) (+ i 1) (cons (substring s start i) parts))]
+      [else (loop (+ i 1) start parts)])))
+
 (define (start-recorded program arguments . options)
   (let ([r (processes-test/recorder:make)])
     (apply processes:start program arguments (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r) options)
     r))
 
-(test "an own process's output reaches on-output in order, each piece with the offset after it, then the end, then the exit status"
+(test "a process's output reaches on-output in order, each piece with the offset after it, then the end, then the exit status"
   (let* ([r (processes-test/recorder:make)]
          [p (processes:start "printf" '("one\ntwo\n") (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))])
     (check-equal? '((output "one\ntwo\n" 8) (eof 8) (exit 0)) (processes-test/recorder:wait-for-exit r))
     (check (processes:process? p))
     (check (not (processes:process? 'p)))
     (check-equal? 0 (processes:status p))
-    (check-equal? (current-owner) (processes:owner p))
     (check-equal? '("printf" "one\ntwo\n") (processes:command-line p))
     (check (not (memq p (processes:all))))))
+
+(test "a process's id holds three numbers, so an id kept in saved data never names another process"
+  (let ([sleeper (processes:start "sleep" '("5") ignore-output)])
+    (let ([parts (split-on-dash (processes:id sleeper))])
+      (check-equal? 3 (length parts))
+      (check (for-all string->number parts)))
+    (processes:stop! sleeper)))
+
+(test "a process asks before a quit ends it unless started with query-on-exit #f or told not to, as Emacs's process-query-on-exit-flag"
+  (let ([asking (processes:start "sleep" '("600") ignore-output)]
+        [quiet (processes:start "sleep" '("600") ignore-output (lambda (status) (void)) (processes:options [query-on-exit #f]))])
+    (check-equal? '(#t #f) (map processes:query-on-exit? (list asking quiet)))
+    (processes:set-query-on-exit! asking #f)
+    (processes:set-query-on-exit! quiet #t)
+    (check-equal? '(#f #t) (map processes:query-on-exit? (list asking quiet)))
+    (check-equal? '(processes:set-query-on-exit! "not a boolean")
+      (violation (lambda () (processes:set-query-on-exit! asking 'yes))))
+    (check-equal? '(processes:query-on-exit? "not a process") (violation (lambda () (processes:query-on-exit? 'asking))))
+    (processes:stop! asking)
+    (processes:stop! quiet)))
 
 (test "on-output runs in a task on the main thread, as the module that started the process"
   (let ([seen #f] [done? #f] [main (get-thread-id)])
@@ -143,10 +169,14 @@
     (check-equal? 'cdr (condition-who (car reported)))))
 
 (test "processes:all lists the processes running, oldest first"
-  (let* ([first (processes:start "sleep" '("5") ignore-output)] [second (processes:start-for-user "sleep" '("5"))])
+  (let* ([first (processes:start "sleep" '("5") ignore-output)] [second (processes:start "sleep" '("5") ignore-output)])
     (check-equal? (list first second) (filter (lambda (p) (memq p (list first second))) (processes:all)))
     (processes:stop! first)
     (processes:stop! second)))
+
+(test "processes:command-line? is processes:start's rule for a program and its arguments, as one list"
+  (check-equal? '(#t #t #f #f #f #f)
+    (map processes:command-line? (list '("sh" "-c" "true") '("true") '() '("a\x0;b") '("printf" x) "true"))))
 
 (test "processes:start checks its arguments, and only the main thread starts a process"
   (check-equal? '(processes:start "not a string free of NUL characters")
@@ -161,9 +191,9 @@
   (check-equal? '(processes:start "not on the main thread")
     (test-runner:join (fork-task (lambda (restore) (violation (lambda () (processes:start "printf" '() ignore-output))))))))
 
-(test "processes:options takes each clause at most once, #f meaning its default, and checks each value"
+(test "processes:options takes each clause at most once, #f meaning its default but for query-on-exit, and checks each value"
   (check (processes:options? (processes:options)))
-  (check (processes:options? (processes:options [directory #f] [environment #f] [terminal #f] [separate-stderr #f] [full-log #f])))
+  (check (processes:options? (processes:options [directory #f] [environment #f] [terminal #f] [separate-stderr #f] [query-on-exit #t])))
   (check (not (processes:options? 'options)))
   (check-equal? "unknown clause" (syntax-message '(processes:options [directory "/"] [shell "bash"])))
   (check-equal? "clause given twice" (syntax-message '(processes:options [directory "/"] [directory "/tmp"])))
@@ -176,23 +206,21 @@
   (check-equal? '(processes:options "not a pair of rows and columns from 0 to 65535, or #f")
     (violation (lambda () (processes:options [terminal '(24 . -1)]))))
   (check-equal? '(processes:options "not a boolean") (violation (lambda () (processes:options [separate-stderr 'yes]))))
-  (check-equal? '(processes:options "not a processes:full-log action or #f")
-    (violation (lambda () (processes:options [full-log 'keep]))))
+  (check-equal? '(processes:options "not a boolean") (violation (lambda () (processes:options [query-on-exit 'no]))))
   (check-equal? '(processes:options "a terminal joins standard error to the output")
-    (violation (lambda () (processes:options [terminal '(24 . 80)] [separate-stderr #t]))))
-  (check-equal? 'pause (processes:full-log pause))
-  (check-equal? "universe of full-log does not include specified symbol" (syntax-message '(processes:full-log keep))))
+    (violation (lambda () (processes:options [terminal '(24 . 80)] [separate-stderr #t])))))
 
 (test "each options clause has an accessor, and processes:environment? is the rule for an environment"
   (let ([given (processes:options [directory "/"] [environment '(("A" . "b"))] [separate-stderr #t]
-                                  [full-log (processes:full-log pause)])])
-    (check-equal? '("/" (("A" . "b")) #f #t pause)
+                                  [query-on-exit #f])])
+    (check-equal? '("/" (("A" . "b")) #f #t #f)
       (map (lambda (accessor) (accessor given))
            (list processes:options-directory processes:options-environment processes:options-terminal
-                 processes:options-separate-stderr processes:options-full-log))))
+                 processes:options-separate-stderr processes:options-query-on-exit))))
   (check-equal? '(24 . 80) (processes:options-terminal (processes:options [terminal (cons 24 80)])))
-  (check-equal? '(processes:options-full-log "not processes:options")
-    (violation (lambda () (processes:options-full-log 'options))))
+  (check-equal? #t (processes:options-query-on-exit (processes:options)))
+  (check-equal? '(processes:options-query-on-exit "not processes:options")
+    (violation (lambda () (processes:options-query-on-exit 'options))))
   (check-equal? '(#t #t #f #f #f #f)
     (map processes:environment? (list '(("A" . "b") ("C" . #f)) '() '(("A=B" . "c")) '(("" . "c")) '(("A" . "b\x0;")) 'x)))
   (check-equal? 1048576 (processes:log-size)))
@@ -229,9 +257,9 @@
 
 (test "on a terminal of the size given, the program's streams are the terminal, a resize reaches it, and closing the input sends C-d"
   (let* ([lines '()] [r (processes-test/recorder:make)]
-         [tty (processes:start-for-user "sh" '("-c" "stty size; read line; stty size; tty")
+         [tty (processes:start "sh" '("-c" "stty size; read line; stty size; tty")
+                (processes:line-receiver (lambda (line end) (set! lines (cons line lines)))) (processes-test/recorder:on-exit r)
                 (processes:options [terminal '(24 . 80)]))])
-    (processes:attach! tty (processes:line-receiver 0 (lambda (line end) (set! lines (cons line lines)))) (processes-test/recorder:on-exit r))
     (test-runner:wait-until (lambda () (pair? lines)))
     (processes:resize! tty 30 100)
     (processes:send! tty "go\n")

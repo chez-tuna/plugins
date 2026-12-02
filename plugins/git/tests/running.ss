@@ -66,12 +66,12 @@
       (check-equal? 0 (git:command-exit started))
       (check-equal? '(on-end hook) (reverse order)))))
 
-(test "git:start adds an environment clause to git's, and raises for any other clause"
+(test "git:start adds an environment clause to git's, takes query-on-exit, and raises for any other clause"
   (let ([shown (git:start repo '("var" "GIT_EDITOR") (lambda (c) (void))
                  (processes:options [environment '(("GIT_EDITOR" . "my-editor"))]))])
     (test-runner:wait-until (lambda () (git:command-exit shown)))
     (check-equal? "my-editor\n" (git:command-output shown)))
-  (check-equal? "git:start takes an environment only"
+  (check-equal? "git:start takes an environment and query-on-exit only"
     (guard (c [(assertion-violation? c) (condition-message c)])
       (git:start repo '("status") (lambda (c) (void)) (processes:options [directory "/"])))))
 
@@ -188,6 +188,32 @@
     (hooks:remove! git:command-ended note)
     (check-equal? '(on-end hook) (reverse order))
     (check (git:command-canceled? (car (reverse (git:commands repo))))))
-  (check-equal? "git:run takes an environment only"
+  (check-equal? "git:run takes an environment and query-on-exit only"
     (guard (c [(assertion-violation? c) (condition-message c)])
       (git:run repo '("status") #f (processes:options [directory "/"])))))
+
+(define (queries-of thunk)
+  (let* ([queries '()]
+         [noted (lambda (start program arguments on-output on-exit options . rest)
+                  (set! queries (cons (processes:options-query-on-exit options) queries))
+                  (apply start program arguments on-output on-exit options rest))])
+    (advice-add! processes:start noted)
+    (thunk)
+    (advice-remove! processes:start noted)
+    (reverse queries)))
+
+(define (started-and-ended options)
+  (let ([started (git:start repo '("status") (lambda (c) (void)) options)])
+    (test-runner:wait-until (lambda () (git:command-exit started)))))
+
+(test "git:start's git asks before a quit unless its options turn query-on-exit off, as magit-start-process; git:run's never asks, as magit-run-git"
+  (check-equal? '(#t #f)
+    (queries-of
+      (lambda ()
+        (started-and-ended #f)
+        (started-and-ended (processes:options [query-on-exit #f])))))
+  (check-equal? '(#f #f)
+    (queries-of
+      (lambda ()
+        (git:run repo '("status"))
+        (git:run repo '("status") #f (processes:options [query-on-exit #t]))))))

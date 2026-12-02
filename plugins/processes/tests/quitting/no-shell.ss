@@ -1,6 +1,6 @@
 (import (tuna) (timers) (processes))
 
-(define started (processes:start-for-user "/bin/true" '()))
+(define started (processes:start "/bin/true" '() (lambda (bytes end) (void))))
 
 (let wait ([tries 3000])
   (unless (or (zero? tries) (processes:status started))

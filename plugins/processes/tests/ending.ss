@@ -126,8 +126,7 @@
     (check-equal? '((eof 0) (exit -15)) (processes-test/recorder:wait-for-exit r))))
 
 (test "killing a process's buffer stops it without asking, and a process whose buffer was unset is not stopped"
-  (let ([shell-buffer (buffers:make "*shell*" "")] [linked (processes:start-for-user "sleep" '("5"))] [r (processes-test/recorder:make)])
-    (processes:attach! linked (processes-test/recorder:on-output r) (processes-test/recorder:on-exit r))
+  (let-values ([(linked r) (start-recorded "sleep" '("5"))] [(shell-buffer) (buffers:make "*shell*" "")])
     (processes:set-buffer! linked shell-buffer)
     (check-equal? shell-buffer (processes:buffer linked))
     (check (buffers:kill! shell-buffer))

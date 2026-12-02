@@ -22,6 +22,9 @@
   (check-equal? "fake" (jsonrpc:connection-name c))
   (check (processes:process? (jsonrpc:connection-process c))))
 
+(test "a connection's program does not ask before a quit, as eglot's server, which Emacs starts with :noquery"
+  (check-equal? #f (processes:query-on-exit? (jsonrpc:connection-process c))))
+
 (test "an error the program answers is its own &json-rpc-error with code, message and data, -32099 included"
   (check-equal? '(json-rpc-error -32602 "bad params")
     (jsonrpc-test/servers:raised (lambda () (jsonrpc:request c "fail" '(("code" . -32602) ("message" . "bad params"))))))

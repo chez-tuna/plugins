@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (hooks) (options) (keys) (buffers) (document) (views) (layout) (modes) (files)
-        (processes) (kill-ring) (editing) (runs) (test-user) (runs-test))
+        (processes) (kill-ring) (editing) (timers) (runs) (test-user) (runs-test))
 
 (define home runs-test:home)
 
@@ -8,6 +8,10 @@
 (hooks:add! runs:ended (lambda (b end) (set! ends (cons (list (buffers:name b) end (runs:status b)) ends))))
 
 (define (taken-ends) (let ([e (reverse ends)]) (set! ends '()) e))
+
+(define pausing-mode-change? #f)
+
+(hooks:add! modes:major-mode-changed (lambda (b) (when pausing-mode-change? (timers:sleep 0.5))))
 
 (define (view-element v)
   (let ([id (number->string (views:id v))])
@@ -216,7 +220,7 @@
 (test "a buffer that shows no run is never taken, and the arguments are checked"
   (buffers:make "*plain*" "keep\n")
   (check-raises (test-runner:raised-with 'runs:start "a live buffer that shows no run has the name") (runs:start "*plain*" "true"))
-  (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings") (runs:start "*x*" ""))
+  (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings, free of NUL characters") (runs:start "*x*" ""))
   (check-raises (test-runner:raised-with 'runs:start "not a mode derived from runs:mode") (runs:start "*x*" "true" home modes:fundamental))
   (check-raises (test-runner:raised-with 'runs:status "the buffer shows no run") (runs:status (buffers:find "*plain*")))
   (check-raises (test-runner:raised-with 'runs:stop "*plain* shows no run") (runs:stop (buffers:find "*plain*")))
@@ -234,12 +238,12 @@
   (taken-ends)
   (runs-test:take-said!))
 
-(test "a start processes refuses leaves no buffer, or the run's buffer as it was, and the name free"
-  (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
+(test "a command with a NUL character is refused before the buffer changes, so it leaves no buffer, or the run's buffer as it was, and the name free"
+  (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings, free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
   (check-equal? #f (buffers:find "*r*"))
   (let ([b (runs:start "*r*" "echo kept" home)])
     (runs-test:ended b)
-    (check-raises (test-runner:raised-with 'processes:start-for-user "not a list of strings free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
+    (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings, free of NUL characters") (runs:start "*r*" (list "printf" "a\x0;b") home))
     (check-equal? '("kept" 0 "echo kept") (list (runs-test:output b) (runs:status b) (runs:command b))))
   (let ([b (runs:start "*r*" "echo next" home)])
     (runs-test:ended b)
@@ -247,14 +251,29 @@
   (taken-ends)
   (runs-test:take-said!))
 
-(test "options other than a directory and an environment are refused, leaving no buffer"
-  (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
+(test "options other than a directory, an environment and query-on-exit are refused, leaving no buffer"
+  (check-raises (test-runner:raised-with 'runs:start "options other than a directory, an environment and query-on-exit")
                 (runs:start "*c*" "true" (processes:options [separate-stderr #t])))
-  (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
+  (check-raises (test-runner:raised-with 'runs:start "options other than a directory, an environment and query-on-exit")
                 (runs:start "*c*" "true" (processes:options [terminal (cons 24 80)])))
-  (check-raises (test-runner:raised-with 'runs:start "options other than a directory and an environment")
-                (runs:start "*c*" "true" (processes:options [full-log (processes:full-log drop)])))
   (check-equal? #f (buffers:find "*c*")))
+
+(test "a run's program asks before a quit unless its options turn query-on-exit off, which runs:options and so g keep"
+  (define (program-of b) (find (lambda (p) (eq? (processes:buffer p) b)) (processes:all)))
+  (let ([asking (runs:start "*asking*" "sleep 30" home)]
+        [quiet (runs:start "*quiet*" "sleep 30" (processes:options [directory "~/"] [query-on-exit #f]))])
+    (check-equal? '(#t #f) (map (lambda (b) (processes:query-on-exit? (program-of b))) (list asking quiet)))
+    (check-equal? #f (processes:options-query-on-exit (runs:options quiet)))
+    (options:set! runs:always-stop? #t)
+    (runs:run-again quiet)
+    (options:unset! runs:always-stop?)
+    (check-equal? #f (processes:query-on-exit? (program-of quiet)))
+    (runs:stop asking)
+    (runs:stop quiet)
+    (runs-test:ended asking)
+    (runs-test:ended quiet))
+  (taken-ends)
+  (runs-test:take-said!))
 
 (test "a file buffer's folder is its file's: runs' entry in files:directory-finders answers only for a run's buffer"
   (mkdir (runs-test:home-path "src"))
@@ -336,3 +355,11 @@
   (check-equal? '() (runs-test:take-said!))
   (hooks:add! runs:ended runs:tell-end)
   (taken-ends))
+
+(test "a run whose start pauses in a major-mode hook still gets all its output and its end"
+  (set! pausing-mode-change? #t)
+  (let ([b (runs:start "*paused*" "printf 'kept\\n'" home)])
+    (set! pausing-mode-change? #f)
+    (check-equal? 0 (runs-test:ended b))
+    (check-equal? "kept" (runs-test:output b))
+    (check-equal? '(("*paused*" 0 0)) (taken-ends))))

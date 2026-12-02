@@ -6,5 +6,6 @@
   (call-with-string-output-port
     (lambda (p) (do ([i 0 (+ i 1)]) ((= i 10000000)) (put-string p "/n:")))))
 
-(processes:start-for-user "absent" '() (processes:options [environment (list (cons "PATH" path))]))
+(processes:start "absent" '() (lambda (bytes end) (void)) (lambda (status) (void))
+  (processes:options [environment (list (cons "PATH" path))]))
 (exit)

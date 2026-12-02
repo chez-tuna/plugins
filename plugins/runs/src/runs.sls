@@ -45,7 +45,7 @@
 
 (module %internals
   (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-command quoted-line run-mode
-   run-directory run-environment run-end run-killed? going?
+   run-directory run-environment run-query-on-exit? run-end run-killed? going?
    forget-killed! end-words)
 
   (define main-thread (get-thread-id))
@@ -56,14 +56,13 @@
 
   (define (check-command who command)
     (unless (cond
-              [(string? command) (fx> (string-length command) 0)]
-              [(list? command) (and (pair? command) (for-all string? command))]
-              [else #f])
-      (assertion-violation who "not a non-empty command line or list of strings" command)))
+              [(string? command) (and (fx> (string-length command) 0) (processes:command-line? (list command)))]
+              [else (processes:command-line? command)])
+      (assertion-violation who "not a non-empty command line or list of strings, free of NUL characters" command)))
 
   (define-record-type run
     (sealed #t)
-    (fields number (mutable process) command mode directory environment started
+    (fields number (mutable process) command mode directory environment query-on-exit? started
             (mutable offset) (mutable end) (mutable ended-at) (mutable line-start) (mutable cr?)
             (mutable filter) (mutable stretches) (mutable killed?)))
 
@@ -233,7 +232,7 @@
 
   ;; Tuna's dynamic-wind runs its in with cancels held off, so the end, its
   ;; footer and the ended entries are never split by a cancel, nor a start
-  ;; between the program and the run that follows it.
+  ;; between the program and the run that records it.
   (define (hold-quits thunk)
     (let ([result #f])
       (dynamic-wind (lambda () (set! result (thunk))) void void)
@@ -256,14 +255,6 @@
       (when p (processes:stop! p)))
     (end-run! b r 'stopped footer?))
 
-  (define (attach! b r)
-    (let ([receiver (processes:text-receiver 0
-                      (lambda (text end) (unless (eof-object? text) (receive! b r text end))))])
-      (call-as-owner %self
-        (lambda ()
-          (processes:attach! (run-process r) receiver
-            (lambda (status) (end-run! b r status #t)))))))
-
   (define (merged-environment given)
     (fold-left
       (lambda (acc change) (append (remp (lambda (e) (string=? (car e) (car change))) acc) (list change)))
@@ -277,9 +268,9 @@
   (define (start-folder options)
     (files:expanded-path (or (processes:options-directory options) (current-directory))))
 
-  ;; The program starts before the buffer changes, so whatever processes
-  ;; refuses leaves the buffer as it was; its output waits in the log
-  ;; until the run attaches.
+  ;; The program starts last, once its run and buffer exist, since its
+  ;; output is delivered as soon as this task pauses, as a major-mode hook
+  ;; may make it.
   (define (start-run! b name command directory options major-mode)
     (hold-quits
       (lambda ()
@@ -287,36 +278,37 @@
 
   (define (start-held! b name command directory options major-mode)
     (let* ([given (processes:options-environment options)]
-           [line (program-line command)]
-           [p (processes:start-for-user (car line) (cdr line)
-                (processes:options [directory directory] [environment (merged-environment given)]
-                                   [full-log (processes:full-log pause)]))])
-      ;; A raise before the run follows the program would leave it going
-      ;; with no buffer to stop it from.
-      (with-exception-handler
-        (lambda (c)
-          (when (serious-condition? c) (processes:stop! p))
-          (raise-continuable c))
-        (lambda ()
-          (processes:close-input! p)
-          (set! last-number (fx+ last-number 1))
-          (let* ([r (make-run last-number p command major-mode directory given (now) 0 #f #f #f #f #f '() #f)]
-                 [b (if b
-                        (begin
-                          (buffers:splice! b 0 (document:length (buffers:document b))
-                            (document:from-datum (%output (list (cons 'run (run-number r))) (header r))))
-                          (buffers:set-spans! (buffers:layer b %styles) 0 (document:length (buffers:document b)) '())
-                          (buffers:set-read-only! b #t)
-                          b)
-                        (make-run-buffer! name r (header r)))])
-            (unless (eq? (modes:major-mode b) major-mode)
-              (modes:set-major-mode major-mode b))
-            (run-line-start-set! r (buffers:anchor b (end-position b)))
-            (run-filter-set! r (new-filter r))
-            (eq-hashtable-set! runs b r)
-            (attach! b r)
-            (processes:set-buffer! p b)
-            b)))))
+           [query? (processes:options-query-on-exit options)]
+           [program-options (processes:options [directory directory] [environment (merged-environment given)]
+                              [query-on-exit query?])])
+      (set! last-number (fx+ last-number 1))
+      (let* ([r (make-run last-number #f command major-mode directory given query? (now) 0 #f #f #f #f #f '() #f)]
+             [b (if b
+                    (begin
+                      (buffers:splice! b 0 (document:length (buffers:document b))
+                        (document:from-datum (%output (list (cons 'run (run-number r))) (header r))))
+                      (buffers:set-spans! (buffers:layer b %styles) 0 (document:length (buffers:document b)) '())
+                      (buffers:set-read-only! b #t)
+                      b)
+                    (make-run-buffer! name r (header r)))])
+        (run-line-start-set! r (buffers:anchor b (end-position b)))
+        (run-filter-set! r (new-filter r))
+        (eq-hashtable-set! runs b r)
+        (unless (eq? (modes:major-mode b) major-mode)
+          (modes:set-major-mode major-mode b))
+        (when (going? r)
+          (let* ([line (program-line command)]
+                 [p (call-as-owner %self
+                      (lambda ()
+                        (processes:start (car line) (cdr line)
+                          (processes:text-receiver
+                            (lambda (text end) (unless (eof-object? text) (receive! b r text end))))
+                          (lambda (status) (end-run! b r status #t))
+                          program-options)))])
+            (run-process-set! r p)
+            (processes:close-input! p)
+            (processes:set-buffer! p b)))
+        b)))
 
   (define (forget-killed! b)
     (let ([r (run-of b)])
@@ -360,9 +352,8 @@
   (check-command who command)
   (unless (processes:options? options)
     (assertion-violation who "not processes:options" options))
-  (when (or (processes:options-terminal options) (processes:options-separate-stderr options)
-            (processes:options-full-log options))
-    (assertion-violation who "options other than a directory and an environment" options))
+  (when (or (processes:options-terminal options) (processes:options-separate-stderr options))
+    (assertion-violation who "options other than a directory, an environment and query-on-exit" options))
   (unless (and (symbol? major-mode) (modes:derived? major-mode mode))
     (assertion-violation who "not a mode derived from runs:mode" major-mode))
   (let ([directory (start-folder options)])
@@ -411,7 +402,8 @@
 
 (define (options buffer)
   (let ([r (check-run-buffer 'runs:options buffer)])
-    (processes:options [directory (run-directory r)] [environment (run-environment r)])))
+    (processes:options [directory (run-directory r)] [environment (run-environment r)]
+                       [query-on-exit (run-query-on-exit? r)])))
 
 (define (run-buffer? v)
   (and (buffers:buffer? v) (buffers:live? v) (run-of v) #t))

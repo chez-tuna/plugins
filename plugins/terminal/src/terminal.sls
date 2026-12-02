@@ -121,7 +121,7 @@
 
 (import (prefix %screens screens:))
 
-(options:define-option shell #f (lambda (v) (or (not v) (and (pair? v) (list? v) (for-all string? v))))
+(options:define-option shell #f (lambda (v) (or (not v) (processes:command-line? v)))
   "The program and arguments a terminal runs without a command, or #f for the program $SHELL names.")
 
 (options:define-option environment '()
@@ -1036,13 +1036,7 @@
 
 (define (%register! t)
   (eq-hashtable-set! %by-buffer (%terminal-buffer t) t)
-  (%configure! t)
-  (processes:set-buffer! (%terminal-process t) (%terminal-buffer t)))
-
-(define (%attach! t)
-  (call-as-owner %self
-    (lambda ()
-      (processes:attach! (%terminal-process t) (%on-output t) (%on-exit t)))))
+  (%configure! t))
 
 (define (%entry t)
   (vector (buffers:name (%terminal-buffer t)) (processes:id (%terminal-process t)) (%terminal-command t)
@@ -1058,41 +1052,48 @@
       (saved:set! %terminals (remp (lambda (e) (string=? (%entry-id e) (processes:id p))) (%terminals)))
       (screens:delete-screen! (%screen-file (processes:id p))))))
 
-(define (%spawn command directory environment-changes size)
+;; The program starts last, once its terminal exists, since its output is
+;; delivered as soon as the starting task pauses, as a major-mode hook may
+;; make it.
+(define (%start-program! t command environment-changes query?)
   (let-values ([(program extra) (if command (values command '()) (%integrated (%shell-command)))])
-    (processes:start-for-user (car program) (cdr program)
-      (processes:options
-        [directory directory]
-        [environment (append environment-changes (environment) extra (%own-environment))]
-        [terminal (cons (cdr size) (car size))]
-        [full-log (processes:full-log pause)]))))
+    (let* ([size (%terminal-size t)]
+           [p (call-as-owner %self
+                (lambda ()
+                  (processes:start (car program) (cdr program) (%on-output t) (%on-exit t)
+                    (processes:options
+                      [directory (%terminal-directory t)]
+                      [environment (append environment-changes (environment) extra (%own-environment))]
+                      [terminal (cons (cdr size) (car size))]
+                      [query-on-exit query?]))))])
+      (%terminal-process-set! t p)
+      (processes:set-buffer! p (%terminal-buffer t)))))
 
-(define (%begin! command directory environment-changes name client)
-  (let* ([size (%start-size client)]
-         [process (%spawn command directory environment-changes size)]
-         [b (%make-buffer (buffers:free-name name))]
-         [t (%make-terminal b process (ghostty:make-terminal (car size) (cdr size)) command directory 'semi-char client)])
-    (%register! t)
-    (%refresh! t (%following-views t))
-    (%attach! t)
-    (%save-entries!)
+(define (%begin! command directory environment-changes query? name client)
+  (let ([size (%start-size client)] [b (%make-buffer (buffers:free-name name))])
+    (when (buffers:live? b)
+      (let ([t (%make-terminal b #f (ghostty:make-terminal (car size) (cdr size)) command directory 'semi-char client)])
+        (%register! t)
+        (%start-program! t command environment-changes query?)
+        (%refresh! t (%following-views t))
+        (%save-entries!)))
     b))
 
 (define start
   (case-lambda
     [(command) (start command #f)]
     [(command options)
-     (unless (or (not command) (and (pair? command) (list? command) (for-all string? command)))
-       (assertion-violation 'terminal:start "not a list of strings or #f" command))
+     (unless (or (not command) (processes:command-line? command))
+       (assertion-violation 'terminal:start "not a list of strings free of NUL characters, or #f" command))
      (unless (or (not options) (processes:options? options))
        (assertion-violation 'terminal:start "not processes:options" options))
      (when (and options
-                (or (processes:options-terminal options) (processes:options-separate-stderr options)
-                    (processes:options-full-log options)))
-       (assertion-violation 'terminal:start "options other than a directory and an environment" options))
+                (or (processes:options-terminal options) (processes:options-separate-stderr options)))
+       (assertion-violation 'terminal:start "options other than a directory, an environment and query-on-exit" options))
      (let ([directory (files:expanded-path (or (and options (processes:options-directory options)) (files:directory)))]
-           [changes (or (and options (processes:options-environment options)) '())])
-       (%begin! command directory changes
+           [changes (or (and options (processes:options-environment options)) '())]
+           [query? (or (not options) (processes:options-query-on-exit options))])
+       (%begin! command directory changes query?
          (if command (string-append "*" (%program-name command) "*") "*terminal*")
          (web:current-client)))]))
 
@@ -1655,16 +1656,14 @@
               (%note! ghost "[The shell ended.]"))
             (%close-natives! ghost)))
         (screens:delete-screen! (%screen-file (%entry-id entry)))
-        (let* ([size (cons 80 24)]
-               [process (%spawn #f directory '() size)]
-               [t (%make-terminal b process (ghostty:make-terminal (car size) (cdr size)) #f directory 'semi-char #f)])
+        (let ([t (%make-terminal b #f (ghostty:make-terminal 80 24) #f directory 'semi-char #f)])
           (%terminal-scrollback-count-set! t
             (let* ([doc (buffers:document b)] [node (%scrollback-node b)]
                    [start (fx+ (document:node-start node) 1)] [end (fx- (document:node-end node) 1)])
               (if (fx= start end) 0 (fx- (document:line doc end) (document:line doc start)))))
           (%register! t)
-          (%refresh! t (%following-views t))
-          (%attach! t))))))
+          (%start-program! t #f '() #t)
+          (%refresh! t (%following-views t)))))))
 
 ;; A shell is revived only once the configuration has set the options it
 ;; starts with, which reach a module after its body has run.

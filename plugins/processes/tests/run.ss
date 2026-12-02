@@ -53,12 +53,12 @@
   (check-equal? "cannot run no-such-program: No such file or directory"
     (error-message (lambda () (processes:run "no-such-program" '())))))
 
-(test "the program processes:run runs is the caller's own process, and a cancel that ends the task stops it"
+(test "the program processes:run runs never asks before a quit, as Emacs's call-process, and a cancel that ends the task stops it"
   (let* ([running (spawn-task (lambda (restore) (processes:run "sleep" '("10"))))]
          [sleeper (lambda () (find (lambda (p) (equal? '("sleep" "10") (processes:command-line p))) (processes:all)))])
     (test-runner:wait-until sleeper)
     (let ([sleeper (sleeper)])
-      (check-equal? (current-owner) (processes:owner sleeper))
+      (check-equal? #f (processes:query-on-exit? sleeper))
       (cancel-task running 'stop)
       (check-equal? '(cancelled stop) (call-with-values (lambda () (join-task running)) list))
       (test-runner:wait-until (lambda () (processes:status sleeper)))

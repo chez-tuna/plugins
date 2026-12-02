@@ -123,7 +123,7 @@
       (assertion-violation who "not a list of strings" v)))
 
   ;; git runs in the repository's root with its own streams, so a caller
-  ;; may add to its environment only.
+  ;; may add to its environment and say whether a quit asks about it only.
   (define (check-start-options who options wrapper)
     (unless (or (not wrapper) (procedure? wrapper))
       (assertion-violation who "not a procedure or #f" wrapper))
@@ -131,8 +131,8 @@
       (unless (processes:options? options)
         (assertion-violation who "not processes:options" options))
       (when (or (processes:options-directory options) (processes:options-terminal options)
-                (processes:options-separate-stderr options) (processes:options-full-log options))
-        (assertion-violation who (format "~a takes an environment only" who) options))))
+                (processes:options-separate-stderr options))
+        (assertion-violation who (format "~a takes an environment and query-on-exit only" who) options))))
 
   (define (check-paths who v)
     (unless (and (list? v) (pair? v) (for-all (lambda (p) (or (string? p) (bytevector? p))) v))
@@ -270,7 +270,7 @@
 
   ;; A command keeps standard output apart from standard error, which
   ;; joins the log only, so git:run returns what git printed alone.
-  (define (start-command repository arguments input extra-environment wrapper on-end)
+  (define (start-command repository arguments input extra-environment query? wrapper on-end)
     (let ([command (%make-command repository arguments #f '() '() #f #f #f)]
           [root (vector-ref repository 1)])
       (enqueue! command
@@ -285,7 +285,7 @@
                           (processes:start (program) (append (global-arguments) arguments)
                             (if wrapper (wrapper log-output) log-output)
                             (lambda (status) (end! state command status on-end))
-                            (processes:options [directory root] [environment (environment-with extra-environment)])
+                            (processes:options [directory root] [environment (environment-with extra-environment)] [query-on-exit query?])
                             (if wrapper (wrapper log-errors) log-errors)))])
                   (when process
                     (%command-process-set! command process)
@@ -297,7 +297,7 @@
   (define (logged-command repository arguments input extra-environment wrapper on-end)
     (suspend
       (lambda (resume)
-        (start-command repository arguments input extra-environment wrapper
+        (start-command repository arguments input extra-environment #f wrapper
           (lambda (command)
             (on-end command)
             (resume
@@ -501,6 +501,7 @@
      (check-start-options 'git:start options wrapper)
      (start-command repository arguments #f
                     (or (and options (processes:options-environment options)) '())
+                    (or (not options) (processes:options-query-on-exit options))
                     wrapper on-end)]))
 
 (define (init folder)

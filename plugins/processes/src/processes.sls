@@ -8,12 +8,12 @@
 ;; wait for them, and they act for no module.
 (module %running
   (make-options options? options-directory options-environment options-terminal options-separate-stderr
-   options-full-log options-with-separate-stderr
-   process? process-id process-pid process-command-line process-kind process-owner
+   options-query-on-exit options-with-separate-stderr
+   process? process-id process-pid process-command-line
    process-status process-terminal process-buffer process-buffer-set! process-input-ended?
    process-query-on-exit? process-query-on-exit?-set!
    output-end error-output foreground-group on-main-thread?
-   start! start-run! attach! send! close-input! resize! stop! signal!
+   start! start-run! send! close-input! resize! stop! signal!
    all-processes set-log-limit! set-cancel-holder! set-poster!
    watched-groups wait-for-spawns!)
   (import (only (chezscheme) fork-thread with-mutex condition-wait sleep with-interrupts-disabled))
@@ -50,10 +50,10 @@
 
   (define-record-type options
     (sealed #t)
-    (fields directory environment terminal separate-stderr full-log))
+    (fields directory environment terminal separate-stderr query-on-exit))
 
   (define (options-with-separate-stderr o)
-    (make-options (options-directory o) (options-environment o) (options-terminal o) #t (options-full-log o)))
+    (make-options (options-directory o) (options-environment o) (options-terminal o) #t (options-query-on-exit o)))
 
   ;; A chunk handed to a module is never changed; the log replaces it
   ;; instead.
@@ -142,43 +142,37 @@
                  (byte-log-last-set! log first)))
              joined)]))))
 
-  (define-record-type attachment
-    (sealed #t)
-    (fields owner on-output on-exit (mutable next) (mutable eof-sent?) (mutable exit-sent?))
-    (protocol
-      (lambda (new)
-        (lambda (owner on-output on-exit)
-          (new owner on-output on-exit 0 #f #f)))))
-
   ;; The fields from native to watched? are shared with the process's
-  ;; threads and change only with its mutex held; attachments, buffer,
-  ;; input-ended?, exit-delivered? and query-on-exit? belong to the main
-  ;; thread.
+  ;; threads and change only with its mutex held; next, eof-sent?,
+  ;; exit-sent?, buffer, input-ended? and query-on-exit? belong to the
+  ;; main thread. A program processes:run runs has no receivers, since
+  ;; its output is handed back whole.
   (define-record-type process
     (sealed #t)
-    (fields id number command-line kind owner terminal full-log mutex room input-ready output errors
+    (fields id number command-line run? owner terminal on-output on-exit on-errors
+            mutex room input-ready output errors
             (mutable native) (mutable pid) (mutable pty) (mutable size) (mutable signals)
             (mutable status) (mutable readers) (mutable eof?) (mutable failure)
-            (mutable taken) (mutable followers)
             (mutable inputs) (mutable closing?) (mutable writer?) (mutable input-closed?) (mutable input-released?)
             (mutable stopped?) (mutable posted) (mutable watched?)
-            (mutable attachments) (mutable buffer) (mutable input-ended?) (mutable exit-delivered?)
+            (mutable next) (mutable eof-sent?) (mutable exit-sent?)
+            (mutable buffer) (mutable input-ended?)
             (mutable start-reported?) (mutable query-on-exit?)
-            (mutable on-errors) (mutable errors-next) (mutable errors-eof?) (mutable errors-eof-sent?))
+            (mutable errors-next) (mutable errors-eof?) (mutable errors-eof-sent?))
     (protocol
       (lambda (new)
-        (lambda (id number command-line kind owner terminal separate-stderr full-log)
-          (new id number command-line kind owner terminal full-log
+        (lambda (id number command-line run? owner terminal separate-stderr query-on-exit? on-output on-exit on-errors)
+          (new id number command-line run? owner terminal on-output on-exit on-errors
                (make-mutex) (make-condition) (make-condition) (make-byte-log)
                (and separate-stderr (make-byte-log))
                #f #f #f terminal '()
                #f 0 #f #f
-               0 0
                '() #f #f #f #f
                #f #f #f
-               '() #f #f #f
-               #f (eq? kind 'user)
-               #f 0 #f #f)))))
+               0 #f #f
+               #f #f
+               #f query-on-exit?
+               0 #f #f)))))
 
   (define busy (list 'busy))
 
@@ -292,8 +286,8 @@
   (define probe-interval (make-time 'time-duration 0 10))
 
   ;; A group whose leader has ended is probed here, not through the
-  ;; registry, since stop! forgets an ended user process whose group may
-  ;; still have members.
+  ;; registry, since a process is forgotten once its exit is delivered,
+  ;; while its group may still have members.
   (define (probe-leaderless-groups!)
     (sleep probe-interval)
     (for-each let-go-if-empty!
@@ -397,24 +391,20 @@
           (if home (string-append home (substring directory end n)) directory))
         directory))
 
-  (define (start! kind program arguments options owner on-output on-exit on-errors)
+  (define (start! program arguments options owner on-output on-exit on-errors)
     (let* ([id (next-id!)]
-           [p (make-process id count (cons program arguments) kind owner
-                (options-terminal options) (options-separate-stderr options)
-                (or (options-full-log options) 'drop))]
+           [p (make-process id count (cons program arguments) #f owner
+                (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
+                on-output on-exit on-errors)]
            [directory (options-directory options)]
            [environment (resolve-environment (options-environment options))])
-      (when owner
-        (process-attachments-set! p (list (make-attachment owner on-output on-exit)))
-        (process-on-errors-set! p on-errors)
-        (process-followers-set! p 1))
       (set! registry (cons p registry))
       (fork-thread (lambda () (run-child! p program arguments directory environment)))
       p))
 
   (define (start-run! program arguments input options owner resume)
     (let* ([id (next-id!)]
-           [p (make-process id count (cons program arguments) 'run owner #f #f 'drop)]
+           [p (make-process id count (cons program arguments) #t owner #f #f #f #f #f #f)]
            [directory (options-directory options)]
            [environment (resolve-environment (options-environment options))])
       (set! registry (cons p registry))
@@ -428,13 +418,9 @@
 
   (define (ended? p) (and (process-status p) (fx= (process-readers p) 0)))
 
-  (define (unfollowed-drop? p)
-    (and (eq? (process-kind p) 'user) (eq? (process-full-log p) 'drop) (fx= (process-followers p) 0)))
-
   ;; Called with the mutex held.
   (define (claim-delivery! p)
     (and (not (process-posted p))
-         (or (fx> (process-followers p) 0) (ended? p))
          (begin (process-posted-set! p 'waiting) #t)))
 
   ;; The plugin's module hands over its mask as it loads, so a cancel
@@ -565,9 +551,10 @@
 
   ;; Called with the mutex held.
   (define (room p)
-    (if (or (process-stopped? p) (unfollowed-drop? p))
-        read-size
-        (max 0 (min read-size (- limit (- (byte-log-end (process-output p)) (process-taken p)))))))
+    (let ([output (process-output p)])
+      (if (process-stopped? p)
+          read-size
+          (max 0 (min read-size (- limit (- (byte-log-end output) (byte-log-start output))))))))
 
   (define (read-stream! p port output?)
     (let ([buffer (make-bytevector read-size)])
@@ -594,10 +581,8 @@
   (define (add-output! p bytes)
     (when (with-mutex (process-mutex p)
             (and (not (process-stopped? p))
-                 (let ([output (process-output p)])
-                   (byte-log-append! output bytes)
-                   (when (unfollowed-drop? p)
-                     (byte-log-drop-before! output (- (byte-log-end output) limit)))
+                 (begin
+                   (byte-log-append! (process-output p) bytes)
                    (claim-delivery! p))))
       (post-delivery! p)))
 
@@ -757,9 +742,7 @@
                    (process-stopped?-set! p #t)
                    (condition-broadcast (process-room p))
                    (and (process-native p) #t))))
-      (hang-up! p))
-    (when (and (eq? (process-kind p) 'user) (process-status p) (null? (process-attachments p)))
-      (forget-process! p)))
+      (hang-up! p)))
 
   (define (foreground-group p)
     (let ([pty (process-pty p)])
@@ -774,36 +757,6 @@
       (and errors
            (with-process-mutex p (byte-log-bytes! errors (byte-log-start errors) (byte-log-end errors))))))
 
-  ;; Called with the mutex held, after the attachments changed or took
-  ;; output: a process nobody follows keeps the mark its last attachment
-  ;; reached, so one that pauses holds what it has not delivered.
-  (define (followers-changed! p attachments)
-    (process-followers-set! p (length attachments))
-    (unless (null? attachments)
-      (process-taken-set! p (apply min (map attachment-next attachments))))
-    (let* ([output (process-output p)] [end (byte-log-end output)])
-      (byte-log-drop-before! output
-        (cond
-          [(not (eq? (process-kind p) 'user)) (process-taken p)]
-          [(unfollowed-drop? p) (- end limit)]
-          [else (min (process-taken p) (- end limit))])))
-    (condition-broadcast (process-room p)))
-
-  (define (attach! p owner on-output on-exit)
-    (let* ([a (make-attachment owner on-output on-exit)]
-           [attachments (append (remp (lambda (b) (equal? (attachment-owner b) owner))
-                                  (process-attachments p))
-                                (list a))])
-      (with-process-mutex p
-        (attachment-next-set! a (byte-log-start (process-output p)))
-        (followers-changed! p attachments))
-      (process-attachments-set! p attachments)
-      (when (with-process-mutex p (claim-delivery! p))
-        (post-delivery! p))))
-
-  (define (call-back a procedure . arguments)
-    (call-as-owner (attachment-owner a) (lambda () (apply procedure arguments))))
-
   (define (deliver! p)
     (let ([state (with-process-mutex p
                    (process-posted-set! p #f)
@@ -812,43 +765,31 @@
                      (list failure (byte-log-end (process-output p)) (process-eof? p)
                            (and (ended? p) (process-status p)))))])
       (let-values ([(failure end eof? status) (apply values state)])
+        (define (call-back procedure . arguments)
+          (call-as-owner (process-owner p) (lambda () (apply procedure arguments))))
         (when failure (report failure))
         (deliver-errors! p)
-        (when (and status (not (integer? status)) (not (eq? (process-kind p) 'run))
-                   (not (process-stopped? p)) (not (process-start-reported? p)))
-          (process-start-reported?-set! p #t)
-          (if (process-owner p)
-              (call-as-owner (process-owner p) (lambda () (report status)))
-              (report status)))
-        (let ([attachments (process-attachments p)] [shared '()])
-          (define (attached? a) (memq a (process-attachments p)))
-          (define (bytes-from from)
-            (cond
-              [(assv from shared) => cdr]
-              [else
-               (let ([bytes (with-process-mutex p (byte-log-bytes! (process-output p) from end))])
-                 (set! shared (cons (cons from bytes) shared))
-                 bytes)]))
-          (for-each
-            (lambda (a)
-              (when (and (attached? a) (< (attachment-next a) end))
-                (let ([from (attachment-next a)])
-                  (attachment-next-set! a end)
-                  (unless (process-stopped? p)
-                    (call-back a (attachment-on-output a) (bytes-from from) end))))
-              (when (and eof? (attached? a) (not (attachment-eof-sent? a)))
-                (attachment-eof-sent?-set! a #t)
-                (unless (process-stopped? p)
-                  (call-back a (attachment-on-output a) (eof-object) end)))
-              (when (and status (attached? a) (not (attachment-exit-sent? a)))
-                (attachment-exit-sent?-set! a #t)
-                (process-exit-delivered?-set! p #t)
-                (call-back a (attachment-on-exit a) status)))
-            attachments)
-          (let ([attachments (process-attachments p)])
-            (with-process-mutex p (followers-changed! p attachments))))
-        (when (and status (or (not (eq? (process-kind p) 'user)) (process-exit-delivered? p)))
-          (forget-process! p)))))
+        (unless (process-run? p)
+          (when (and status (not (integer? status)) (not (process-stopped? p)) (not (process-start-reported? p)))
+            (process-start-reported?-set! p #t)
+            (call-back report status))
+          (when (< (process-next p) end)
+            (let ([from (process-next p)])
+              (process-next-set! p end)
+              (unless (process-stopped? p)
+                (call-back (process-on-output p)
+                  (with-process-mutex p (byte-log-bytes! (process-output p) from end)) end))))
+          (when (and eof? (not (process-eof-sent? p)))
+            (process-eof-sent?-set! p #t)
+            (unless (process-stopped? p)
+              (call-back (process-on-output p) (eof-object) end)))
+          (when (and status (not (process-exit-sent? p)))
+            (process-exit-sent?-set! p #t)
+            (call-back (process-on-exit p) status))
+          (with-process-mutex p
+            (byte-log-drop-before! (process-output p) (process-next p))
+            (condition-broadcast (process-room p))))
+        (when status (forget-process! p)))))
 
   (record-writer (record-type-descriptor options)
     (lambda (o port write) (display "#<processes:options>" port)))
@@ -866,13 +807,11 @@
   "How many bytes of output Tuna holds per process."
   running:set-log-limit!)
 
-(define-enumeration full-log (pause drop) %full-log-actions)
-
 (define-enumeration signal (hup int quit kill term cont stop tstp usr1 usr2) %signals)
 
 (module %internals
-  (check-main-thread check-process check-procedure input-bytes environment-changes? make-checked-options no-options
-   ignore-exit without-cancels start-own start-user run-program attach-to offset? first-line)
+  (check-main-thread check-process check-procedure input-bytes environment-changes? command-line-strings? make-checked-options no-options
+   ignore-exit without-cancels start-program run-program first-line)
 
   (define (check-main-thread who)
     (unless (running:on-main-thread?)
@@ -888,13 +827,14 @@
            (or (fx= i (string-length s))
                (and (not (char=? (string-ref s i) #\nul)) (loop (fx+ i 1)))))))
 
+  (define (command-line-strings? v)
+    (and (list? v) (pair? v) (for-all c-string? v)))
+
   (define (check-command who program arguments)
     (unless (c-string? program)
       (assertion-violation who "not a string free of NUL characters" program))
     (unless (and (list? arguments) (for-all c-string? arguments))
       (assertion-violation who "not a list of strings free of NUL characters" arguments)))
-
-  (define (offset? v) (and (integer? v) (exact? v) (>= v 0)))
 
   (define (check-procedure who v)
     (unless (procedure? v)
@@ -922,7 +862,7 @@
 
   (define (dimension? v) (and (fixnum? v) (fx<= 0 v 65535)))
 
-  (define (make-checked-options directory environment terminal separate-stderr full-log)
+  (define (make-checked-options directory environment terminal separate-stderr query-on-exit)
     (define who 'processes:options)
     (unless (or (not directory) (c-string? directory))
       (assertion-violation who "not a directory string or #f" directory))
@@ -932,13 +872,13 @@
       (assertion-violation who "not a pair of rows and columns from 0 to 65535, or #f" terminal))
     (unless (boolean? separate-stderr)
       (assertion-violation who "not a boolean" separate-stderr))
-    (unless (or (not full-log) (memq full-log (enum-set->list (enum-set-universe (%full-log-actions)))))
-      (assertion-violation who "not a processes:full-log action or #f" full-log))
+    (unless (boolean? query-on-exit)
+      (assertion-violation who "not a boolean" query-on-exit))
     (when (and terminal separate-stderr)
       (assertion-violation who "a terminal joins standard error to the output" terminal))
-    (running:make-options directory environment terminal separate-stderr full-log))
+    (running:make-options directory environment terminal separate-stderr query-on-exit))
 
-  (define no-options (running:make-options #f #f #f #f #f))
+  (define no-options (running:make-options #f #f #f #f #t))
 
   (define (ignore-exit status) (void))
 
@@ -962,7 +902,7 @@
                 (k (void))))
             (lambda () (apply procedure arguments)))))))
 
-  (define (start-own program arguments on-output on-exit options on-error-output)
+  (define (start-program program arguments on-output on-exit options on-error-output)
     (check-main-thread 'processes:start)
     (check-command 'processes:start program arguments)
     (check-procedure 'processes:start on-output)
@@ -974,16 +914,10 @@
         (assertion-violation 'processes:start "a terminal joins standard error to the output" options)))
     (without-cancels
       (lambda ()
-        (running:start! 'own program arguments
+        (running:start! program arguments
           (if on-error-output (running:options-with-separate-stderr options) options)
           (current-owner)
           (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))
-
-  (define (start-user program arguments options)
-    (check-main-thread 'processes:start-for-user)
-    (check-command 'processes:start-for-user program arguments)
-    (check-options 'processes:start-for-user options)
-    (without-cancels (lambda () (running:start! 'user program arguments options #f #f #f #f))))
 
   ;; A cancel, stop or raise that ends the task, such as the stop exit
   ;; sends, reaches the task where it paused, and stops the program on its
@@ -1012,23 +946,16 @@
         (cond
           [(fx= i (string-length text)) text]
           [(char=? (string-ref text i) #\newline) (substring text 0 i)]
-          [else (loop (fx+ i 1))]))))
-
-  (define (attach-to process on-output on-exit)
-    (check-main-thread 'processes:attach!)
-    (check-process 'processes:attach! process)
-    (unless (eq? (running:process-kind process) 'user)
-      (assertion-violation 'processes:attach! "not a user process" process))
-    (check-procedure 'processes:attach! on-output)
-    (check-procedure 'processes:attach! on-exit)
-    (without-cancels
-      (lambda () (running:attach! process (current-owner) (reporting on-output) (reporting on-exit))))))
+          [else (loop (fx+ i 1))])))))
 
 (import %internals)
 
 (define-syntax options
   (lambda (x)
-    (define names '(directory environment terminal separate-stderr full-log))
+    (define defaults
+      (list (cons 'directory #'#f) (cons 'environment #'#f) (cons 'terminal #'#f) (cons 'separate-stderr #'#f)
+            (cons 'query-on-exit #'#t)))
+    (define names (map car defaults))
     (define (check-names given)
       (let loop ([given given] [seen '()])
         (unless (null? given)
@@ -1046,13 +973,15 @@
          (with-syntax ([(temporary ...) (generate-temporaries #'(name ...))])
            (with-syntax ([(argument ...)
                           (let ([given (map cons (syntax->datum #'(name ...)) #'(temporary ...))])
-                            (map (lambda (name) (cond [(assq name given) => cdr] [else #'#f])) names))])
+                            (map (lambda (name) (cdr (or (assq name given) (assq name defaults)))) names))])
              #'(let* ([temporary value] ...) (make-checked-options argument ...)))))]
       [_ (syntax-violation 'processes:options "expected (processes:options [name value] ...)" x)])))
 
 (define (options? v) (running:options? v))
 
 (define (environment? v) (environment-changes? v))
+
+(define (command-line? v) (command-line-strings? v))
 
 (define (options-directory options)
   (unless (running:options? options)
@@ -1074,25 +1003,20 @@
     (assertion-violation 'processes:options-separate-stderr "not processes:options" options))
   (running:options-separate-stderr options))
 
-(define (options-full-log options)
+(define (options-query-on-exit options)
   (unless (running:options? options)
-    (assertion-violation 'processes:options-full-log "not processes:options" options))
-  (running:options-full-log options))
+    (assertion-violation 'processes:options-query-on-exit "not processes:options" options))
+  (running:options-query-on-exit options))
 
 (define start
   (case-lambda
-    [(program arguments on-output) (start-own program arguments on-output ignore-exit no-options #f)]
+    [(program arguments on-output) (start-program program arguments on-output ignore-exit no-options #f)]
     [(program arguments on-output on-exit)
-     (start-own program arguments on-output on-exit no-options #f)]
+     (start-program program arguments on-output on-exit no-options #f)]
     [(program arguments on-output on-exit options)
-     (start-own program arguments on-output on-exit options #f)]
+     (start-program program arguments on-output on-exit options #f)]
     [(program arguments on-output on-exit options on-error-output)
-     (start-own program arguments on-output on-exit options on-error-output)]))
-
-(define start-for-user
-  (case-lambda
-    [(program arguments) (start-user program arguments no-options)]
-    [(program arguments options) (start-user program arguments options)]))
+     (start-program program arguments on-output on-exit options on-error-output)]))
 
 (define run
   (case-lambda
@@ -1100,23 +1024,16 @@
     [(program arguments input) (run-program program arguments input no-options)]
     [(program arguments input options) (run-program program arguments input options)]))
 
-(define attach!
-  (case-lambda
-    [(process on-output) (attach-to process on-output ignore-exit)]
-    [(process on-output on-exit) (attach-to process on-output on-exit)]))
-
 ;; Lines are decoded only once whole, since a chunk can end inside a
 ;; character.
 (define line-receiver
   (case-lambda
-    [(from on-line) (line-receiver from on-line 10)]
-    [(from on-line separator)
-     (unless (offset? from)
-       (assertion-violation 'processes:line-receiver "not an output offset" from))
+    [(on-line) (line-receiver on-line 10)]
+    [(on-line separator)
      (check-procedure 'processes:line-receiver on-line)
      (unless (and (fixnum? separator) (fx<= 0 separator 255))
        (assertion-violation 'processes:line-receiver "not a byte" separator))
-     (let ([held '()] [skipping? #f] [last-end from] [trim? (fx= separator 10)])
+     (let ([held '()] [skipping? #f] [last-end 0] [trim? (fx= separator 10)])
        (define (line-text parts)
          (let* ([bytes (cond
                          [(null? (cdr parts)) (car parts)]
@@ -1170,11 +1087,9 @@
                      (loop (fx+ j 1))]
                     [else (scan (fx+ j 1))]))))])))]))
 
-(define (text-receiver from on-text)
-  (unless (offset? from)
-    (assertion-violation 'processes:text-receiver "not an output offset" from))
+(define (text-receiver on-text)
   (check-procedure 'processes:text-receiver on-text)
-  (let ([held #vu8()] [last-end from])
+  (let ([held #vu8()] [last-end 0])
     (define (continuation? b) (fx= (fxand b #xC0) #x80))
     (define (sequence-length lead)
       (cond [(fx>= lead #xF0) 4] [(fx>= lead #xE0) 3] [(fx>= lead #xC0) 2] [else 1]))
@@ -1294,10 +1209,6 @@
 (define (command-line process)
   (check-process 'processes:command-line process)
   (running:process-command-line process))
-
-(define (owner process)
-  (check-process 'processes:owner process)
-  (running:process-owner process))
 
 (define (status process)
   (check-process 'processes:status process)
