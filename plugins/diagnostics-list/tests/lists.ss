@@ -44,6 +44,9 @@
   (check-equal? diagnostics-list:mode (modes:major-mode (views:buffer lv)))
   (check (modes:derived? diagnostics-list:mode modes:special)))
 
+(test "files:directory of a buffer's list is that buffer's folder"
+  (check-equal? (string-append diagnostics-list-test/lists:root "/") (files:directory (views:buffer lv))))
+
 (test "the severity is drawn in error, warning or success"
   (check-equal? '("error" "warning" "success")
                 (map (lambda (i)

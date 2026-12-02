@@ -108,6 +108,9 @@
   (filter (lambda (b) (and (%git-buffer? b) (string=? (%root (%repository-of b)) (%root repository))))
           (buffers:all)))
 
+(define (%git-buffer-directory b)
+  (and (%git-buffer? b) (%root (%repository-of b))))
+
 (define (repository-buffers repository)
   (unless (git:repository? repository)
     (assertion-violation 'git-mode:repository-buffers "not a repository" repository))
@@ -1396,6 +1399,7 @@
 (tables:set! status-line:segments running (status-line:left 60))
 (hooks:add! git:command-updated %command-updated)
 (hooks:add! git:command-ended %command-ended)
+(hooks:add! files:directory-finders %git-buffer-directory)
 
 (keys:bind! keymap "C-c C-r" next-reference)
 (keys:bind! reference-repeat-keymap "n" next-reference)

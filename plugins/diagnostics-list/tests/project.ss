@@ -62,6 +62,9 @@
   (check-equal? (list (views:buffer pv)) made)
   (check-equal? '("notes.txt" "wrong") (map test-user:element-text (diagnostics-list-test/lists:links pv 1))))
 
+(test "files:directory of a project's list is the project's root, as Flymake's project list"
+  (check-equal? list-name (files:directory (views:buffer pv))))
+
 (test "RET on a row of a file no buffer visits visits it and goes there, highlighting the diagnostic"
   (layout:select! pv)
   (test-user:press! "M-> RET")

@@ -58,6 +58,14 @@
 
 (define (%blob? b) (and (buffers:with-buffer b (revision)) #t))
 
+;; A version's file may sit in a folder the working tree no longer has,
+;; where nothing could start.
+(define (%blob-directory b)
+  (and (buffers:live? b) (%blob? b)
+       (buffers:with-buffer b
+         (let* ([root (%root (git-mode:repository))] [folder (path-parent (string-append root (path)))])
+           (if (file-directory? folder) folder root)))))
+
 (define (%file-of b)
   (cond
     [(not b) (values #f #f)]
@@ -552,4 +560,5 @@
 (hooks:add! diff-gutter:base-finders %base)
 (hooks:add! git:command-ended %refresh-marks)
 (hooks:add! git-mode:visitors %show-side)
+(hooks:add! files:directory-finders %blob-directory)
 (hooks:add! buffers:read-only-changed %blob-read-only-changed)

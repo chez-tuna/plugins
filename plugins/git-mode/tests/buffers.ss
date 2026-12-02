@@ -20,6 +20,13 @@
     (check-equal? (list one git-mode:mode git-mode:refresh #f)
                   (buffers:with-buffer b (list (git-mode:repository) (modes:major-mode b) (buffers:revert-function) (files:offer-save?))))))
 
+(test "files:directory of a Git buffer is its repository's root, as Magit's default-directory, whatever buffer was current when it was made"
+  (let ([made-from-file (buffers:with-buffer (files:visit (git-status-test:path "elsewhere/notes.txt"))
+                          (git-mode:buffer one "from a file" git-mode:commands-mode (lambda (b) (void))))])
+    (check-equal? (list (git-status-test:path "one/") (git-status-test:path "elsewhere/one/") (git-status-test:path "one/"))
+                  (map files:directory (list (buffers:find "*test: one*") (buffers:find "*test: one<2>*") made-from-file)))
+    (buffers:kill! made-from-file)))
+
 (test "a refresh calls the buffer's rebuild procedure and leaves the whole buffer read-only"
   (let ([b (buffers:find "*test: one*")])
     (set! rebuilt '())

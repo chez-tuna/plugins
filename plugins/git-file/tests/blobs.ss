@@ -130,3 +130,17 @@
   (git-file-test:press! "p")
   (git-file-test:menu! "d")
   (check-equal? "*git-revision: repo*" (substring (git-file-test:shown) 0 20)))
+
+(test "files:directory of a blob is its file's folder in the working tree, or the repository's root while that folder is gone, as Magit's blob buffers"
+  (git-test/repositories:write-file! "repo/pkg/mod.py" "x = 1\n")
+  (git-test/repositories:git! "repo" "add" "pkg/mod.py")
+  (git-test/repositories:git! "repo" "commit" "-qm" "Add pkg" "--" "pkg/mod.py")
+  (layout:switch-to-buffer lib)
+  (git-status-test:take-asked!)
+  (git-status-test:answer! "HEAD" "pkg/mod.py")
+  (git-file-test:menu! "v")
+  (let ([b (views:buffer (git-file-test:view))])
+    (check-equal? (list "mod.py.~" (git-status-test:path "repo/pkg/")) (list (substring (buffers:name b) 0 8) (files:directory b)))
+    (git-test/repositories:git! "repo" "rm" "-q" "pkg/mod.py")
+    (check-equal? (list #f (git-status-test:path "repo/")) (list (file-exists? (git-status-test:path "repo/pkg")) (files:directory b))))
+  (layout:switch-to-buffer lib))

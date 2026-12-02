@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (keys) (buffers) (views) (layout) (layout-split) (search) (occur) (isearch-test) (occur-test))
+(import (tuna) (test) (test-user) (keys) (buffers) (views) (layout) (layout-split) (files) (search) (occur) (isearch-test) (occur-test))
 
 (define wins occur-test:wins)
 
@@ -39,3 +39,15 @@
   (occur-test:in-occur!)
   (test-user:press! "q")
   (check-equal? (list '(("src" 1 #t)) #t) (list (wins) (buffers:live? (occur-test:occur-buffer)))))
+
+(define (home-path name) (string-append (getenv "HOME") "/" name))
+
+(test "files:directory of *Occur* is the folder of the buffer it lists, taken when it lists and kept after that buffer is killed, as Emacs's occur sets default-directory"
+  (mkdir (home-path "notes"))
+  (call-with-output-file (home-path "notes/n.txt") (lambda (p) (put-string p "one foo\n")))
+  (let ([n (files:visit (home-path "notes/n.txt"))])
+    (layout:switch-to-buffer n)
+    (occur-test:occur! (occur-test:rx "foo") 0 #f)
+    (check-equal? (home-path "notes/") (files:directory (occur-test:occur-buffer)))
+    (buffers:kill! n)
+    (check-equal? (home-path "notes/") (files:directory (occur-test:occur-buffer)))))

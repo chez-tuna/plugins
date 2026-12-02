@@ -1,5 +1,5 @@
 #!tuna
-(import (search) (isearch) (buffers) (document) (jobs) (views) (layout) (keys) (commands) (modes) (minibuffer)
+(import (search) (isearch) (files) (buffers) (document) (jobs) (views) (layout) (keys) (commands) (modes) (minibuffer)
         (next-error) (ask) (faces) (web) (haml) (hooks) (options) (tables) (saved))
 
 (options:define-option context-lines 0 fixnum?
@@ -36,14 +36,20 @@
   (sealed #t)
   (fields line matches number))
 
+;; Asking the source each time could loop: after renames, two listings
+;; can each be the other's source.
 (define-record-type %listing
   (sealed #t)
-  (fields source query context template region origin
+  (fields source query context template region origin folder
           (mutable entries) (mutable building?) (mutable job) (mutable scan) (mutable visited)))
 
 (define %listings (make-weak-eq-hashtable))
 
 (define (%listing-of b) (eq-hashtable-ref %listings b #f))
+
+(define (%listing-directory b)
+  (let ([l (%listing-of b)])
+    (and l (%listing-folder l))))
 
 (define (%has-newline? piece)
   (let* ([doc (buffers:piece-document piece)] [n (document:length doc)])
@@ -349,7 +355,7 @@
          [mark (views:mark view)] [point (views:point view)]
          [region (and mark (not (= mark point))
                       (cons (buffers:anchor source (min mark point)) (buffers:anchor-after source (max mark point))))]
-         [l (make-%listing source query context template region (buffers:anchor source point) '#() #f #f #f #f)])
+         [l (make-%listing source query context template region (buffers:anchor source point) (files:directory source) '#() #f #f #f #f)])
     (eq-hashtable-set! %listings b l)
     (unless (eq? (modes:major-mode b) mode) (modes:set-major-mode mode b))
     (%list! b)
@@ -560,6 +566,7 @@
 (hooks:add! listed next-error:select-buffer)
 (hooks:add! edit-mode-hook %as-occur-mode -100)
 (hooks:add! buffers:after-edit %mirror!)
+(hooks:add! files:directory-finders %listing-directory)
 (keys:bind! keys:global "M-s o" occur)
 (keys:bind! isearch:keymap "M-s o" isearch-occur)
 (keys:bind! keymap "RET" goto-occurrence)

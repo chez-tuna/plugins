@@ -1,5 +1,5 @@
 #!tuna
-(import (outline) (ui) (jump-history) (pulse) (buffers) (document) (views) (layout) (modes) (commands) (keys) (hooks)
+(import (outline) (ui) (jump-history) (pulse) (files) (buffers) (document) (views) (layout) (modes) (commands) (keys) (hooks)
         (options) (tables) (haml))
 
 (tables:define-table keymap "Keys in outline lists.")
@@ -90,6 +90,10 @@
                 (let ([section (and (cdr vs) (ui:find-section lb (cdr vs)))])
                   (when section (views:set-point! (car vs) (ui:section-heading-start section)))))
               selected)))
+
+(define (%list-directory lb)
+  (let ([l (eq-hashtable-ref %lists lb #f)])
+    (and l (files:directory (%list-listed l)))))
 
 (define (%list-buffer b)
   (or (exists (lambda (lb) (and (buffers:live? lb) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b) lb))
@@ -210,3 +214,4 @@
 (keys:bind! name-keymap "<drag-mouse-1>" keys:ignore)
 (hooks:add! outline:updated %updated)
 (hooks:add! commands:after-command %after-command)
+(hooks:add! files:directory-finders %list-directory)

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (tables) (keys) (modes) (buffers) (document) (views) (layout)
-        (layout-split) (editing) (jump-history) (ui) (outline) (outline-list) (outline-test toy))
+        (layout-split) (editing) (files) (jump-history) (ui) (outline) (outline-list) (outline-test toy))
 
 (options:set! outline:idle-delay 0.05)
 
@@ -184,3 +184,14 @@
   (check-equal? '("This buffer has no outline")
                 (map (lambda (c) (and (message-condition? c) (condition-message c)))
                      (test-runner:reports-during (lambda () (test-user:press! "C-c o s"))))))
+
+(test "files:directory of an outline list is the folder of the buffer it lists"
+  (let ([folder (string-append (getenv "HOME") "/notes/")])
+    (mkdir folder)
+    (call-with-output-file (string-append folder "plan.toy") (lambda (p) (put-string p cart-text)))
+    (let ([plan (files:visit (string-append folder "plan.toy"))])
+      (modes:set-major-mode outline-test/toy:mode plan)
+      (layout:switch-to-buffer plan)
+      (test-user:press! "C-c o s")
+      (test-runner:wait-until (lambda () (buffers:find "*Outline plan.toy*")))
+      (check-equal? folder (files:directory (buffers:find "*Outline plan.toy*"))))))

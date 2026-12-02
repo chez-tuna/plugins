@@ -51,6 +51,11 @@
             '())
         (list (%link (diagnostics:diagnostic-message d)))))))
 
+(define (%list-directory b)
+  (let ([l (eq-hashtable-ref %lists b #f)])
+    (and l (let ([target (%list-target l)])
+             (if (string? target) target (files:directory target))))))
+
 (define (%diagnostics-of target)
   (if (string? target) (diagnostics:under target) (diagnostics:in target)))
 
@@ -246,6 +251,7 @@
 
 (hooks:add! mode-hook %set-local-options)
 (hooks:add! diagnostics:changed %follow-change)
+(hooks:add! files:directory-finders %list-directory)
 (keys:bind! keymap "RET" go-to-diagnostic)
 (keys:bind! keymap "SPC" show-diagnostic)
 (keys:bind! keymap "C-o" show-diagnostic)
