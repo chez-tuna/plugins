@@ -4,12 +4,15 @@
 (test-runner:wait-until (lambda () (web:url)))
 
 (define added '())
+(define connected '())
 (define removed '())
 
 (define (note-added client) (set! added (append added (list client))))
+(define (note-connected client) (set! connected (append connected (list client))))
 (define (note-removed client) (set! removed (append removed (list client))))
 
 (hooks:add! web:client-added note-added)
+(hooks:add! web:client-connected note-connected)
 (hooks:add! web:client-removed note-removed)
 
 (define (removed!) (let ([r removed]) (set! removed '()) r))
@@ -55,6 +58,10 @@
   (web-test/http:connect! a)
   (check-equal? (list (client-of a) (client-of c)) (web:clients)))
 
+(test "client-connected runs each time a client's stream opens, and not when its page is served"
+  (test-runner:wait-until (lambda () (= 3 (length connected))))
+  (check-equal? (map client-of (list c a a)) connected))
+
 (test "an idle stream gets a comment every 15 seconds, even while another client's stream is busy"
   (let ([seen (web-test/http:heartbeats c)])
     (let loop ([n 0])
@@ -77,7 +84,9 @@
 (test "a removed client's open stream makes its page reload, and so does a stream of a client Tuna does not know"
   (check-equal? '((script "location.reload()") closed) (web-test/http:take c 2))
   (let ([first (web-test/http:connect-and-next! c)])
-    (check-equal? '((script "location.reload()") closed) (list first (web-test/http:next c)))))
+    (check-equal? '((script "location.reload()") closed) (list first (web-test/http:next c))))
+  (test-runner:wait-for-batch)
+  (check-equal? (map client-of (list c a a)) connected))
 
 (test "a client whose stream closes is to be removed an hour later, unless its stream opens again first"
   (web-test/http:close! a)

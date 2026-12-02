@@ -1,5 +1,5 @@
 #!tuna
-(import (web) (keys) (processes) (test-user) (test-runner) (json) (cdp) (cdp page))
+(import (web) (keys) (processes) (hooks) (timers) (test-user) (test-runner) (json) (cdp) (cdp page))
 
 (define %browser #f)
 
@@ -47,13 +47,36 @@
                           (let ([page (open-page browser url options)])
                             (cdp-call (page-session page) "Network.enable")
                             page)))]
-            [added (remp (lambda (c) (memq c before)) (web:clients))])
+            [added (%connected-since before (browser-timeout browser))])
        (unless (fx= (length added) 1)
          (call (lambda () (page-close! page)))
          (errorf 'test-browser:open "~a clients came with the page, not one" (length added)))
        (hashtable-set! %clients page (car added))
        (wait-for-applied page)
        page)]))
+
+(define %connect-waiters '())
+
+(define (%client-connected c)
+  (for-each (lambda (waiter) (waiter c)) %connect-waiters))
+
+;; A page opens its stream once it has loaded, when open-page may have
+;; returned already, and its client is connected only from then.
+(define (%connected-since before timeout)
+  (define (added) (remp (lambda (c) (memq c before)) (web:clients)))
+  (when (null? (added))
+    (suspend
+      (lambda (resume)
+        (letrec* ([stop-waiting! (lambda ()
+                                   (set! %connect-waiters (remq waiter %connect-waiters))
+                                   (resume void))]
+                  [timer (timers:run-after (+ (time-second timeout) (/ (time-nanosecond timeout) 1e9)) stop-waiting!)]
+                  [waiter (lambda (c)
+                            (unless (memq c before)
+                              (timers:cancel! timer)
+                              (stop-waiting!)))])
+          (set! %connect-waiters (cons waiter %connect-waiters))))))
+  (added))
 
 (define (%client-of who page)
   (or (hashtable-ref %clients page #f)
@@ -340,6 +363,8 @@
   (%client-of 'test-browser:close! page)
   (hashtable-delete! %clients page)
   (call (lambda () (page-close! page))))
+
+(hooks:add! web:client-connected %client-connected)
 
 (on-exit
   (lambda ()

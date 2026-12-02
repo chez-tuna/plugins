@@ -655,11 +655,15 @@
     (unless (or (client-removed? c) (with-lock (client-stream c)) (client-removal-timer c))
       (client-removal-timer-set! c (timers:run-after removal-seconds (lambda () (expire! c))))))
 
+  ;; Posted, so the stream may have closed or the client gone by the time
+  ;; this runs, and no plugin may hear of a client after client-removed.
   (define (stream-opened! c)
     (let ([timer (client-removal-timer c)])
       (when timer
         (client-removal-timer-set! c #f)
-        (timers:cancel! timer))))
+        (timers:cancel! timer)))
+    (when (with-lock (and (not (client-removed? c)) (client-stream c) #t))
+      (client-connected c)))
 
   (define (expire! c)
     (client-removal-timer-set! c #f)
@@ -1207,6 +1211,7 @@
                  (set! code-clients (cons c code-clients))
                  c))])
       (client-added c)
+      (client-connected c)
       c))
 
   (define (close-code-client! c)
@@ -1243,6 +1248,8 @@
   (lambda (v) (restart-server!)))
 
 (hooks:define-hook client-added "Called with a client when its page is served or it is opened.")
+
+(hooks:define-hook client-connected "Called with a client each time its page's stream opens, or when it is opened.")
 
 (hooks:define-hook client-removed "Called with a client that has been removed.")
 

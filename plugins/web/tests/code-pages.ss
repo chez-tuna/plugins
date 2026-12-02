@@ -28,14 +28,19 @@
 
 (define (reported-messages thunk) (map condition-message (test-runner:reports-during (lambda () (thunk) (test-runner:wait-for-batch)))))
 
-(test "a code page's client is listed by web:clients, after the clients before it, and client-added runs as it opens"
-  (let* ([added '()] [entry (lambda (c) (set! added (cons c added)))])
-    (hooks:add! web:client-added entry)
+(test "a code page's client is listed by web:clients, after the clients before it, and client-added and client-connected run as it opens"
+  (let* ([added '()] [connected '()]
+         [note-added (lambda (c) (set! added (cons c added)))]
+         [note-connected (lambda (c) (set! connected (cons c connected)))])
+    (hooks:add! web:client-added note-added)
+    (hooks:add! web:client-connected note-connected)
     (let* ([a (open-noting 'a)] [b (open-noting 'b)])
-      (hooks:remove! web:client-added entry)
+      (hooks:remove! web:client-added note-added)
+      (hooks:remove! web:client-connected note-connected)
       (check (web:client? a))
       (check-equal? (list a b) (web:clients))
       (check-equal? (list b a) added)
+      (check-equal? (list b a) connected)
       (web:close-client! a)
       (web:close-client! b))))
 
