@@ -85,6 +85,46 @@
 
 (define-category identifier-category "Names in a program that no plugin describes, valued by their text.")
 
+(define %age-units
+  (list (cons "Y" 31556952) (cons "M" 2629746) (cons "w" 604800) (cons "d" 86400) (cons "h" 3600)
+        (cons "m" 60) (cons "s" 1)))
+
+;; As Emacs's seconds-to-string with two abbreviated units, as
+;; Marginalia writes an age.
+(define (%age seconds)
+  (if (< seconds 1/2)
+      "0s ago"
+      (let loop ([units %age-units])
+        (let ([unit (car units)] [smaller (cdr units)])
+          (if (and (pair? smaller) (< seconds (cdr unit)))
+              (loop smaller)
+              (let* ([whole (exact (floor (/ seconds (cdr unit))))]
+                     [rest (and (pair? smaller)
+                                (exact (round (/ (- seconds (* whole (cdr unit))) (cdar smaller)))))])
+                (cond
+                  [(not rest) (format "~a~a ago" (exact (round seconds)) (car unit))]
+                  [(> rest 0) (format "~a~a ~a~a ago" whole (car unit) rest (caar smaller))]
+                  [else (format "~a~a ago" whole (car unit))])))))))
+
+(define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
+
+(define (%two-digits n) (if (< n 10) (format "0~a" n) (number->string n)))
+
+;; Marginalia's marginalia-max-relative-age.
+(define %relative-age (* 14 86400))
+
+(define (age-text t)
+  (unless (and (time? t) (eq? (time-type t) 'time-utc))
+    (assertion-violation 'completion:age-text "not a time-utc time" t))
+  (let ([now (time-second (current-time 'time-utc))] [seconds (time-second t)])
+    (if (< (- now seconds) %relative-age)
+        (%age (max 0 (- now seconds)))
+        (let ([d (time-utc->date t)] [year (date-year (time-utc->date (make-time 'time-utc 0 now)))])
+          (if (> year (date-year d))
+              (format "~a ~a ~a" (date-year d) (vector-ref %month-names (fx- (date-month d) 1)) (%two-digits (date-day d)))
+              (format "~a ~a ~a:~a" (vector-ref %month-names (fx- (date-month d) 1)) (%two-digits (date-day d))
+                      (%two-digits (date-hour d)) (%two-digits (date-minute d))))))))
+
 (define-category url-category "Web addresses, valued by their text.")
 
 (define-category region-category "The active region, valued by its text.")

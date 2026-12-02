@@ -160,14 +160,6 @@
          [arguments (ask:line (string-append "Arguments for /" name " (empty for none): "))])
     (pi:send! chat (if (string=? arguments "") (string-append "/" name) (string-append "/" name " " arguments)))))
 
-(define (%age t)
-  (let ([seconds (max 0 (time-second (time-difference (current-time 'time-utc) t)))])
-    (cond
-      [(< seconds 60) "just now"]
-      [(< seconds 3600) (string-append (number->string (quotient seconds 60)) " min ago")]
-      [(< seconds 86400) (string-append (number->string (quotient seconds 3600)) " h ago")]
-      [else (string-append (number->string (quotient seconds 86400)) " d ago")])))
-
 (define (%count n one many)
   (string-append (number->string n) " " (if (= n 1) one many)))
 
@@ -179,7 +171,7 @@
 
 (define (annotate-session session)
   (lambda (s details)
-    (list (cons faces:shadow (%age (pi:session-modified s)))
+    (list (cons faces:shadow (completion:age-text (pi:session-modified s)))
           (cons faces:shadow (%count (pi:session-message-count s) "message" "messages")))))
 
 (define (annotate-model session)

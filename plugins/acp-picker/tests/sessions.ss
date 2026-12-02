@@ -1,0 +1,140 @@
+(import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (files) (chat) (acp) (acp-chat)
+        (acp-picker) (acp-test) (acp-test fake) (chat-test) (acp-chat-test) (acp-picker-test picking) (completion-test picking))
+
+(define home (getenv "HOME"))
+
+(define folder (string-append home "/"))
+
+(call-with-output-file (string-append home "/notes.txt") (lambda (p) (put-string p "one\n")))
+
+(define file-buffer (files:visit (string-append home "/notes.txt")))
+
+(define (ends-with? s end)
+  (and (>= (string-length s) (string-length end)) (string=? end (substring s (- (string-length s) (string-length end)) (string-length s)))))
+
+(define (meta-file id) (string-append (acp-test/fake:folder) "/sessions/" id ".meta"))
+
+(define (aged! s when)
+  (system (string-append "touch -d '" when "' " (meta-file (acp:session-id s)))))
+
+(define (kept! title when . options)
+  (let ([s (acp-test:started folder)])
+    (acp-test:turn! s (string-append "(title \"" title "\") (say \"kept\" \"Kept " title "\")"))
+    (for-each (lambda (pair)
+                (acp:set-config-option! s (find (lambda (o) (equal? (acp:config-option-id o) (car pair))) (acp:session-config-options s))
+                  (cdr pair)))
+              options)
+    (let ([id (acp:session-id s)])
+      (acp:close! s)
+      (aged! s when)
+      id)))
+
+(define parser (kept! "Parser" "3 hours ago" '("model" . "haiku")))
+
+(define build (kept! "Build" "2 days ago"))
+
+(define s (acp-chat-test:shown folder))
+
+(define (loads s) (acp-chat-test:requests s "session/load"))
+
+(define (param request key) (cdr (assoc key (cdr (assoc "params" request)))))
+
+(test "C-c C-r reads the folder's saved sessions, newest first, each by title, else id, with its age as every picker writes one, and the chat goes on in the one read, loaded with the options set in it"
+  (test-user:press! "C-c C-r")
+  (let ([rows (acp-picker-test/picking:rows)])
+    (check-equal? (list (acp:session-id s) (list "Parser" (cons 'shadow "3h ago")) (list "Build" (cons 'shadow "2d ago")))
+                  (cons (car (car rows)) (cdr rows)))
+    (check (ends-with? (cdr (cadr (car rows))) "s ago")))
+  (test-user:type! "Pars")
+  (acp-picker-test/picking:settled)
+  (let ([b (chat:buffer s)])
+    (test-user:press! "RET")
+    (test-runner:wait-until (lambda () (not (eq? s (chat-test:current)))))
+    (let ([resumed (chat-test:current)])
+      (acp-test:idle resumed)
+      (check-equal? parser (acp:session-id resumed))
+      (check (eq? b (chat:buffer resumed)))
+      (check (eq? b (views:buffer (chat-test:view))))
+      (check-equal? #f (memq s (acp:sessions)))
+      (check-equal? '((user "(title \"Parser\") (say \"kept\" \"Kept Parser\")") (reply "Kept Parser")) (acp-test:transcript resumed))
+      (check-equal? '#((("configId" . "model") ("value" . "haiku"))) (param (car (last-pair (loads resumed))) "configOptions"))
+      (check-equal? "haiku" (acp:config-option-value (acp:session-model resumed)))
+      (set! s resumed))))
+
+(test "while the agent works, resuming asks first, and n leaves the chat on its session"
+  (acp:send! s "(gate \"resumed\")")
+  (test-runner:wait-until (lambda () (acp:session-working? s)))
+  (test-user:press! "C-c C-r")
+  (acp-picker-test/picking:settled)
+  (test-user:type! "Build")
+  (acp-picker-test/picking:settled)
+  (test-user:press! "RET")
+  (check-equal? "Fake is working; stop it and resume another session? (y or n) " (acp-chat-test:minibuffer-text))
+  (test-user:press! "n")
+  (check (eq? s (chat-test:current)))
+  (check (memq s (acp:sessions)))
+  (acp-test/fake:open-gate! "resumed")
+  (acp-test:idle s))
+
+(test "resuming a session a live chat is on shows that chat, loading nothing"
+  (let ([other (acp-test:started folder)])
+    (chat:show! other)
+    (chat:show! s)
+    (let ([loads-before (length (loads s))])
+      (test-user:press! "C-c C-r")
+      (acp-picker-test/picking:settled)
+      (test-user:type! (acp:session-id other))
+      (acp-picker-test/picking:settled)
+      (test-user:press! "RET")
+      (test-runner:wait-until (lambda () (eq? other (chat-test:current))))
+      (check-equal? loads-before (length (loads s)))
+      (check (memq s (acp:sessions)))
+      (layout:switch-to-buffer file-buffer)
+      (test-user:press! "C-c a R")
+      (acp-picker-test/picking:settled)
+      (test-user:type! (acp:session-id other))
+      (acp-picker-test/picking:settled)
+      (test-user:press! "RET")
+      (test-runner:wait-until (lambda () (eq? other (chat-test:current))))
+      (check-equal? loads-before (length (loads s))))
+    (acp:close! other)))
+
+(test "outside a chat, acp-picker:resume reads the buffer's folder's sessions and shows a new chat on the one read"
+  (layout:switch-to-buffer file-buffer)
+  (let ([before (length (acp:sessions))])
+    (test-user:press! "C-c a R")
+    (acp-picker-test/picking:settled)
+    (test-user:type! "Build")
+    (acp-picker-test/picking:settled)
+    (test-user:press! "RET")
+    (test-runner:wait-until (lambda () (= (+ before 1) (length (acp:sessions)))))
+    (let ([resumed (chat-test:current)])
+      (check-equal? build (acp:session-id resumed))
+      (acp-test:idle resumed)
+      (check-equal? '((user "(title \"Build\") (say \"kept\" \"Kept Build\")") (reply "Kept Build")) (acp-test:transcript resumed))
+      (acp:close! resumed))))
+
+(test "a folder with no saved session raises"
+  (let ([empty (string-append home "/empty")])
+    (mkdir empty)
+    (call-with-output-file (string-append empty "/n.txt") (lambda (p) (put-string p "n\n")))
+    (layout:switch-to-buffer (files:visit (string-append empty "/n.txt")))
+    (check-equal? (list (string-append "no saved session in " empty "/"))
+      (map chat-test:message-of (test-runner:reports-during (lambda () (test-user:press! "C-c a R")) 1)))))
+
+(test "with no session of the agent open, the agent started for the list stops once C-g quits the read, holding no session"
+  (acp-chat-test:define-agent! 'lister "Lister")
+  (options:set! acp-chat:agent 'lister)
+  (layout:switch-to-buffer file-buffer)
+  (let ([before (acp-test/fake:started)])
+    (test-user:press! "C-c a R")
+    (acp-picker-test/picking:settled)
+    (let ([started (remp (lambda (pid) (memv pid before)) (acp-test/fake:started))])
+      (check-equal? 1 (length started))
+      (check-equal? '() (completion-test/picking:quit!))
+      (check (acp-test/fake:ended-within? started 3))
+      (check-equal? '() (filter (lambda (session) (eq? 'lister (acp:session-agent session))) (acp:sessions)))))
+  (options:set! acp-chat:agent 'fake))
+
+(test "acp-picker:resume checks what code passes it"
+  (check-equal? "not a saved session" (chat-test:raised (lambda () (acp-picker:resume "id")))))

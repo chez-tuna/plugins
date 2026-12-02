@@ -265,9 +265,7 @@
 
 (define (%model-text s)
   (let ([o (acp:session-model s)])
-    (and o
-         (let ([choice (find (lambda (c) (equal? (acp:config-choice-value c) (acp:config-option-value o))) (acp:config-option-choices o))])
-           (if choice (acp:config-choice-name choice) (acp:config-option-value o))))))
+    (and o (acp:config-option-value-name o))))
 
 (define (%status s)
   (let ([usage (acp:session-usage s)] [mode (acp:session-mode s)])

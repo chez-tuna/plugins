@@ -254,6 +254,16 @@
 
 (saved:define-saved %saved-sessions '() (lambda (v) (and (list? v) (for-all vector? v))))
 
+;; Kept apart from the open sessions, since a session loaded again after
+;; it closed must start with the options set in it.
+(saved:define-saved %chosen-options '()
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (e)
+                    (and (vector? e) (fx= (vector-length e) 3) (symbol? (vector-ref e 0)) (string? (vector-ref e 1))
+                         (%config-options? (vector-ref e 2))))
+                  v))))
+
 (define (%check-session who v)
   (unless (session-record? v)
     (assertion-violation who "not a session" v)))
@@ -281,16 +291,31 @@
   (%check-agent-name 'acp:agent-title agent-name)
   (%title-of agent-name))
 
+(define (agent-command agent-name)
+  (%check-agent-name 'acp:agent-command agent-name)
+  (%agent-command (tables:ref agents agent-name #f)))
+
 (define (%message-of e)
   (cond
     [(not (message-condition? e)) "it gave no reason"]
     [(and (format-condition? e) (irritants-condition? e)) (apply format (condition-message e) (condition-irritants e))]
     [else (condition-message e)]))
 
+(define (%chosen-options-of agent-name id)
+  (let ([e (find (lambda (e) (and (eq? (vector-ref e 0) agent-name) (equal? (vector-ref e 1) id))) (%chosen-options))])
+    (if e (vector-ref e 2) '())))
+
 (define (%save!)
-  (saved:set! %saved-sessions
-    (map (lambda (s) (vector (%session-agent s) (%session-directory s) (%session-id s) (%session-user-config s)))
-         (filter %session-id %sessions))))
+  (let ([open (filter %session-id %sessions)])
+    (saved:set! %saved-sessions
+      (map (lambda (s) (vector (%session-agent s) (%session-directory s) (%session-id s))) open))
+    (saved:set! %chosen-options
+      (append
+        (map (lambda (s) (vector (%session-agent s) (%session-id s) (%session-user-config s)))
+             (filter (lambda (s) (pair? (%session-user-config s))) open))
+        (remp (lambda (e)
+                (exists (lambda (s) (and (eq? (%session-agent s) (vector-ref e 0)) (equal? (%session-id s) (vector-ref e 1)))) open))
+              (%chosen-options))))))
 
 (define (%entry-text e) (apply string-append (reverse (entry-pieces e))))
 
@@ -895,6 +920,8 @@
 
 (define (%make-session! agent-name directory id)
   (let ([s (make-session agent-name directory id)])
+    (when id
+      (%session-user-config-set! s (%chosen-options-of agent-name id)))
     (set! %sessions (append %sessions (list s)))
     (when (eq? (hashtable-ref %agent-logins agent-name (login unknown)) (login logged-out))
       (%login-notice! s))
@@ -989,6 +1016,17 @@
 (define (session-model s)
   (%check-session 'acp:session-model s)
   (find (lambda (o) (equal? (%config-option-category o) "model")) (%session-options s)))
+
+(define (config-option-choice o)
+  (unless (config-option? o)
+    (assertion-violation 'acp:config-option-choice "not a configuration option" o))
+  (find (lambda (c) (equal? (config-choice-value c) (config-option-value o))) (config-option-choices o)))
+
+(define (config-option-value-name o)
+  (unless (config-option? o)
+    (assertion-violation 'acp:config-option-value-name "not a configuration option" o))
+  (let ([c (config-option-choice o)])
+    (if c (config-choice-name c) (config-option-value o))))
 
 (define (session-takes-prompts? s)
   (%check-session 'acp:session-takes-prompts? s)
@@ -1125,9 +1163,15 @@
                          (refused! (format "~a has exited" title))))))))])
       (let ([found (ref result "sessions")])
         (if (vector? found)
-            (map (lambda (v) (%make-saved-session (or (ref v "sessionId") "") (ref v "title") (%time-of (ref v "updatedAt"))))
-                 (vector->list found))
+            (list-sort %newer?
+              (map (lambda (v) (%make-saved-session (or (ref v "sessionId") "") (ref v "title") (%time-of (ref v "updatedAt"))))
+                   (vector->list found)))
             '())))))
+
+;; ACP leaves the order of a list of sessions to the agent.
+(define (%newer? a b)
+  (let ([ta (saved-session-updated a)] [tb (saved-session-updated b)])
+    (and ta (or (not tb) (time>? ta tb)))))
 
 (define (%check-text who text)
   (unless (string? text)
@@ -1281,7 +1325,7 @@
         (for-each
           (lambda (v)
             (let ([s (make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2))])
-              (%session-user-config-set! s (vector-ref v 3))
+              (%session-user-config-set! s (%chosen-options-of (vector-ref v 0) (vector-ref v 2)))
               (set! %sessions (append %sessions (list s)))
               (cond
                 [(tables:ref agents (%session-agent s) #f) (%open! s)]

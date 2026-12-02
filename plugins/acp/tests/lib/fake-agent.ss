@@ -177,6 +177,11 @@
                (list (cons "type" (if (equal? kind "agent_message_chunk") "agent_message" "agent_thought"))
                      (cons "messageId" (ref update "messageId")) '("position" . "after")))))))
 
+(define (updated-at file)
+  (let ([d (time-utc->date (file-modification-time file) 0)])
+    (format "~4,'0d-~2,'0d-~2,'0dT~2,'0d:~2,'0d:~2,'0d.000Z" (date-year d) (date-month d) (date-day d) (date-hour d)
+            (date-minute d) (date-second d))))
+
 (define (title-of id)
   (let ([meta (call-with-input-file (meta-file id) read)])
     (cadr meta)))
@@ -482,7 +487,7 @@
                                          [meta (and id (call-with-input-file (meta-file id) read))])
                                     (and meta (equal? (car meta) cwd)
                                          (list (cons "sessionId" id) (cons "cwd" cwd) (cons "title" (or (cadr meta) 'null))
-                                               '("updatedAt" . "2026-11-20T21:44:47.295Z")))))
+                                               (cons "updatedAt" (updated-at (meta-file id)))))))
                                 (sort string>? (directory-list (path "sessions"))))))))))]
       [else (refuse! id json-rpc-method-not-found-code "no such method")])))
 

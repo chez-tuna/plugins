@@ -39,9 +39,6 @@
 
 (define (switched-to) (let ([r (test-pi:last-request f "switch_session")]) (and r (cdr (assoc "sessionPath" r)))))
 
-(define (ends-with? s end)
-  (and (>= (string-length s) (string-length end)) (string=? end (substring s (- (string-length s) (string-length end)) (string-length s)))))
-
 (chat:show! chat)
 
 (test "C-c C-r reads one of the chat folder's sessions, newest first, by name else first message, with age and length, and goes on in it"
@@ -49,7 +46,7 @@
   (pi-picker-test/pi-picking:settled)
   (check-equal? '("Review the parser" "Build fix") (pi-picker-test/pi-picking:texts))
   (check-equal? '("1 message" "2 messages") (map (lambda (row) (cdr (caddr row))) (pi-picker-test/pi-picking:rows)))
-  (check (ends-with? (cdr (cadr (car (pi-picker-test/pi-picking:rows)))) " d ago"))
+  (check-equal? '("2020 Jan 02" "2020 Jan 01") (map (lambda (row) (cdr (cadr row))) (pi-picker-test/pi-picking:rows)))
   (test-user:type! "build")
   (pi-picker-test/pi-picking:settled)
   (test-user:press! "RET")

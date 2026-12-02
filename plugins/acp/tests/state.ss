@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (acp) (acp-test) (acp-test fake))
+(import (tuna) (test) (test-runner) (tables) (acp) (acp-test) (acp-test fake))
 
 (acp-test:use-fake!)
 
@@ -24,6 +24,31 @@
   (check-equal? "Fake" (acp:agent-title 'fake))
   (check-equal? "Claude" (acp:agent-title acp:claude))
   (check-raises assertion-violation? (acp:agent-title 'nobody)))
+
+(test "acp:agent-command gives an agent's command by its name"
+  (check-equal? '("claude-agent-acp") (acp:agent-command acp:claude))
+  (check-equal? (acp-test/fake:command) (acp:agent-command 'fake))
+  (check-raises assertion-violation? (acp:agent-command 'nobody)))
+
+(test "acp:config-option-choice gives the choice an option is set to"
+  (let ([model (acp:session-model s)])
+    (check-equal? "Default" (acp:config-choice-name (acp:config-option-choice model)))
+    (acp:set-config-option! s model "haiku")
+    (check-equal? "Haiku 5.5" (acp:config-choice-name (acp:config-option-choice (acp:session-model s))))
+    (acp:set-config-option! s (acp:session-model s) "default")
+    (check-raises assertion-violation? (acp:config-option-choice "model"))))
+
+(test "acp:config-option-value-name gives the name of the choice in effect, else the value the agent gave"
+  (check-equal? "Default" (acp:config-option-value-name (acp:session-model s)))
+  (mkdir (string-append (getenv "HOME") "/opus"))
+  (tables:set! acp:agents 'opus (acp:agent "Opus" (acp-test/fake:command) [config-options '(("model" . "opus"))]))
+  (let ([opus (acp:start 'opus (string-append (getenv "HOME") "/opus"))])
+    (acp-test:idle opus)
+    (check-equal? '("opus" #f "opus")
+      (let ([model (acp:session-model opus)])
+        (list (acp:config-option-value model) (acp:config-option-choice model) (acp:config-option-value-name model))))
+    (acp:close! opus))
+  (check-raises assertion-violation? (acp:config-option-value-name "model")))
 
 (test "the agent's plan, usage, title and mode reach the session"
   (acp-test:turn! s "(plan (\"Read\" \"completed\") (\"Edit\" \"in_progress\")) (usage 25284 1000000 0.41) (title \"Notes\") (mode \"plan\")")
