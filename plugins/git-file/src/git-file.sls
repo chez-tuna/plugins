@@ -387,7 +387,7 @@
 (define (%folder-of path) (path-parent path))
 
 (commands:define-command (rename)
-  "Asks for a file, the visited one by default, and where to move it, and moves it: with git mv when tracked, else as files:rename-file; its buffer visits the new path."
+  "Asks for a file, the visited one by default, and where to move it, and moves it with files:rename-file-through-version-control: with git mv when tracked, else as files:rename-file; its buffer visits the new path."
   (let* ([repository (git-mode:current-repository)] [file (%read-file repository "Rename file" #f)]
          [from (string-append (%root repository) file)]
          [answer (ask:file-name (string-append "Move " file " to destination: ") (string-append (%folder-of from) "/"))]
@@ -399,11 +399,24 @@
     (when (file-exists? to) (error 'git-file:rename (string-append to " already exists")))
     (unless (file-directory? (path-parent to))
       (error 'git-file:rename (string-append "Destination directory " (path-parent to) "/ does not exist")))
-    (if (%tracked? repository file)
-        (begin
-          (%run repository (list "mv" "--" file (or (%relative repository to) to)))
-          (files:follow-move! from to))
-        (files:rename-file from to))))
+    (files:rename-file-through-version-control from to)))
+
+;; files has refused a target another buffer visits and asked before
+;; replacing an existing one, so -f replaces only what the user agreed
+;; to. A folder's state is not checked, as Emacs's vc-rename-file checks
+;; only a file's.
+(define (%rename-tracked from to)
+  (let ([repository (git:find-repository (path-parent from))] [target (git:find-repository (path-parent to))])
+    (and repository target (string=? (%root repository) (%root target))
+         (let ([file (%relative repository from)] [new (%relative repository to)])
+           (and file new (%tracked? repository file)
+                (let ([visiting (files:buffer-visiting from)])
+                  (when (and visiting (buffers:modified? visiting))
+                    (error 'git-file:rename (string-append "Save " file " before moving it")))
+                  (when (and (not (file-directory? from)) (%conflicted? repository file))
+                    (error 'git-file:rename "Please update files before moving them"))
+                  (%run repository (list "mv" "-f" "--" file new))
+                  #t))))))
 
 (commands:define-command (delete [force (commands:prefix-argument)])
   "Asks for a file, the visited one by default, and deletes it, asking nothing more: with git rm when tracked, C-u forcing it, else as files:delete-file."
@@ -582,4 +595,5 @@
 (hooks:add! git:command-ended %refresh-marks)
 (hooks:add! git-mode:visitors %show-side)
 (hooks:add! files:directory-finders %blob-directory)
+(hooks:add! files:renamers %rename-tracked)
 (hooks:add! buffers:read-only-changed %blob-read-only-changed)

@@ -40,6 +40,9 @@
 (hooks:define-hook after-rename
   "Called with the old and new paths after files:rename-file has renamed a file or folder and moved the buffers visiting it.")
 
+(hooks:define-hook renamers
+  "Procedures of a path and its new path, both absolute, that move the path themselves, as a version control system's own move does, and return #t; return #f when the path is not theirs; or raise to refuse. files:rename-file-through-version-control asks them by depth.")
+
 (hooks:define-hook visited-path-changed
   "Called with a buffer, the path it visited or #f, and the path it visits after it has started visiting another file, by files:write-file or files:rename-file; before the write that may follow.")
 
@@ -193,6 +196,10 @@
 (jobs:define-worker (%renamer input emit)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (apply rename-path (append input (list (lambda () (emit 'moved))))))))
+
+(jobs:define-worker (%rename-checker input emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (apply check-rename input) (if (file-directory? (cadr input) #f) 'folder 'checked))))
 
 (jobs:define-worker (%copier input emit)
   (import (files disk))
@@ -1205,6 +1212,13 @@
     (assertion-violation who "not file options" options))
   (enum-set-member? 'no-fail options))
 
+(define (%rename-path! who from to replace?)
+  (run-operation who %renamer (list from to replace?)
+    (lambda (v)
+      (when (eq? v 'moved)
+        (move-entries-under! from to)
+        (after-rename from to)))))
+
 (define rename-file
   (case-lambda
     [(from to) (rename-file from to (file-options))]
@@ -1212,20 +1226,28 @@
      (let* ([from (%operation-path 'files:rename-file from)] [to (%operation-path 'files:rename-file to)]
             [replace? (%replace? 'files:rename-file options)])
        (check-not-visited-under 'files:rename-file from to)
-       (run-operation 'files:rename-file %renamer (list from to replace?)
-         (lambda (v)
-           (when (eq? v 'moved)
-             (move-entries-under! from to)
-             (after-rename from to))))
+       (%rename-path! 'files:rename-file from to replace?)
        (void))]))
 
-;; Another program, such as git mv, moved the file: its buffers follow
-;; it as files:rename-file's do, as Emacs's set-visited-file-name with
-;; along-with-file.
-(define (follow-move! from to)
-  (let ([from (%operation-path 'files:follow-move! from)] [to (%operation-path 'files:follow-move! to)])
-    (move-entries-under! from to)
-    (after-rename from to)))
+;; A version control system's move replaces an existing target without
+;; asking, so the target is checked before any entry is asked.
+(define rename-file-through-version-control
+  (case-lambda
+    [(from to) (rename-file-through-version-control from to (file-options))]
+    [(from to options)
+     (let* ([who 'files:rename-file-through-version-control]
+            [from (%operation-path who from)] [to (%operation-path who to)] [replace? (%replace? who options)])
+       (check-not-visited-under who from to)
+       ;; A version control system's move puts a folder inside an existing
+       ;; one, where rename(2) replaces it when empty, so it goes first.
+       (when (eq? (run-operation who %rename-checker (list from to replace?)) 'folder)
+         (run-operation who %deleter to))
+       (if (exists (lambda (entry) (entry from to)) (hooks:entries renamers))
+           (begin
+             (move-entries-under! from to)
+             (after-rename from to))
+           (%rename-path! who from to replace?))
+       (void))]))
 
 (define copy-file
   (case-lambda

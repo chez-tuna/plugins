@@ -1,0 +1,63 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="diff-mode.header"] {
+    color: var(--diff-mode-header-color, var(--tuna-text-muted));
+    background-color: var(--diff-mode-header-background, revert-layer);
+    font-weight: var(--diff-mode-header-font-weight, revert-layer);
+    font-style: var(--diff-mode-header-font-style, revert-layer);
+    font-family: var(--diff-mode-header-font-family, revert-layer);
+    font-size: var(--diff-mode-header-font-size, revert-layer);
+    text-decoration: var(--diff-mode-header-text-decoration, revert-layer);
+  }
+
+  [data-face="diff-mode.file-header"] {
+    color: var(--diff-mode-file-header-color, var(--tuna-text));
+    background-color: var(--diff-mode-file-header-background, revert-layer);
+    font-weight: var(--diff-mode-file-header-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--diff-mode-file-header-font-style, revert-layer);
+    font-family: var(--diff-mode-file-header-font-family, revert-layer);
+    font-size: var(--diff-mode-file-header-font-size, revert-layer);
+    text-decoration: var(--diff-mode-file-header-text-decoration, revert-layer);
+  }
+
+  [data-face="diff-mode.hunk-header"] {
+    color: var(--diff-mode-hunk-header-color, var(--tuna-text-muted));
+    background-color: var(--diff-mode-hunk-header-background, var(--tuna-surface-subtle));
+    font-weight: var(--diff-mode-hunk-header-font-weight, revert-layer);
+    font-style: var(--diff-mode-hunk-header-font-style, revert-layer);
+    font-family: var(--diff-mode-hunk-header-font-family, revert-layer);
+    font-size: var(--diff-mode-hunk-header-font-size, revert-layer);
+    text-decoration: var(--diff-mode-hunk-header-text-decoration, revert-layer);
+  }
+
+  [data-face="diff-mode.function"] {
+    color: var(--diff-mode-function-color, var(--tuna-text-muted));
+    background-color: var(--diff-mode-function-background, var(--tuna-surface-subtle));
+    font-weight: var(--diff-mode-function-font-weight, revert-layer);
+    font-style: var(--diff-mode-function-font-style, revert-layer);
+    font-family: var(--diff-mode-function-font-family, revert-layer);
+    font-size: var(--diff-mode-function-font-size, revert-layer);
+    text-decoration: var(--diff-mode-function-text-decoration, revert-layer);
+  }
+
+  [data-face="diff-mode.context"] {
+    color: var(--diff-mode-context-color, var(--tuna-text));
+    background-color: var(--diff-mode-context-background, revert-layer);
+    font-weight: var(--diff-mode-context-font-weight, revert-layer);
+    font-style: var(--diff-mode-context-font-style, revert-layer);
+    font-family: var(--diff-mode-context-font-family, revert-layer);
+    font-size: var(--diff-mode-context-font-size, revert-layer);
+    text-decoration: var(--diff-mode-context-text-decoration, revert-layer);
+  }
+
+  [data-face="diff-mode.no-newline"] {
+    color: var(--diff-mode-no-newline-color, var(--tuna-text-faint));
+    background-color: var(--diff-mode-no-newline-background, revert-layer);
+    font-weight: var(--diff-mode-no-newline-font-weight, revert-layer);
+    font-style: var(--diff-mode-no-newline-font-style, revert-layer);
+    font-family: var(--diff-mode-no-newline-font-family, revert-layer);
+    font-size: var(--diff-mode-no-newline-font-size, revert-layer);
+    text-decoration: var(--diff-mode-no-newline-text-decoration, revert-layer);
+  }
+}

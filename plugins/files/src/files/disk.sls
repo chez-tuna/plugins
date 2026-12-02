@@ -2,7 +2,7 @@
   (export true-folders-path writable? readable? make-folders read-file revert-file save-file fnv-basis
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
-          rename-path copy-path delete-path trash-path make-new-folder
+          check-rename rename-path copy-path delete-path trash-path make-new-folder
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           disk-fingerprint
@@ -442,31 +442,38 @@
   (define exdev 18)
   (define enotempty 39)
 
-  ;; Copying onto a folder would merge into it, so the target goes first,
-  ;; and only when rename(2) would replace it: a file by a file, an empty
-  ;; folder by a folder. A rename then gives one result on any file system.
-  (define (clear-target! from to)
+  ;; rename(2) replaces only a file by a file and an empty folder by a
+  ;; folder, so every rename refuses the rest before it moves anything.
+  (define (check-replaceable from to)
     (when (file-exists? to #f)
       (let ([folder? (file-directory? from #f)] [target-folder? (file-directory? to #f)])
         (cond
           [(and folder? (not target-folder?)) (raise-system-failure 'rename-path from enotdir)]
           [(and target-folder? (not folder?)) (raise-system-failure 'rename-path from eisdir)]
-          [(and target-folder? (pair? (directory-list to))) (raise-system-failure 'rename-path from enotempty)])
-        (delete-path to))))
+          [(and target-folder? (pair? (directory-list to))) (raise-system-failure 'rename-path from enotempty)]))))
+
+  (define (check-rename from to replace?)
+    (check-not-inside 'rename-path from to)
+    (check-absent 'rename-path to replace?)
+    (check-replaceable from to))
+
+  ;; Copying onto a folder would merge into it, so the target goes first.
+  (define (clear-target! to)
+    (when (file-exists? to #f)
+      (delete-path to)))
 
   ;; Across file systems rename(2) fails, and the file is copied, then
   ;; deleted, as mv does. moved is called once to holds the whole file,
   ;; before the deletion, which a cancel can stop part way.
   (define (rename-path from to replace? moved)
-    (check-not-inside 'rename-path from to)
-    (check-absent 'rename-path to replace?)
+    (check-rename from to replace?)
     (let-values ([(result errno)
                   (call-with-c-string from
                     (lambda (f) (call-with-c-string to (lambda (t) (c-rename f t)))))])
       (cond
         [(fx= result 0) (moved) #t]
         [(fx= errno exdev)
-         (clear-target! from to)
+         (clear-target! to)
          (copy-path from to #f)
          (moved)
          (delete-path from)]

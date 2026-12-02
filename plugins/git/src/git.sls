@@ -1589,14 +1589,20 @@
 
 ;; A path a revision does not hold, or a revision that does not exist, as
 ;; HEAD before the first commit, is no failure: the version is missing.
+;; A commit made meanwhile, as git commit after git mv makes, can add the
+;; object between the read and the check, so it is read again then.
 (define (%object-bytes repository arguments name)
-  (let-values ([(status out err) (call-git (vector-ref repository 1) arguments #f)])
+  (define (read-object) (call-git (vector-ref repository 1) arguments #f))
+  (define (object-exists?) (let-values ([(status out err) (call-git (vector-ref repository 1) (list "cat-file" "-e" name) #f)]) (eqv? status 0)))
+  (let-values ([(status out err) (read-object)])
     (cond
       [(eqv? status 0) out]
-      [(let-values ([(status out err) (call-git (vector-ref repository 1) (list "cat-file" "-e" name) #f)])
-         (not (eqv? status 0)))
-       #f]
-      [else (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f #f "")))])))
+      [(not (object-exists?)) #f]
+      [else
+       (let-values ([(status out err) (read-object)])
+         (if (eqv? status 0)
+             out
+             (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f #f "")))))])))
 
 (define (blob repository revision path)
   (%check-object 'git:blob repository revision path)

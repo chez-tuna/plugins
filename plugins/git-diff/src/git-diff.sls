@@ -147,6 +147,12 @@
   (let ([spec (buffers:with-buffer b (git-mode:value))])
     (and (spec? spec) (not (eq? (%spec-kind spec) 'commit)) spec)))
 
+(define (buffer-revision b)
+  (unless (buffers:buffer? b)
+    (assertion-violation 'git-diff:buffer-revision "not a buffer" b))
+  (let ([spec (buffers:with-buffer b (git-mode:value))])
+    (and (spec? spec) (eq? (%spec-kind spec) 'commit) (%spec-range spec))))
+
 (define (description spec)
   (unless (spec? spec)
     (assertion-violation 'git-diff:description "not a spec" spec))

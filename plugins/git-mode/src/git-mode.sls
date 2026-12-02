@@ -855,17 +855,29 @@
 
 (ui:define-section-kind stashes-section)
 
-(commands:define-command (visit-thing)
-  "RET where no section's keymap gives it a meaning: opens the URL at point, else says There is no thing at point that could be visited."
+(define (%open-url-at-point)
   (let* ([v (views:current)] [b (and v (views:buffer v))])
     (let-values ([(start end) (if b (browse-url:url-at b (views:point v)) (values #f #f))])
-      (unless start
-        (error 'git-mode:visit-thing "There is no thing at point that could be visited"))
-      (browse-url:open (document:text (buffers:document b) start end) (web:current-client)))))
+      (and start
+           (begin (browse-url:open (document:text (buffers:document b) start end) (web:current-client)) #t)))))
+
+(commands:define-command (visit-thing)
+  "RET where no section's keymap gives it a meaning: opens the URL at point, else says There is no thing at point that could be visited."
+  (unless (%open-url-at-point)
+    (error 'git-mode:visit-thing "There is no thing at point that could be visited")))
 
 (commands:define-command (delete-thing)
   "k where no section's keymap gives it a meaning: says There is no thing at point that could be deleted."
   (error 'git-mode:delete-thing "There is no thing at point that could be deleted"))
+
+(commands:define-command (browse-thing)
+  "C-c C-o where no section's keymap gives it a meaning: opens the URL at point, else says There is no thing at point that could be browsed."
+  (unless (%open-url-at-point)
+    (error 'git-mode:browse-thing "There is no thing at point that could be browsed")))
+
+(commands:define-command (copy-thing)
+  "C-c C-w where no section's keymap gives it a meaning: says There is no thing at point that we know how to copy."
+  (error 'git-mode:copy-thing "There is no thing at point that we know how to copy"))
 
 (define (%git-view who)
   (let ([v (views:current)])
@@ -1627,6 +1639,8 @@
 (keys:bind! keymap "C-c C-c" dispatch)
 (keys:bind! keymap "RET" visit-thing)
 (keys:bind! keymap "k" delete-thing)
+(keys:bind! keymap "C-c C-o" browse-thing)
+(keys:bind! keymap "C-c C-w" copy-thing)
 (keys:remap! file-section-keys visit-thing visit-file)
 (keys:bind! file-section-keys "C-j" visit-worktree-file)
 (keys:bind! file-section-keys "C-RET" visit-worktree-file)

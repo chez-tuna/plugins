@@ -104,6 +104,7 @@
 (use-plugin clojure)
 (use-plugin cpp)
 (use-plugin css)
+(use-plugin diff-mode)
 (use-plugin dockerfile)
 (use-plugin dotenv)
 (use-plugin gitattributes)
@@ -163,6 +164,7 @@
 (use-plugin git-tags)
 (use-plugin git-notes)
 (use-plugin git-patches)
+(use-plugin git-links)
 (use-plugin difftastic)
 (use-plugin askpass)
 

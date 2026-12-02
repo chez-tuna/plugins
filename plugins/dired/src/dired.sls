@@ -53,6 +53,9 @@
 (options:define-option other-listing-target? #f boolean?
   "When true and another view shows a listing, renaming and copying start in its folder: the first such view after the selected one, in layout:views order, cyclically.")
 
+(options:define-option rename-through-version-control? #f boolean?
+  "When true, dired:rename and dired:rename-file rename with files:rename-file-through-version-control, so a path a version control system tracks moves through it, as Emacs's dired-vc-rename-file.")
+
 (options:define-option refresh-when-revisited? #f boolean?
   "When true, visiting a listing whose folder changed since it was read reads it again.")
 
@@ -1051,7 +1054,9 @@
     (ask:message summary)))
 
 (define (%rename! who paths target)
-  (%operate! who "move" "Moved" paths target (lambda (path) #t) files:rename-file #f))
+  (%operate! who "move" "Moved" paths target (lambda (path) #t)
+             (if (rename-through-version-control?) files:rename-file-through-version-control files:rename-file)
+             #f))
 
 (define (%copy! who paths target)
   (%operate! who "copy" "Copied" paths target
