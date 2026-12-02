@@ -57,14 +57,14 @@
 
 (test "a secret file that others can open, that is short or that is missing is reported, never with its text, and only 127.0.0.1 is listened on"
   (write-secret! "open-secret" "0123456789abcdef-secret\n" #o644)
-  (check-equal? '((web:proxy-secret-file "other users can open the file; make its mode 600" ("~/open-secret")))
+  (check-equal? '((web:proxy-secret-file "other users can open the file ~s; make its mode 600" ("~/open-secret")))
                 (reports-setting! web:proxy-secret-file "~/open-secret"))
   (check-equal? 403 (from-proxy (lambda () (status right))))
   (check-equal? "cannot connect" (on-other-address status))
   (write-secret! "short-secret" "short\n" #o600)
-  (check-equal? '((web:proxy-secret-file "the secret is shorter than 16 characters" ("~/short-secret")))
+  (check-equal? '((web:proxy-secret-file "the secret in ~s is shorter than 16 characters" ("~/short-secret")))
                 (reports-setting! web:proxy-secret-file "~/short-secret"))
-  (check-equal? '((web:proxy-secret-file "cannot read the file" ("~/no-secret")))
+  (check-equal? '((web:proxy-secret-file "cannot read the file ~s" ("~/no-secret")))
                 (reports-setting! web:proxy-secret-file "~/no-secret")))
 
 (test "the secret file's path is absolute or starts with ~/, and the address is a string"

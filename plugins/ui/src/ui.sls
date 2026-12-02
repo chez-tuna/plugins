@@ -115,9 +115,6 @@
       (and (fx> n 0) (fx< (document:node-start node) p (document:node-end node))
            (fxmin (row-index node p) (fx- n 1)))))
 
-  (define (warning-only? c)
-    (and (warning? c) (not (serious-condition? c))))
-
   (define (failure? c)
     (not (or (cancelled? c) (warning-only? c))))
 

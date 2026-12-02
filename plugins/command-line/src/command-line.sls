@@ -12,7 +12,7 @@
        (string->number (substring argument 1 (string-length argument)))))
 
 (define (%failure? c)
-  (not (or (cancelled? c) (and (warning? c) (not (serious-condition? c))))))
+  (not (or (cancelled? c) (warning-only? c))))
 
 ;; A warning, such as a message with no echo area to show it, is reported
 ;; by the task's handler and the argument goes on.
@@ -46,9 +46,7 @@
        (%evaluate! (car arguments))
        (loop (cdr arguments) line shown)]
       [(%starts-with? "--" (car arguments))
-       (report (condition (make-warning)
-                 (make-message-condition
-                   (format "unknown flag ~a; the only flag is --eval=EXPR" (car arguments)))))
+       (report-warning #f "unknown flag ~a; the only flag is --eval=EXPR" (car arguments))
        (loop (cdr arguments) line shown)]
       [(%line-number (car arguments)) => (lambda (n) (loop (cdr arguments) n shown))]
       [else

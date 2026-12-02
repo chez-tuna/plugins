@@ -38,7 +38,7 @@
     (check-equal? '#(3) (jsonrpc:request c "echo" '#(3)))
     (advice-remove! report keep)
     (check-equal? '("fake broke the framing: frame of 99999999999 bytes is longer than frame-max-length, 268435456; its events log has the rest")
-      (map condition-message reported)))
+      (map (lambda (c) (apply format (condition-message c) (condition-irritants c))) reported)))
   (check-equal? '("frame error: frame of 99999999999 bytes is longer than frame-max-length, 268435456"
                   "frame error: Content-Length \" 5 bytes\" is not a byte count")
     (filter (lambda (line) (starts? "frame error: " line)) (jsonrpc-test/servers:log-lines c)))

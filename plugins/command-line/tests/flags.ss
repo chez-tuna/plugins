@@ -38,7 +38,8 @@
   (check (serious-condition? (car reported)))
   (check-equal? '("web:prot") (map symbol->string (condition-irritants (car reported))))
   (check (warning? (cadr reported)))
-  (check-equal? "unknown flag --evl=1; the only flag is --eval=EXPR" (condition-message (cadr reported))))
+  (check-equal? "unknown flag --evl=1; the only flag is --eval=EXPR"
+    (let ([c (cadr reported)]) (apply format (condition-message c) (condition-irritants c)))))
 
 (test "a warning in an --eval is reported, and the rest of that --eval runs"
   (check (warning? (caddr reported)))

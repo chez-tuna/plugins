@@ -461,9 +461,7 @@
   (%log! c (log-line "frame error: " message))
   (unless (%connection-frame-error-reported? c)
     (%connection-frame-error-reported?-set! c #t)
-    (report (condition (make-warning) (make-who-condition 'jsonrpc)
-              (make-message-condition (format "~a broke the framing: ~a; its events log has the rest"
-                                        (%connection-name c) message))))))
+    (report-warning 'jsonrpc "~a broke the framing: ~a; its events log has the rest" (%connection-name c) message)))
 
 (define (%received! c message)
   (cond

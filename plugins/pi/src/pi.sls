@@ -401,10 +401,8 @@
   (let ([cmd (command)])
     (guard (c [(not (cancelled? c))
                (set! %version-refusal #f)
-               (report (condition (make-warning)
-                         (make-message-condition
-                           (string-append "Pi's version could not be read: "
-                                          (if (message-condition? c) (condition-message c) "it did not run")))))])
+               (report-warning #f "Pi's version could not be read: ~a"
+                 (if (message-condition? c) (condition-message c) "it did not run"))])
       (let-values ([(status out err) (processes:run (car cmd) (append (cdr cmd) '("--version")) #f
                                                   (processes:options [separate-stderr #t]))])
         (let ([version (%version-numbers (utf8->string out))])
@@ -412,7 +410,7 @@
             [(and (pair? version) (%older? version %minimum-version))
              (set! %version-refusal
                (string-append "Pi " (%trim (utf8->string out)) " is older than 1.5.0, the version pi supports"))
-             (report (condition (make-warning) (make-message-condition %version-refusal)))]
+             (report-warning #f "~a" %version-refusal)]
             [else (set! %version-refusal #f)]))))))
 
 (define (%trim s)

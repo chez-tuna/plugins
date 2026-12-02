@@ -87,9 +87,10 @@
               (list (transient:command "a" "Clash" note 'clash) (transient:command "zz" "Long" note 'long)
                     (transient:command "c" "Second c" note 'second)))))
   (let ([messages (report-messages (lambda () (test-user:press! "C-c t") (test-user:settle) (test-user:settle)))])
-    (check-equal? '(("~s is not a pair" ()) "the computed entry a is left out: the menu has its key"
-                    "the computed entry b is left out: the menu has its key"
-                    "the computed entry zz is left out: its key is not one printing character")
+    (check-equal? '(("~s is not a pair" ())
+                    ("the computed entry ~a is left out: the menu has its key" "a")
+                    ("the computed entry ~a is left out: the menu has its key" "b")
+                    ("the computed entry ~a is left out: its key is not one printing character" "zz"))
                   messages))
   (check-equal? '("Computed" ("c" "Second c")) (list-ref (transient-test:menu) 3))
   (set! names '("gamma" "beta"))

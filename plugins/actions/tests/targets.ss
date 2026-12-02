@@ -203,6 +203,24 @@
     (keys:unbind! completion:expression-action-keymap "e")
     (actions-test/acting:show! code)))
 
+(commands:define-command (move-then-fail)
+  "Moves point to the buffer's start, then raises a warning that is also an error."
+  (views:set-point! (views:current) 0)
+  (raise (condition (make-warning) (make-error) (make-message-condition "both"))))
+
+(tables:set! commands:region-commands move-then-fail #t)
+
+(test "a region command that raises a warning that is also an error gets the view's cursors back"
+  (keys:bind! completion:expression-action-keymap "e" move-then-fail)
+  (let ([failing (scheme-buffer "failing.ss" "(f (g x))\n")])
+    (actions-test/acting:at! failing "(g x)" 0)
+    (views:add-cursor! (actions-test/acting:view) (document:position (buffers:document failing) 8 (document:unit characters)))
+    (let ([before (cursor-places)])
+      (check-equal? '("both") (begin (test-user:press! "C-.") (actions-test/acting:press! "e")))
+      (check-equal? before (cursor-places))))
+  (keys:unbind! completion:expression-action-keymap "e")
+  (actions-test/acting:show! code))
+
 (commands:define-command (pause-then-kill [line (ask:line "Then: ")]) "Kills the region after asking." (editing:kill-region))
 
 (tables:set! commands:region-commands pause-then-kill #t)

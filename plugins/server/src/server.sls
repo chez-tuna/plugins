@@ -43,10 +43,6 @@
   (exists (lambda (folder) (let ([why (%unsafe-folder folder)]) (and why (cons folder why))))
           (%folders-to-check path)))
 
-(define (%refuse! message . irritants)
-  (report (condition (make-warning) (make-who-condition 'server)
-            (make-message-condition (apply format message irritants)))))
-
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
 (module %transport
@@ -86,9 +82,9 @@
       (make-folders! folder #o700)
       (cond
         [(%unsafe-folders path)
-         => (lambda (found) (%refuse! "not listening at ~a: the folder ~a is not safe: ~a" path (car found) (cdr found)))]
+         => (lambda (found) (report-warning 'server "not listening at ~a: the folder ~a is not safe: ~a" path (car found) (cdr found)))]
         [(and (file-exists? path) (taken? path))
-         (%refuse! "not listening at ~a: another Tuna listens there" path)]
+         (report-warning 'server "not listening at ~a: another Tuna listens there" path)]
         [else
          (delete-file path #f)
          (let ([s (unix-listen path)])
@@ -120,7 +116,7 @@
                   (unix-socket-close! s)
                   (spawn-task
                     (lambda (restore)
-                      (%refuse! "refused a connection from user ~a" (if peer (unix-credentials-uid peer) "unknown")))))))
+                      (report-warning 'server "refused a connection from user ~a" (if peer (unix-credentials-uid peer) "unknown")))))))
           (loop))))
     (unix-socket-close! (listener-socket l)))
 
@@ -271,7 +267,7 @@
                                    [current-input-port (open-input-string "")])
                       (with-exception-handler
                         (lambda (c)
-                          (if (and (warning? c) (not (serious-condition? c)))
+                          (if (warning-only? c)
                               (begin (fresh-line err) (put-string err (condition-text c)) (newline err))
                               (raise-continuable c)))
                         (lambda () (%asking-told c id (lambda () (%evaluate-forms code module))))))])

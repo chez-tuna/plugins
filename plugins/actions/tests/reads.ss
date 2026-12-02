@@ -436,6 +436,20 @@
   (check-equal? '() (actions-test/acting:quit-read! "C-g"))
   (keys:unbind! completion:buffer-action-keymap "v"))
 
+(commands:define-command (fail-then [b (buffer-picker:read-buffer "B: ")])
+  "Raises a warning that is also an error."
+  (raise (condition (make-warning) (make-error) (make-message-condition "both"))))
+
+(test "an action that raises a warning that is also an error in a kept read gives the read its selection back"
+  (keys:bind! completion:buffer-action-keymap "v" fail-then)
+  (buffers:make "failed" "")
+  (switching-to "failed")
+  (test-user:press! "C-u C-.")
+  (check-equal? '("both") (actions-test/acting:press! "v"))
+  (check-equal? (actions-test/acting:view) (minibuffer:prompt-view (actions-test/acting:prompt)))
+  (check-equal? '() (actions-test/acting:quit-read! "C-g"))
+  (keys:unbind! completion:buffer-action-keymap "v"))
+
 (test "with nothing selected, a read whose sources share a category targets its input: a folder's name, a file not made yet"
   (test-user:press! "C-x C-f")
   (minibuffer:set-input! (actions-test/acting:prompt) "~/src/")

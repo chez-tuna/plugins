@@ -1684,7 +1684,7 @@
   (%save-entries!)
   (for-each %close-natives! (%all))
   (unless (screens:wait-for-writes 2)
-    (report (condition (make-warning) (make-message-condition "terminal: screens were not all written within 2 seconds"))))
+    (report-warning 'terminal "screens were not all written within 2 seconds"))
   (for-each report (screens:take-write-failures)))
 
 (define (%close-natives! t)

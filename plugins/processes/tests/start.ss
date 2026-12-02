@@ -117,7 +117,7 @@
       (check-equal? 1 (length reported))
       (check (warning? (car reported)))
       (check-equal? 'my-lister (condition-who (car reported)))
-      (check-equal? "bad flag" (condition-message (car reported))))
+      (check-equal? '("~a" ("bad flag")) (list (condition-message (car reported)) (condition-irritants (car reported)))))
     (check-equal? '() (test-runner:reports-during (lambda () (processes:report-error-output joined 'my-lister))))
     (check-equal? '(processes:report-error-output "not a symbol or string")
       (violation (lambda () (processes:report-error-output complaining 3))))

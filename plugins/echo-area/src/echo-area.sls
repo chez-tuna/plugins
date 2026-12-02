@@ -511,7 +511,7 @@
   (report c)
   (unless (cancelled? c)
     (let-values ([(who text) (report-text c)])
-      (queue-report! (make-queued-report who text (if (and (warning? c) (not (serious-condition? c))) faces:warning faces:error))))))
+      (queue-report! (make-queued-report who text (if (warning-only? c) faces:warning faces:error))))))
 
 (define (%say-quit keyboard-quit)
   (keyboard-quit)

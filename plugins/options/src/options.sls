@@ -194,10 +194,8 @@
 ;; and local values made before were not checked with.
 (define (%reject-kept-values! o)
   (define (rejected what value owner)
-    (report (condition (make-warning) (make-who-condition 'options:define-option)
-              (make-message-condition
-                (format "~a ~s of ~s made by ~s fails its check; it is taken back"
-                  what value (%option-symbol o) owner)))))
+    (report-warning 'options:define-option "~a ~s of ~s made by ~s fails its check; it is taken back"
+      what value (%option-symbol o) owner))
   (for-each
     (lambda (e)
       (unless (%accepts? (%option-check o) (owned:entry-value e))

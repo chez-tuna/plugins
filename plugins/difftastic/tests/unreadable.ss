@@ -7,7 +7,7 @@
 
 (define warned '())
 
-(define (keep next c) (when (warning? c) (set! warned (cons (condition-message c) warned))))
+(define (keep next c) (when (warning? c) (set! warned (cons (apply format (condition-message c) (condition-irritants c)) warned))))
 
 (test "output that is not difftastic's JSON leaves git's diff and warns once; a program path with a space runs as one word"
   (advice-add! report keep)

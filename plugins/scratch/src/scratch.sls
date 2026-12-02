@@ -28,10 +28,6 @@
   (scratch-of make-scratch! note-killed! forget! flush-all! keep-all! restore! fill-emptied! start-writer!
    ensure-folder!)
 
-  (define (warn message . irritants)
-    (report (condition (make-warning) (make-who-condition 'scratch) (make-format-condition)
-                       (make-message-condition message) (make-irritants-condition irritants))))
-
   (define (without-cancels thunk)
     (let ([result #f])
       (dynamic-wind (lambda () (set! result (thunk))) void void)
@@ -204,7 +200,7 @@
              (send! (list (vector 'run (lambda () (clear! folder)) #f #t))))
            (saved:set! %scratches '())])))
     (unless (undo-log/writer:stop! writer writer-wait)
-      (warn "the scratch writer did not finish within ~a seconds; what it had not written is not kept" writer-wait)))
+      (report-warning 'scratch "the scratch writer did not finish within ~a seconds; what it had not written is not kept" writer-wait)))
 
   (define (compact! file)
     (let ([s (find (lambda (s) (string=? (log-file s) file)) (live))])
@@ -245,7 +241,7 @@
     (cond
       [(and (modes:name m) (not (tables:ref modes:plugin-only m #f))) m]
       [else
-       (warn "the mode ~a of a kept scratch buffer is not one it can be in, so it is in ~a" m (mode))
+       (report-warning 'scratch "the mode ~a of a kept scratch buffer is not one it can be in, so it is in ~a" m (mode))
        (mode)]))
 
   ;; Undo marks the buffer unmodified again only at undo's own saved
@@ -264,7 +260,7 @@
             (when (and installed? (eqv? (car (undo:history b)) saved-id))
               (buffers:set-modified! b #f))
             (when (and state (not installed?))
-              (warn "the undo history of ~a could not be read back, so it keeps its text and starts a new history" name))
+              (report-warning 'scratch "the undo history of ~a could not be read back, so it keeps its text and starts a new history" name))
             (let ([s (add! b id (not (and installed? fits? (not torn?))))])
               (scratch-saved-id-set! s (and installed? saved-id))
               (set! unrestored (remq e unrestored))))

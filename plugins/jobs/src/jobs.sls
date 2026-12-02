@@ -285,7 +285,7 @@
               (with-exception-handler
                 (lambda (c)
                   (cond
-                    [(and (warning? c) (not (serious-condition? c)))
+                    [(warning-only? c)
                      (spawn-task (lambda (restore) (report c)))]
                     [else (end-raised c)]))
                 (lambda ()

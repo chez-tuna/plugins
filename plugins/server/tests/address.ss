@@ -42,7 +42,7 @@
     (mkdir folder #o755)
     (chmod folder #o755)
     (check-equal? (list (string-append "not listening at " folder "/socket: the folder " folder " is not safe: its mode is 755, not 700"))
-      (map condition-message
+      (map (lambda (c) (apply format (condition-message c) (condition-irritants c)))
            (test-runner:reports-during (lambda () (options:set! server:socket-file (string-append folder "/socket"))))))
     (check-equal? #f (server:address))
     (check (not (file-exists? (string-append folder "/socket"))))

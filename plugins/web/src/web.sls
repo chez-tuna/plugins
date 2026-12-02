@@ -396,8 +396,7 @@
         [(member type reported-types) (void)]
         [else
          (set! reported-types (cons type reported-types))
-         (report (condition (make-warning) (make-who-condition 'web:input-handlers)
-                   (make-message-condition (format "no handler for items of type ~s" type))))])))
+         (report-warning 'web:input-handlers "no handler for items of type ~s" type)])))
 
   (define no-content (response 204 '() ""))
 
@@ -429,12 +428,11 @@
   (define (usable-upload-entry? entry)
     (define (refuse message irritant)
       (unless (member entry upload-entries)
-        (report (condition (make-warning) (make-who-condition 'web:upload-handlers)
-                  (make-message-condition message) (make-irritants-condition (list irritant)))))
+        (report-warning 'web:upload-handlers message irritant))
       #f)
     (cond
-      [(not (valid-name? (car entry))) (refuse "not 1 to 64 letters, digits and hyphens" (car entry))]
-      [(not (procedure? (cadr entry))) (refuse "not a procedure" (cadr entry))]
+      [(not (valid-name? (car entry))) (refuse "the name ~s is not 1 to 64 letters, digits and hyphens" (car entry))]
+      [(not (procedure? (cadr entry))) (refuse "~s is not a procedure" (cadr entry))]
       [else #t]))
 
   (define (refresh-upload-handlers!)
@@ -492,14 +490,13 @@
   (define (too-large c size)
     (enqueue!
       (lambda ()
-        (report-later (condition (make-warning) (make-who-condition 'web)
-                                 (make-message-condition "a screen is larger than the stream's limit, so the page keeps the last")
-                                 (make-irritants-condition (list (client-id c) size stream-limit)))))))
+        (post-as-web
+          (lambda ()
+            (report-warning 'web "a screen of ~a bytes is larger than the stream's limit of ~a, so page ~a keeps the last"
+              size stream-limit (client-id c)))))))
 
   (define (stream-failed c)
-    (report-later (condition (make-warning) (make-who-condition 'web)
-                             (make-message-condition "the stream to a page failed")
-                             (make-irritants-condition (list (client-id c))))))
+    (post-as-web (lambda () (report-warning 'web "the stream to page ~a failed" (client-id c)))))
 
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
@@ -702,8 +699,7 @@
         (if (eof-object? bytes) #vu8() bytes))))
 
   (define (cannot-read who what)
-    (report (condition (make-warning) (make-who-condition who)
-              (make-message-condition "cannot read the file") (make-irritants-condition (list what)))))
+    (report-warning who "cannot read the file ~s" what))
 
   (define (slot-of kind name)
     (or (hashtable-ref slots (cons kind name) #f)
@@ -740,9 +736,7 @@
             (cond
               [(and (eq? kind 'script) (memq (car entry) page-module-names))
                (unless (member entry old-entries)
-                 (report (condition (make-warning) (make-who-condition who)
-                           (make-message-condition "the name of a module of the page's own")
-                           (make-irritants-condition (list (car entry))))))
+                 (report-warning who "~s is the name of a module of the page's own" (car entry)))
                (loop (cdr entries) files)]
               [path
                (let* ([slot (slot-of kind (car entry))]
@@ -1062,10 +1056,6 @@
           (for-each (lambda (send) (guard (e [#t (report-later e)]) (send))) work)
           (loop next)))))
 
-  (define (proxy-problem message path)
-    (report (condition (make-warning) (make-who-condition 'web:proxy-secret-file)
-              (make-message-condition message) (make-irritants-condition (list path)))))
-
   (define (home-path? path)
     (and (fx>= (string-length path) 2) (string=? (substring path 0 2) "~/")))
 
@@ -1074,10 +1064,10 @@
     (let ([file (if (home-path? path)
                     (string-append (getenv "HOME") (substring path 1 (string-length path)))
                     path)])
-      (guard (e [(i/o-error? e) (proxy-problem "cannot read the file" path) #f])
+      (guard (e [(i/o-error? e) (report-warning 'web:proxy-secret-file "cannot read the file ~s" path) #f])
         (cond
           [(not (fx= 0 (fxand (get-mode file) #o077)))
-           (proxy-problem "other users can open the file; make its mode 600" path)
+           (report-warning 'web:proxy-secret-file "other users can open the file ~s; make its mode 600" path)
            #f]
           [else
            (let* ([text (call-with-port (open-input-file file) get-string-all)]
@@ -1087,15 +1077,14 @@
                              (trim (fx- end 1))
                              end))])
              (if (fx< end 16)
-                 (begin (proxy-problem "the secret is shorter than 16 characters" path) #f)
+                 (begin (report-warning 'web:proxy-secret-file "the secret in ~s is shorter than 16 characters" path) #f)
                  (string->utf8 (substring text 0 end))))]))))
 
   (define (proxy-address)
     (let* ([address (listen-also)] [file (proxy-secret-file)] [secret (and file (read-proxy-secret file))])
       (with-lock (set! proxy-secret secret))
       (when (and address (not file))
-        (report (condition (make-warning) (make-who-condition 'web:listen-also)
-                  (make-message-condition "web:proxy-secret-file is not set, so only 127.0.0.1 is listened on"))))
+        (report-warning 'web:listen-also "web:proxy-secret-file is not set, so only 127.0.0.1 is listened on"))
       (and secret address)))
 
   ;; The names are allowed before the port is listened on, so the first

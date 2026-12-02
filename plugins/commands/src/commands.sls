@@ -95,9 +95,6 @@
     (let ([o (running-outermost)])
       (if o (outermost-previous o) last)))
 
-  (define (warning-only? c)
-    (and (warning? c) (not (serious-condition? c))))
-
   (define (call-in-exception-state state thunk)
     (define (swap!)
       (let ([outer (current-exception-state)])

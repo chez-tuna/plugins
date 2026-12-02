@@ -115,9 +115,6 @@
         (cons entry placed)
         (cons (car placed) (insert-by-depth entry (cdr placed)))))
 
-  (define (warning-only? c)
-    (and (warning? c) (not (serious-condition? c))))
-
   ;; A minor mode that raises, or a depth that is not a number, is reported
   ;; and skipped, so one plugin's mistake leaves every other mode's keys.
   ;; One handler serves all the entries and is set up again only after a

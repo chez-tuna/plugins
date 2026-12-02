@@ -84,7 +84,7 @@
                     1)])
     (check-equal? 1 (length reported))
     (check (warning? (car reported)))
-    (check-equal? "a screen is larger than the stream's limit, so the page keeps the last" (condition-message (car reported))))
+    (check-equal? "a screen of ~a bytes is larger than the stream's limit of ~a, so page ~a keeps the last" (condition-message (car reported))))
   (check (nothing-sent?)))
 
 (define (x-screen mebibytes) (make-bytevector (* mebibytes 1024 1024) (char->integer #\x)))

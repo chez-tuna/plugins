@@ -152,7 +152,7 @@
                                 (lambda (c)
                                   (cond
                                     [(cancelled? c) (raise-continuable c)]
-                                    [(and (warning? c) (not (serious-condition? c))) (report c)]
+                                    [(warning-only? c) (report c)]
                                     [else (report c) (k (cdr at))]))
                                 (lambda ()
                                   (let loop ([es entries])

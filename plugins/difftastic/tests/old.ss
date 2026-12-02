@@ -12,5 +12,5 @@
                      (test-runner:wait-until (lambda () (not (difftastic:available?))))
                      (git-status-test:settle!)))])
     (check-equal? (list (string-append "difft could not be used: " (git-test/repositories:path "old-difft") " is older than 0.68"))
-                  (map condition-message (filter warning? reports)))
+                  (map (lambda (c) (apply format (condition-message c) (condition-irritants c))) (filter warning? reports)))
     (check-equal? '() (difftastic-test:refined-faces))))

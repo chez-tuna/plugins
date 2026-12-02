@@ -24,7 +24,7 @@
     (chmod address #o666)
     (let ([output #f])
       (check-equal? '("refused a connection from user 100000")
-        (map condition-message
+        (map (lambda (c) (apply format (condition-message c) (condition-irritants c)))
              (test-runner:reports-during
                (lambda ()
                  (let-values ([(status out errors) (server-test:run-as-another-user describe "socat" "-" (string-append "UNIX-CONNECT:" address))])

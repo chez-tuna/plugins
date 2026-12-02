@@ -64,8 +64,9 @@
                         (web-test/http:send-all! p
                           '((("type" . "nothing")) (("type" . "nothing")) (("n" . 1)) (("type" . "note") ("n" . "after")))))
                       (test-runner:wait-for-batch)))])
-    (check-equal? '((web:input-handlers "no handler for items of type \"nothing\"") (web:input-handlers "no handler for items of type #f"))
-                  (map (lambda (c) (list (condition-who c) (condition-message c))) reported))
+    (check-equal? '((web:input-handlers "no handler for items of type ~s" ("nothing"))
+                    (web:input-handlers "no handler for items of type ~s" (#f)))
+                  (map (lambda (c) (list (condition-who c) (condition-message c) (condition-irritants c))) reported))
     (check (for-all warning? reported)))
   (check-equal? '("after") (taken!)))
 

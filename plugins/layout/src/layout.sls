@@ -375,7 +375,7 @@
 
   (define (shown-of n kids focused)
     (let ([clause (container-shown (kind-entry n))])
-      (guard (c [(not (or (cancelled? c) (warning? c)))
+      (guard (c [(not (or (cancelled? c) (warning-only? c)))
                  (unless (hashtable-ref failed-shown clause #f)
                    (hashtable-set! failed-shown clause #t)
                    (report c))
@@ -2784,11 +2784,6 @@
 ;; Weak, so a client web has removed leaves no entry behind.
 (define %failing (make-weak-eq-hashtable))
 
-;; After a warning the code that raised it continues, so a guard here
-;; lets a warning pass on to the core, which reports it and returns.
-(define (%warning-only? c)
-  (and (warning? c) (not (serious-condition? c))))
-
 (define (%condition-text c)
   (call-with-string-output-port (lambda (p) (display-condition c p))))
 
@@ -2798,7 +2793,7 @@
 ;; the client marked when a cancel lands between the two.
 (define (%draw client title)
   (guard (c [(cancelled? c) (void)]
-            [(not (%warning-only? c))
+            [(not (warning-only? c))
              (unless (hashtable-ref %failing client #f)
                (report c)
                (hashtable-set! %failing client #t))
@@ -2819,7 +2814,7 @@
 (define %below-failing '())
 
 (define (%below-screen-html client name draw)
-  (guard (c [(not (or (cancelled? c) (%warning-only? c)))
+  (guard (c [(not (or (cancelled? c) (warning-only? c)))
              (unless (memq name %below-failing)
                (set! %below-failing (cons name %below-failing))
                (report c))
@@ -2837,7 +2832,7 @@
 ;; Every client shows the one title, so a failure to make it is reported
 ;; once and costs the pages their name, not their screens.
 (define (%page-title)
-  (guard (c [(not (or (cancelled? c) (%warning-only? c)))
+  (guard (c [(not (or (cancelled? c) (warning-only? c)))
              (unless %title-failing
                (report c)
                (set! %title-failing #t))
@@ -2855,7 +2850,7 @@
 (define (%end-batch ended)
   (guard (c [#t (report c)]) (note-batch))
   (guard (c [#t (report c)]) (%tell-selection!))
-  (guard (c [(not (%warning-only? c)) (report c)])
+  (guard (c [(not (warning-only? c)) (report c)])
     (ended))
   (let ([clients (web:clients)])
     (unless (null? clients)

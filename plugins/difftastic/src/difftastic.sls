@@ -61,7 +61,7 @@
 (define (%warn! reason)
   (unless %warned?
     (set! %warned? #t)
-    (report (condition (make-warning) (make-who-condition 'difftastic) (make-message-condition (string-append "difft could not be used: " reason))))))
+    (report-warning 'difftastic "difft could not be used: ~a" reason)))
 
 (define (%version-of text)
   (let loop ([i 0])

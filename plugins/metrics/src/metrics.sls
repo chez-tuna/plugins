@@ -141,10 +141,6 @@
     (when series (%prune! m labels series (timeseries-now)))
     (hashtable-ref (%metric-series m) labels #f)))
 
-(define (%warn who message . irritants)
-  (report (condition (make-warning) (make-who-condition who) (make-message-condition message)
-                     (make-irritants-condition irritants))))
-
 (define (%dropped! m series)
   (%series-dropped-set! series (+ (%series-dropped series) 1))
   (let ([source (%metric-source m)])
@@ -152,7 +148,7 @@
       [source (hashtable-update! %drops source (lambda (n) (+ n 1)) 0)]
       [(not (%metric-dropping? m))
        (%metric-dropping?-set! m #t)
-       (%warn 'metrics:record! "a point not after its series' newest was dropped" m)])))
+       (report-warning 'metrics:record! "a point of ~a not after its series' newest was dropped" m)])))
 
 (define (%kept! m)
   (unless (%metric-source m) (%metric-dropping?-set! m #f)))
@@ -196,7 +192,7 @@
       [(zero? drops) (hashtable-delete! %dropping source)]
       [(not (hashtable-ref %dropping source #f))
        (hashtable-set! %dropping source #t)
-       (%warn 'metrics:record! "points not after their series' newest were dropped from a reading" source drops)]))
+       (report-warning 'metrics:record! "points of ~a not after their series' newest were dropped from a reading: ~a" source drops)]))
   (for-each (lambda (m) (when (eq? (%metric-source m) source) (%prune-all! m))) %order))
 
 (define (latest m labels)

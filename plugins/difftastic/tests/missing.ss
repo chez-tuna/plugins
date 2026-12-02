@@ -11,5 +11,5 @@
                        (git-mode:refresh-repository repo)
                        (git-status-test:settle!))))])
     (check-equal? '("difft could not be used: no-such-difft did not run")
-                  (map condition-message (filter warning? reports)))
+                  (map (lambda (c) (apply format (condition-message c) (condition-irritants c))) (filter warning? reports)))
     (check-equal? '() (difftastic-test:refined-faces))))

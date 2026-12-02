@@ -385,10 +385,10 @@
     (%showing-reported-set! s (cons procedure (%showing-reported s)))
     (report c)))
 
-(define (%warn-once! s key text)
+(define (%warn-once! s key message . irritants)
   (unless (member key (%showing-warned s))
     (%showing-warned-set! s (cons key (%showing-warned s)))
-    (report (condition (make-warning) (make-who-condition 'transient:add-computed!) (make-message-condition text)))))
+    (apply report-warning 'transient:add-computed! message irritants)))
 
 (define (%call s who procedure check what)
   (guard (c [(not (cancelled? c)) (%report-once! s procedure c) #f])
@@ -515,10 +515,10 @@
       (let ([key (%entry-key e)])
         (cond
           [(not (%printing-key? key))
-           (%warn-once! s key (format "the computed entry ~a is left out: its key is not one printing character" key))
+           (%warn-once! s key "the computed entry ~a is left out: its key is not one printing character" key)
            #f]
           [(or (tables:ref menu key #f) (tables:ref keymap key #f) (assoc key drawn))
-           (%warn-once! s key (format "the computed entry ~a is left out: the menu has its key" key))
+           (%warn-once! s key "the computed entry ~a is left out: the menu has its key" key)
            #f]
           [else (entry-datum e)])))
     (define (group-datums items)

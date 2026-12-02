@@ -60,7 +60,7 @@
   (visit! "src/text.txt")
   (test-user:press! "M-s r")
   (check-equal? '((grep:grep "rg: regex parse error:"))
-                (map (lambda (c) (list (condition-who c) (condition-message c)))
+                (map (lambda (c) (list (condition-who c) (apply format (condition-message c) (condition-irritants c))))
                      (test-runner:reports-during (lambda () (test-user:type! "needle(") (choices)))))
   (quit!))
 

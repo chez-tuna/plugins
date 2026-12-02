@@ -20,10 +20,6 @@
   (read-with-log note-visit! note-saved! note-killed! note-silent-edit! note-rename! flush-logs! logged?
    attach-open-buffers start-writer! stop! ensure-log-folder!)
 
-  (define (warn who message . irritants)
-    (report (condition (make-warning) (make-who-condition who) (make-format-condition)
-                       (make-message-condition message) (make-irritants-condition irritants))))
-
   (define (without-cancels thunk)
     (let ([result #f])
       (dynamic-wind (lambda () (set! result (thunk))) void void)
@@ -460,7 +456,7 @@
       (when aside
         (spawn-task
           (lambda (restore)
-            (warn 'undo-log message (files:abbreviated-path path) (files:abbreviated-path aside)))))))
+            (report-warning 'undo-log message (files:abbreviated-path path) (files:abbreviated-path aside)))))))
 
   (define (start-writer!) (set! writer (undo-log/writer:make compact!)))
 
@@ -468,8 +464,8 @@
 
   (define (stop-writer!)
     (unless (undo-log/writer:stop! writer writer-wait)
-      (warn 'undo-log "the log writer did not finish within ~a seconds; the edits it had not written are not in the logs"
-            writer-wait)))
+      (report-warning 'undo-log "the log writer did not finish within ~a seconds; the edits it had not written are not in the logs"
+        writer-wait)))
 
   (define (stop!)
     (stop-attaching!)

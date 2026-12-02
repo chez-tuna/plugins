@@ -87,8 +87,7 @@
 (define (%refuse-holding! message)
   (unless (equal? %refusal message)
     (set! %refusal message)
-    (report (condition (make-warning) (make-who-condition 'processes)
-              (make-message-condition (string-append message "; held programs run unheld, and end with Tuna"))))))
+    (report-warning 'processes "~a; held programs run unheld, and end with Tuna" message)))
 
 ;; As Emacs's server-ensure-safe-dir: a folder another user can reach
 ;; would let them talk to the user's programs.
@@ -212,7 +211,7 @@
           (with-exception-handler
             (lambda (c)
               (report c)
-              (unless (and (warning? c) (not (serious-condition? c)))
+              (unless (warning-only? c)
                 (k (void))))
             (lambda () (apply procedure arguments)))))))
 
@@ -552,7 +551,7 @@
     (assertion-violation 'processes:report-error-output "not a symbol or string" who))
   (let ([errors (running:error-output process)])
     (when (and errors (fx> (bytevector-length errors) 0))
-      (report (condition (make-warning) (make-who-condition who) (make-message-condition (first-line errors)))))))
+      (report-warning who "~a" (first-line errors)))))
 
 (define (set-buffer! process buffer)
   (check-main-thread 'processes:set-buffer!)
@@ -775,10 +774,9 @@
       (lambda (restore)
         (let ([unclaimed (%unclaimed (%holders))])
           (unless (null? unclaimed)
-            (report (condition (make-warning) (make-who-condition 'processes)
-                      (make-message-condition
-                        (format "held programs no loaded plugin started keep running: ~{~a~^, ~}; processes:stop-unclaimed ends them"
-                          (map %described unclaimed)))))))))))
+            (report-warning 'processes
+              "held programs no loaded plugin started keep running: ~{~a~^, ~}; processes:stop-unclaimed ends them"
+              (map %described unclaimed))))))))
 
 (define (%stop-buffer-processes killed)
   (for-each

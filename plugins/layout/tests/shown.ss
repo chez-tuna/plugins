@@ -30,6 +30,11 @@
 
 (layout:define-container stray (draw draw-drawer) (shown stray-shown))
 
+(define (serious-warning-shown node children focused)
+  (raise (condition (make-warning) (make-error) (make-message-condition "both"))))
+
+(layout:define-container serious-warning (draw draw-drawer) (shown serious-warning-shown))
+
 (define (first-shown node children focused) (list (or focused (car children))))
 
 (layout:define-container one-at-a-time (draw draw-drawer) (shown first-shown))
@@ -141,6 +146,15 @@
                       (check-equal? '("a" "b") (remove "echo" (shown)))
                       (check-equal? '("a" "b") (remove "echo" (shown))))))
     (set! stray? #f)))
+
+(test "a shown clause that raises a warning that is also an error is reported once, and its kind shows every child"
+  (let ([a (view-named "a")] [b (view-named "b")])
+    (check-equal? '((#f "both"))
+                  (test-runner:shown-reports-during
+                    (lambda ()
+                      (layout-test/focus:reset! (row (atom a) (serious-warning '() (atom b))))
+                      (check-equal? '("a" "b") (remove "echo" (shown)))
+                      (check-equal? '("a" "b") (remove "echo" (shown))))))))
 
 (test "a kind that shows its focused child is passed the child that held the view that left, so C-x 0 keeps the tab"
   (let ([b (view-named "b")] [b2 (view-named "b2")] [c (view-named "c")])

@@ -175,7 +175,7 @@
     (views:set-cursor! (car (views:cursors view)) (completion:target-start target) (completion:target-end target))
     ;; A warning matches no clause, so guard raises it again as continuable
     ;; where it was raised and the command goes on after the report.
-    (guard (c [(not (warning? c)) (restore!) (raise c)])
+    (guard (c [(not (warning-only? c)) (restore!) (raise c)])
       (thunk))
     (restore!)))
 
@@ -210,7 +210,7 @@
       [quit? (minibuffer:abort) (%run-action! command target prefix view)]
       [else
        (layout:select! view)
-       (guard (c [(not (warning? c)) (reselect!) (raise c)])
+       (guard (c [(not (warning-only? c)) (reselect!) (raise c)])
          (%run-action! command target prefix view))
        (reselect!)])))
 

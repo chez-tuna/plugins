@@ -517,10 +517,8 @@
                     [(and remade (reattach-run! (car remade) (cdr remade) (%entry-id entry)))
                      (buffers:with-buffer (car remade) (started (car remade)))]
                     [else
-                     (report (condition (make-warning) (make-who-condition 'runs)
-                               (make-message-condition
-                                 (format "the run in ~a ended while Tuna was away, and how it ended was not kept"
-                                   (%entry-name entry)))))]))))
+                     (report-warning 'runs "the run in ~a ended while Tuna was away, and how it ended was not kept"
+                       (%entry-name entry))]))))
             entries)
           (save-runs!))))))
 

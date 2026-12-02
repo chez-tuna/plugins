@@ -276,9 +276,6 @@
           (eq-hashtable-set! sessions frame s)
           s)))
 
-  (define (warning-only? c)
-    (and (warning? c) (not (serious-condition? c))))
-
   ;; Not guard, which allocates more than the rest of a key's lookup; and
   ;; one handler for all the entries, set up again only after one that
   ;; fails, since a handler allocates more than calling an entry.

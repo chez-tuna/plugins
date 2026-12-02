@@ -52,10 +52,6 @@
     (raise (condition (make-stale-condition) (make-who-condition who)
                       (make-message-condition "the buffer does not hold the text its history expects"))))
 
-  (define (warn who message . irritants)
-    (report (condition (make-warning) (make-who-condition who) (make-format-condition)
-                       (make-message-condition message) (make-irritants-condition irritants))))
-
   ;; Tuna's dynamic-wind holds cancels off while its in runs, so the tree,
   ;; the buffer and the records queued never part company halfway.
   (define (without-cancels thunk)
@@ -720,7 +716,7 @@
                 (start-unrecorded! b)))))))
 
   (define (start-unrecorded! b)
-    (warn 'undo "edits were made that undo could not record, so the history of ~a starts again" (buffers:name b))
+    (report-warning 'undo "edits were made that undo could not record, so the history of ~a starts again" (buffers:name b))
     (mark-dirty! (begin-history! b (document:length (buffers:document b)) (buffers:version b))))
 
   (define (amalgamate-history! h command)
@@ -1058,8 +1054,8 @@
 
   (define (start-again! h)
     (let ([c (history-current h)])
-      (warn 'undo:limit "an edit group is larger than the limit, so the history of ~a starts again"
-            (buffers:name (history-buffer h)))
+      (report-warning 'undo:limit "an edit group is larger than the limit, so the history of ~a starts again"
+        (buffers:name (history-buffer h)))
       (hashtable-clear! (history-states h))
       (hashtable-set! (history-states h) (state-id c) c)
       (state-parent-set! c #f)

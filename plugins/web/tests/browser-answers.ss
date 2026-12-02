@@ -34,7 +34,7 @@
   (check-equal? 7 (web:ask-page client "shared" #f)))
 
 (test "a script named as a module of the page's own is reported and left out"
-  (check-equal? '((web:scripts "the name of a module of the page's own" (tuna)))
+  (check-equal? '((web:scripts "~s is the name of a module of the page's own" (tuna)))
                 (map (lambda (c) (list (condition-who c) (condition-message c) (condition-irritants c)))
                      (test-runner:reports-during
                        (lambda ()

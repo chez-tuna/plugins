@@ -190,7 +190,7 @@
 (define (%keys-of-row spec view)
   (let ([name (%row-name spec)])
     (or (%row-keys spec)
-        (guard (c [(not (or (cancelled? c) (and (warning? c) (not (serious-condition? c))))) (%row-failed! name c)])
+        (guard (c [(not (or (cancelled? c) (warning-only? c))) (%row-failed! name c)])
           (let ([r (views:call-with-view view (lambda () ((%row-show spec) view)))])
             (cond
               [(not r) (set! %failing (remq name %failing)) #f]

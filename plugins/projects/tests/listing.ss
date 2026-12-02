@@ -54,7 +54,8 @@
       (check-equal? 1 (length reported))
       (check (warning? (car reported)))
       (check-equal? 'projects:list-files (condition-who (car reported)))
-      (check-equal? "fatal: not a git repository (or any of the parent directories): .git" (condition-message (car reported))))))
+      (check-equal? "fatal: not a git repository (or any of the parent directories): .git"
+        (apply format (condition-message (car reported)) (condition-irritants (car reported)))))))
 
 (test "the procedure a listing returns stops it: nothing more comes, and calling it again does nothing"
   (let* ([calls 0] [stop (projects:list-files (projects:find (projects-test/trees:path "src/app")) (lambda (files) (set! calls (+ calls 1))))])

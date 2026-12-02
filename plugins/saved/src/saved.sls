@@ -91,8 +91,7 @@
 (define (%rejected-file file) (string-append file ".rejected"))
 
 (define (%report-rejection! file reason)
-  (report (condition (make-warning) (make-who-condition 'saved:define-saved)
-            (make-message-condition (format "~a ~a; it is moved to ~a" file reason (%rejected-file file))))))
+  (report-warning 'saved:define-saved "~a ~a; it is moved to ~a" file reason (%rejected-file file)))
 
 (define (%reject! file reason)
   (%report-rejection! file reason)

@@ -53,9 +53,9 @@
        (test-runner:reports-during (lambda () (thunk) (test-runner:wait-for-batch)))))
 
 (test "an entry whose name is not 1 to 64 letters, digits and hyphens, or whose value is no procedure, is reported once and serves nothing"
-  (check-equal? '((web:upload-handlers "not 1 to 64 letters, digits and hyphens" ("bad name")))
+  (check-equal? '((web:upload-handlers "the name ~s is not 1 to 64 letters, digits and hyphens" ("bad name")))
     (refusals-of (lambda () (tables:set! web:upload-handlers "bad name" (lambda (client bytes) (void))))))
-  (check-equal? '((web:upload-handlers "not a procedure" (symbol)))
+  (check-equal? '((web:upload-handlers "~s is not a procedure" (symbol)))
     (refusals-of (lambda () (tables:set! web:upload-handlers "not-one" 'symbol))))
   (check-equal? '() (refusals-of (lambda () (tables:set! web:upload-handlers "count" (lambda (client bytes) (void))))))
   (check-equal? 404 (upload "not-one" (web-test/http:id (web-test/http:page)) "x")))

@@ -21,7 +21,7 @@
 (test "a saved layout its check refuses is set aside with a warning naming its file, and one view of the first buffer is shown"
   (check-equal? 1 (length reported))
   (check (warning? (car reported)))
-  (check (contains? (condition-message (car reported)) "layout/saved-layout.ss"))
+  (check (contains? (let ([c (car reported)]) (apply format (condition-message c) (condition-irritants c))) "layout/saved-layout.ss"))
   (let ([tree (car (document:datums (buffers:document layout:buffer)))] [v (layout:selected-view)])
     (check-equal? (list 'layout:region '((unsplittable . #t) (dedicated . #t))
                         (list 'layout:region '((other-view . #t)) (vector 'views:view (list (cons 'view (views:id v)) (cons 'buffer "notes")))))
