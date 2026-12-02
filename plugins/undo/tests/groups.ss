@@ -25,6 +25,16 @@
     (check-equal? "654321abc\n" (undo-test/edits:text b)))
   (undo-test/edits:take-said!))
 
+(test "a command that follows edits made outside a command in the same batch starts a group of its own"
+  (let ([b (buffers:make "output" "ab\n")])
+    (buffers:replace! b 1 1 "X")
+    (undo-test/edits:run-in b undo-test/edits:insert 2 "y")
+    (test-user:settle)
+    (check-equal? '("Xyab\n" (#f 0 1)) (list (undo-test/edits:text b) (undo-test/edits:parents b)))
+    (undo-test/edits:run-in b undo:undo 1)
+    (check-equal? "Xab\n" (undo-test/edits:text b)))
+  (undo-test/edits:take-said!))
+
 (test "undo and redo take a positive count, a current buffer and a buffer"
   (for-each (lambda (n) (check-raises (undo-test/edits:raised? 'undo:undo "undo takes a count of 1 or more") (undo:undo n))) '(0 -1))
   (for-each (lambda (n) (check-raises (undo-test/edits:raised? 'undo:undo "not a positive count") (undo:undo n))) '(1.5 x))

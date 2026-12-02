@@ -1,0 +1,5 @@
+(library chez-parakeet
+  (git "https://github.com/jaybonthius/chez-parakeet.git")
+  (commit "3b73ddc04359f15e03f8dce2190f97cf53bdfdc5")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/build/gen"))
+  (build "make" "native"))

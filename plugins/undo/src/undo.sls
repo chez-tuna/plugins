@@ -493,6 +493,11 @@
       (without-cancels
         (lambda ()
           (release-escaped!)
+          (for-each
+            (lambda (h)
+              (let ([o (history-open h)])
+                (when (and o (not (state-command o))) (close-group! h))))
+            dirty)
           (set! run (fx+ run 1))
           (set! command-buffer b)
           (set! command-points points)))))
