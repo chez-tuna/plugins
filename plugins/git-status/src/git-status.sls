@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (git-log) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (keys) (commands) (files)
+(import (git-mode) (git) (git-log) (git-diff) (diff) (diff-sections) (ui) (buffers) (document) (views) (layout) (keys) (commands) (files)
         (ask) (modes) (transient) (faces) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -339,6 +339,41 @@
     (assertion-violation 'git-status:show "not a repository or #f" repository))
   (when repository
     (%show! repository)))
+
+(define (%list-children b type)
+  (let ([l (find (lambda (s) (eq? (ui:section-type s) type)) (ui:top-sections b))])
+    (if l (ui:section-children l) '())))
+
+;; As Magit's magit-status--goto-file-position: a changed line in the
+;; unstaged changes, then in the staged ones, then a hunk's line in
+;; either, then the file's heading in either.
+(define (%goto-file-position! b path line column)
+  (let-values ([(unstaged u) (git-diff:locate-file-position (%list-children b 'unstaged) path line column)]
+               [(staged s) (git-diff:locate-file-position (%list-children b 'staged) path line column)])
+    (let ([at (cond
+                [(eq? u 'line) unstaged]
+                [(eq? s 'line) staged]
+                [(eq? u 'hunk) unstaged]
+                [(eq? s 'hunk) staged]
+                [else (or unstaged staged)])])
+      (when at
+        (git-diff:go-to-place! b at)))))
+
+(commands:define-command (show-here)
+  "Saves the repository's file buffers without asking, shows the status buffer and puts point on the visited file's line in its unstaged changes, else in its staged changes."
+  (let* ([repository (git-mode:current-repository)] [from (buffers:current)] [view (views:current)]
+         [path (and from (files:path from))] [root (git:repository-root repository)])
+    (for-each (lambda (b) (when (buffers:modified? b) (files:save-buffer b)))
+              (filter (lambda (b) (let ([p (files:path b)]) (and p (fx>= (string-length p) (string-length root))
+                                                                  (string=? (substring p 0 (string-length root)) root))))
+                      (files:buffers)))
+    (let ([place (and path view (eq? (views:buffer view) from)
+                      (let* ([doc (buffers:document from)] [p (views:point view)] [line (document:line doc p)])
+                        (list (substring path (string-length root) (string-length path)) line
+                              (document:column doc p (buffers:with-buffer from (views:tab-width))))))])
+      (%show! repository)
+      (when place
+        (apply %goto-file-position! (%status-buffer repository) place)))))
 
 (define (%existing-ancestor folder)
   (let loop ([f (substring folder 0 (fx- (string-length folder) 1))])

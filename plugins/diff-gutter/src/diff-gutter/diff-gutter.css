@@ -1,0 +1,54 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .diff-gutter-mark {
+    display: block;
+    inline-size: 0.3em;
+    block-size: 100%;
+    color: var(--diff-gutter-changed-color, var(--tuna-info));
+    background-color: currentColor;
+  }
+
+  .diff-gutter-mark[data-kind="added"] {
+    color: var(--diff-gutter-added-color, var(--tuna-added));
+  }
+
+  /* Deleted lines have no line of their own, so the mark is a notch at
+     the top of the line after them, as diff-hl marks the next line. */
+  .diff-gutter-mark[data-kind="deleted"] {
+    color: var(--diff-gutter-deleted-color, var(--tuna-removed));
+    inline-size: 0.6em;
+    block-size: 0.3em;
+  }
+
+  .diff-gutter-mark[data-hollow] {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 var(--tuna-border-width-1, 1px) currentColor;
+  }
+
+  .diff-gutter-old {
+    padding-block: var(--tuna-space-1, 0.125rem);
+    border-block: var(--tuna-border-width-1, 1px) solid var(--diff-gutter-old-border, var(--tuna-border));
+  }
+
+  .diff-gutter-buttons {
+    display: flex;
+    gap: var(--diff-gutter-buttons-gap, var(--tuna-space-2, 0.25rem));
+    padding-block: var(--tuna-space-1, 0.125rem);
+    font-family: var(--tuna-font-ui);
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .diff-gutter-mark {
+      forced-color-adjust: none;
+      background-color: CanvasText;
+    }
+
+    .diff-gutter-mark[data-hollow] {
+      background-color: transparent;
+      box-shadow: inset 0 0 0 1px CanvasText;
+    }
+  }
+}

@@ -100,7 +100,20 @@
   (sealed #t)
   (fields tagger date message))
 
-(define-enumeration file-state (up-to-date modified added conflict removed missing) %file-states)
+(define-enumeration file-state (up-to-date modified added conflict removed missing renamed type-changed untracked ignored)
+  %file-states)
+
+(define-record-type (%blame %make-blame blame?)
+  (sealed #t)
+  (fields chunks commits))
+
+(define-record-type (%blame-chunk %make-blame-chunk blame-chunk?)
+  (sealed #t)
+  (fields commit original-line final-line count path previous-commit previous-path))
+
+(define-record-type (%blame-commit %make-blame-commit blame-commit?)
+  (sealed #t)
+  (fields author author-time committer committer-time summary))
 
 (define-enumeration stash-part (both index worktree) %stash-parts)
 
@@ -1507,3 +1520,221 @@
               '()
               (output-lines (%query-with-globals repository (remove "--literal-pathspecs" (global-arguments))
                               (append '("rev-list" "--boundary") revisions '("--") files) #f))))
+
+;; {index} names the index's version, as Magit's blob buffers name it.
+(define (%object-name revision path)
+  (string-append (if (string=? revision "{index}") "" revision) ":" path))
+
+(define (%check-object who repository revision path)
+  (check-repository who repository)
+  (%check-string who revision)
+  (%check-string who path))
+
+;; A path a revision does not hold, or a revision that does not exist, as
+;; HEAD before the first commit, is no failure: the version is missing.
+(define (%object-bytes repository arguments name)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) arguments #f)])
+    (cond
+      [(eqv? status 0) out]
+      [(let-values ([(status out err) (call-git (vector-ref repository 1) (list "cat-file" "-e" name) #f)])
+         (not (eqv? status 0)))
+       #f]
+      [else (raise (failure-condition (%make-command repository arguments status (list err out) (list out) #f #f #f)))])))
+
+(define (blob repository revision path)
+  (%check-object 'git:blob repository revision path)
+  (let ([name (%object-name revision path)])
+    (%object-bytes repository (list "cat-file" "blob" name) name)))
+
+(define (working-text repository revision path)
+  (%check-object 'git:working-text repository revision path)
+  (let ([name (%object-name revision path)])
+    (%object-bytes repository (list "cat-file" "--filters" name) name)))
+
+(define file-history
+  (case-lambda
+    [(repository revision path) (file-history repository revision path #f)]
+    [(repository revision path count)
+     (%check-object 'git:file-history repository revision path)
+     (unless (or (not count) (and (fixnum? count) (fx> count 0)))
+       (assertion-violation 'git:file-history "not a positive fixnum or #f" count))
+     (let loop ([ls (filter (lambda (l) (not (string=? l "")))
+                            (lines (query repository (append '("log" "--format=%h" "--name-only" "--follow")
+                                                             (if count (list (format "-~a" count)) '())
+                                                             (list revision "--" path)))))]
+                [acc '()])
+       (if (or (null? ls) (null? (cdr ls)))
+           (reverse acc)
+           (loop (cddr ls) (cons (cons (car ls) (cadr ls)) acc))))]))
+
+(define (%field-value line prefix)
+  (and (starts-with? line prefix) (substring line (string-length prefix) (string-length line))))
+
+;; git blame --incremental gives each chunk as its commit, original and
+;; final line and count, then the commit's details the first time it
+;; names it, then previous and filename; chunks come in the order git
+;; finds them.
+(define (%blame-of output)
+  (let ([commits (make-hashtable string-hash string=?)])
+    (let loop ([ls (lines output)] [chunks '()])
+      (cond
+        [(null? ls)
+         (%make-blame (list-sort (lambda (a b) (fx< (%blame-chunk-final-line a) (%blame-chunk-final-line b))) chunks) commits)]
+        [(string=? (car ls) "") (loop (cdr ls) chunks)]
+        [else
+         (let* ([head (words (car ls))]
+                [commit (car head)])
+           (let fields ([ls (cdr ls)] [author ""] [author-time 0] [committer ""] [committer-time 0] [summary ""]
+                        [previous #f] [previous-path #f])
+             (let ([line (if (null? ls) "filename " (car ls))])
+               (cond
+                 [(%field-value line "filename ")
+                  => (lambda (path)
+                       (unless (hashtable-contains? commits commit)
+                         (hashtable-set! commits commit (%make-blame-commit author author-time committer committer-time summary)))
+                       (loop (if (null? ls) ls (cdr ls))
+                             (cons (%make-blame-chunk commit (string->number (cadr head)) (string->number (caddr head))
+                                                      (string->number (cadddr head)) path previous previous-path)
+                                   chunks)))]
+                 [(%field-value line "author-time ")
+                  => (lambda (v) (fields (cdr ls) author (or (string->number v) 0) committer committer-time summary previous previous-path))]
+                 [(%field-value line "committer-time ")
+                  => (lambda (v) (fields (cdr ls) author author-time committer (or (string->number v) 0) summary previous previous-path))]
+                 [(%field-value line "author ")
+                  => (lambda (v) (fields (cdr ls) v author-time committer committer-time summary previous previous-path))]
+                 [(%field-value line "committer ")
+                  => (lambda (v) (fields (cdr ls) author author-time v committer-time summary previous previous-path))]
+                 [(%field-value line "summary ")
+                  => (lambda (v) (fields (cdr ls) author author-time committer committer-time v previous previous-path))]
+                 [(%field-value line "previous ")
+                  => (lambda (v)
+                       (let ([space (let find ([i 0]) (if (char=? (string-ref v i) #\space) i (find (fx+ i 1))))])
+                         (fields (cdr ls) author author-time committer committer-time summary
+                                 (substring v 0 space) (substring v (fx+ space 1) (string-length v)))))]
+                 [else (fields (cdr ls) author author-time committer committer-time summary previous previous-path)]))))]))))
+
+(define (blame repository path arguments source)
+  (check-repository 'git:blame repository)
+  (%check-string 'git:blame path)
+  (%check-strings 'git:blame arguments)
+  (unless (or (string? source) (bytevector? source))
+    (assertion-violation 'git:blame "not a revision or bytes" source))
+  (let ([arguments (append '("blame" "--incremental") arguments
+                           (if (string? source) (list source) '("--contents" "-"))
+                           (list "--" path))])
+    (%blame-of (guard (c [(failed-condition? c) (log-failed! (failure-command c)) (raise c)])
+                 (query repository arguments (and (bytevector? source) source))))))
+
+(define (blame-chunks blame) ((%checked 'git:blame-chunks blame? "not a blame" %blame-chunks) blame))
+
+(define (blame-commit-of blame chunk)
+  (unless (blame? blame)
+    (assertion-violation 'git:blame-commit-of "not a blame" blame))
+  (unless (blame-chunk? chunk)
+    (assertion-violation 'git:blame-commit-of "not a blame chunk" chunk))
+  (hashtable-ref (%blame-commits blame) (%blame-chunk-commit chunk) #f))
+
+(define (blame-chunk-commit chunk) ((%checked 'git:blame-chunk-commit blame-chunk? "not a blame chunk" %blame-chunk-commit) chunk))
+
+(define (blame-chunk-original-line chunk)
+  ((%checked 'git:blame-chunk-original-line blame-chunk? "not a blame chunk" %blame-chunk-original-line) chunk))
+
+(define (blame-chunk-final-line chunk)
+  ((%checked 'git:blame-chunk-final-line blame-chunk? "not a blame chunk" %blame-chunk-final-line) chunk))
+
+(define (blame-chunk-count chunk) ((%checked 'git:blame-chunk-count blame-chunk? "not a blame chunk" %blame-chunk-count) chunk))
+
+(define (blame-chunk-path chunk) ((%checked 'git:blame-chunk-path blame-chunk? "not a blame chunk" %blame-chunk-path) chunk))
+
+(define (blame-chunk-previous-commit chunk)
+  ((%checked 'git:blame-chunk-previous-commit blame-chunk? "not a blame chunk" %blame-chunk-previous-commit) chunk))
+
+(define (blame-chunk-previous-path chunk)
+  ((%checked 'git:blame-chunk-previous-path blame-chunk? "not a blame chunk" %blame-chunk-previous-path) chunk))
+
+(define (blame-commit-author commit) ((%checked 'git:blame-commit-author blame-commit? "not a blame commit" %blame-commit-author) commit))
+
+(define (blame-commit-author-time commit)
+  ((%checked 'git:blame-commit-author-time blame-commit? "not a blame commit" %blame-commit-author-time) commit))
+
+(define (blame-commit-committer commit)
+  ((%checked 'git:blame-commit-committer blame-commit? "not a blame commit" %blame-commit-committer) commit))
+
+(define (blame-commit-committer-time commit)
+  ((%checked 'git:blame-commit-committer-time blame-commit? "not a blame commit" %blame-commit-committer-time) commit))
+
+(define (blame-commit-summary commit) ((%checked 'git:blame-commit-summary blame-commit? "not a blame commit" %blame-commit-summary) commit))
+
+(define zero-commit "0000000000000000000000000000000000000000")
+
+;; A commit a blame names only as another chunk's previous one, as a
+;; blame in reverse does, has its details read alone.
+(define (blame-commit-at repository revision)
+  (check-repository 'git:blame-commit-at repository)
+  (%check-string 'git:blame-commit-at revision)
+  (let ([fields (split-bytes (query repository (list "log" "-1" "--no-walk" "--format=%an%x00%at%x00%cn%x00%ct%x00%s" revision "--")) 0)])
+    (%make-blame-commit (text (list-ref fields 0)) (or (string->number (text (list-ref fields 1))) 0)
+                        (text (list-ref fields 2)) (or (string->number (text (list-ref fields 3))) 0)
+                        (%without-final-newlines (text (list-ref fields 4))))))
+
+(define (index-entry repository path)
+  (check-repository 'git:index-entry repository)
+  (%check-string 'git:index-entry path)
+  (let ([ls (filter (lambda (l) (not (string=? l ""))) (lines (query repository (list "ls-files" "-s" "--" path))))])
+    (and (pair? ls)
+         (let ([fields (words (car ls))])
+           (cons (car fields) (cadr fields))))))
+
+;; As Magit's magit-update-index: the blob is written with the path's
+;; clean filter, and the entry keeps its mode; a path the index does not
+;; hold is added as a plain file.
+(define (write-index! repository path bytes)
+  (check-repository 'git:write-index! repository)
+  (%check-string 'git:write-index! path)
+  (unless (bytevector? bytes)
+    (assertion-violation 'git:write-index! "not a bytevector" bytes))
+  (let ([object (%line-of (query repository (list "hash-object" "-w" "--stdin" (string-append "--path=" path)) bytes))]
+        [mode (let ([entry (index-entry repository path)]) (if entry (car entry) "100644"))])
+    (run repository (list "update-index" "--add" "--cacheinfo" (string-append mode "," object "," path)))
+    (void)))
+
+;; Of a path in both areas, a conflict, an addition, a rename and a type
+;; change outrank a modification, as VS Code's explorer letters them.
+(define (file-states-under repository folder)
+  (check-repository 'git:file-states-under repository)
+  (%check-string 'git:file-states-under folder)
+  (let loop ([tokens (split-bytes (query repository (list "status" "--porcelain=v2" "-z" "--untracked-files=normal"
+                                                          "--ignored=matching" "--" (if (string=? folder "") "." folder)))
+                                  0)]
+             [acc '()])
+    (if (null? tokens)
+        (reverse acc)
+        (let* ([token (car tokens)]
+               [kind (if (fx> (bytevector-length token) 1) (integer->char (bytevector-u8-ref token 0)) #\space)])
+          (case kind
+            [(#\1 #\2 #\u)
+             (let* ([x (integer->char (bytevector-u8-ref token 2))] [y (integer->char (bytevector-u8-ref token 3))]
+                    [path (text (%sub-bytes token (let skip ([i 0] [spaces 0])
+                                                     (if (fx= spaces (case kind [(#\1) 8] [(#\2) 9] [else 10]))
+                                                         i
+                                                         (skip (fx+ i 1) (if (fx= (bytevector-u8-ref token i) 32) (fx+ spaces 1) spaces))))
+                                            (bytevector-length token)))]
+                    [state (cond
+                             [(char=? kind #\u) 'conflict]
+                             [(or (char=? x #\A) (char=? y #\A)) 'added]
+                             [(or (char=? x #\R) (char=? y #\R)) 'renamed]
+                             [(or (char=? x #\T) (char=? y #\T)) 'type-changed]
+                             [else 'modified])])
+               (loop (if (char=? kind #\2) (cddr tokens) (cdr tokens)) (cons (cons path state) acc)))]
+            [(#\?) (loop (cdr tokens) (cons (cons (text (%sub-bytes token 2 (bytevector-length token))) 'untracked) acc))]
+            [(#\!) (loop (cdr tokens) (cons (cons (text (%sub-bytes token 2 (bytevector-length token))) 'ignored) acc))]
+            [else (loop (cdr tokens) acc)])))))
+
+(define (tracked-files repository revision)
+  (check-repository 'git:tracked-files repository)
+  (%check-string 'git:tracked-files revision)
+  (map text (split-bytes (if (string=? revision "{index}")
+                             (query repository '("ls-files" "-z"))
+                             (query repository (list "ls-tree" "-r" "-z" "--name-only" revision)))
+                         0)))
+

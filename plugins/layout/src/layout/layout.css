@@ -102,8 +102,9 @@
     padding-block-start: var(--tuna-space-2, 0.25rem);
   }
 
+  /* Views adds its gutter to the space at the text's start. */
   .layout-view:not(.locked) > .view {
-    padding-inline: var(--tuna-space-4, 0.5rem);
+    --views-padding-inline: var(--tuna-space-4, 0.5rem);
   }
 
   /* An inset shadow paints under the part's children, so a status line

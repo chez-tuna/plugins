@@ -335,6 +335,24 @@
     [(w input on-result) (start-job w input on-result (lambda (ended) (void)))]
     [(w input on-result on-end) (start-job w input on-result on-end)]))
 
+;; The job's raise is reported as it ends, and raised again here, in the
+;; task that waits for it.
+(define (call w input)
+  (unless (current-task)
+    (assertion-violation 'jobs:call "not in a task"))
+  (let ([result #f] [given? #f])
+    (suspend
+      (lambda (resume)
+        (start-job w input
+          (lambda (v) (set! result v) (set! given? #t))
+          (lambda (ended)
+            (resume
+              (lambda ()
+                (cond
+                  [(condition? ended) (raise ended)]
+                  [given? result]
+                  [else (error 'jobs:call "the job ended with no result" w)])))))))))
+
 (define (send! j v) (send-to-job! j v))
 
 (define (stop! j) (stop-job! j))

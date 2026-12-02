@@ -332,7 +332,23 @@ function following(view, st) {
   return view.getAttribute("data-place-kind") === "follow" && !st.hand;
 }
 
+// A gutter's box reaches the end of the widest text the view lays out.
+// The boxes count in the scroll width, so an extent read from it would
+// hold the scroll width up after the widest line shrank.
+function writeTextExtent(view) {
+  if (!sideways(view) || view.querySelector(":scope > .view-lines .view-gutter") === null) return;
+  const start = textLeft(view) - view.scrollLeft;
+  let widest = 0;
+  for (const line of ownLines(view)) {
+    const all = pieces(line);
+    const right = all.length > 0 ? all[all.length - 1].getBoundingClientRect().right : textBox(line).right;
+    widest = Math.max(widest, right - start);
+  }
+  setStyle(view, "--views-text-extent", px(widest));
+}
+
 function afterChange(view, st, fresh) {
+  writeTextExtent(view);
   const lines = view.querySelector(":scope > .view-lines");
   if (lines !== st.lines) {
     if (st.lines) sizes.unobserve(st.lines);

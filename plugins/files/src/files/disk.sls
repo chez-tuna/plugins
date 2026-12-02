@@ -3,9 +3,10 @@
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
           rename-path copy-path delete-path trash-path make-new-folder
-          contents-document contents-length contents-hash contents-bom? contents-crlf? contents-missing?
+          contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
-          disk-fingerprint)
+          disk-fingerprint
+          decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?)
   (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths))
 
   ;; Each call that can wait on a slow or network file system lets other
@@ -154,26 +155,39 @@
     (document:replace (document:from-datum '(buffers:text ())) 1 1 (document:from-utf8 bytes)))
 
   ;; A file's contents as read, a vector since a job sends plain data only.
-  (define (make-contents doc length hash bom crlf missing folder-missing write-protected)
-    (vector doc length hash bom crlf missing folder-missing write-protected))
+  (define (make-contents doc length hash format missing folder-missing write-protected)
+    (vector doc length hash format missing folder-missing write-protected))
   (define (contents-document c) (vector-ref c 0))
   (define (contents-length c) (vector-ref c 1))
   (define (contents-hash c) (vector-ref c 2))
-  (define (contents-bom? c) (vector-ref c 3))
-  (define (contents-crlf? c) (vector-ref c 4))
-  (define (contents-missing? c) (vector-ref c 5))
-  (define (contents-folder-missing? c) (vector-ref c 6))
-  (define (contents-write-protected? c) (vector-ref c 7))
+  (define (contents-format c) (vector-ref c 3))
+  (define (contents-missing? c) (vector-ref c 4))
+  (define (contents-folder-missing? c) (vector-ref c 5))
+  (define (contents-write-protected? c) (vector-ref c 6))
 
-  (define (decode bytes write-protected)
+  ;; A text format is plain data, so a job can take and return one.
+  (define (make-text-format bom crlf) (vector 'text-format bom crlf))
+  (define (text-format? v)
+    (and (vector? v) (fx= (vector-length v) 3) (eq? (vector-ref v 0) 'text-format)
+         (boolean? (vector-ref v 1)) (boolean? (vector-ref v 2))))
+  (define (text-format-bom? f) (vector-ref f 1))
+  (define (text-format-crlf? f) (vector-ref f 2))
+  (define plain-text-format (make-text-format #f #f))
+
+  (define (decode-bytes bytes)
+    (unless (bytevector? bytes)
+      (assertion-violation 'decode-bytes "not a bytevector" bytes))
     (let* ([bom (bom? bytes)]
            [start (if bom 3 0)]
            [crlf (crlf? bytes start)])
-      (make-contents (text-document (text-bytes bytes start crlf))
+      (values (text-document (text-bytes bytes start crlf)) (make-text-format bom crlf))))
+
+  (define (decode bytes write-protected)
+    (let-values ([(doc format) (decode-bytes bytes)])
+      (make-contents doc
                      (bytevector-length bytes)
                      (fnv bytes 0 (bytevector-length bytes) fnv-basis)
-                     bom
-                     crlf
+                     format
                      #f
                      #f
                      write-protected)))
@@ -183,7 +197,7 @@
     (if (file-exists? path)
         (decode (read-bytes path) (not (writable? path)))
         (let ([folder (path-parent path)])
-          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis #f #f #t (not (file-directory? folder))
+          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis plain-text-format #t (not (file-directory? folder))
                          (and (file-directory? folder) (not (writable? folder)))))))
 
   (define (char-token doc i)
@@ -210,30 +224,74 @@
           [(char=? (string-ref s i) #\newline) (loop (fx+ i 1) (cons (fx+ i 1) starts))]
           [else (loop (fx+ i 1) starts)]))))
 
-  ;; Each distinct line is numbered, so lines compare as fixnums. A line
-  ;; of the buffer's text holding U+FFFC may hold an atom, which no line
-  ;; read from a file is, so it matches nothing.
-  (define (line-ids s bounds numbers atoms?)
+  ;; Chez's string-hash reads a long string's ends and a sample of its
+  ;; middle, so lines that differ only in their middle, as generated data
+  ;; often do, would all collide.
+  (define (line-hash line)
+    (let ([n (string-length line)])
+      (let loop ([i 0] [h fnv-basis])
+        (if (fx= i n)
+            h
+            (loop (fx+ i 1) (fxand (fx* (fxxor h (char->integer (string-ref line i))) 16777619) #xFFFFFFFF))))))
+
+  (define (make-line-numbers) (make-hashtable line-hash string=?))
+
+  ;; An atom reads as U+FFFC, so a line holding one is keyed by the atom's
+  ;; datum too: two lines are the same only if their atoms are.
+  (define (line-key doc s start end)
+    (if (let loop ([i start]) (and (fx< i end) (or (char=? (string-ref s i) #\xFFFC) (loop (fx+ i 1)))))
+        (let-values ([(out extract) (open-string-output-port)])
+          (do ([i start (fx+ i 1)]) ((fx= i end) (extract))
+            (let ([c (string-ref s i)])
+              (write-char c out)
+              (when (char=? c #\xFFFC)
+                (let-values ([(t p) (char-token doc i)])
+                  (when (document:node? t)
+                    (write (document:datums (document:slice doc p (fx+ p 1))) out)))))))
+        (substring s start end)))
+
+  ;; Each distinct line is numbered, so lines compare as fixnums.
+  (define (line-ids doc s bounds numbers)
     (let* ([count (fx- (vector-length bounds) 1)] [ids (make-vector count)])
       (do ([k 0 (fx+ k 1)]) ((fx= k count) ids)
-        (let ([start (vector-ref bounds k)] [end (vector-ref bounds (fx+ k 1))])
+        (let ([line (line-key doc s (vector-ref bounds k) (vector-ref bounds (fx+ k 1)))])
           (vector-set! ids k
-            (if (and atoms? (let loop ([i start]) (and (fx< i end) (or (char=? (string-ref s i) #\xFFFC) (loop (fx+ i 1))))))
-                (fx- -1 k)
-                (let ([line (substring s start end)])
-                  (or (hashtable-ref numbers line #f)
-                      (let ([id (hashtable-size numbers)])
-                        (hashtable-set! numbers line id)
-                        id)))))))))
+            (or (hashtable-ref numbers line #f)
+                (let ([id (hashtable-size numbers)])
+                  (hashtable-set! numbers line id)
+                  id)))))))
+
+  (define (line-hunks old new)
+    (unless (document? old)
+      (assertion-violation 'line-hunks "not a document" old))
+    (unless (document? new)
+      (assertion-violation 'line-hunks "not a document" new))
+    (let* ([a (document:text old)]
+           [b (document:text new)]
+           [numbers (make-line-numbers)])
+      (map (lambda (h) (list (hunk-old-start h) (hunk-old-end h) (hunk-new-start h) (hunk-new-end h)))
+           (vector-diff (line-ids old a (line-bounds a) numbers) (line-ids new b (line-bounds b) numbers) fx=))))
+
+  ;; A line inside a change keeps its place in it, as far as the change
+  ;; reaches on the new side, and says it was changed.
+  (define (new-line hunks line)
+    (let loop ([hunks hunks] [shift 0])
+      (if (null? hunks)
+          (values (fx+ line shift) #f)
+          (let* ([h (car hunks)] [os (car h)] [oe (cadr h)] [ns (caddr h)] [ne (cadddr h)])
+            (cond
+              [(fx< line os) (values (fx+ line shift) #f)]
+              [(fx< line oe) (values (fx+ ns (fxmin (fx- line os) (fxmax 0 (fx- ne ns 1)))) #t)]
+              [else (loop (cdr hunks) (fx+ shift (fx- (fx- ne ns) (fx- oe os))))])))))
 
   (define (changed-hunks old new)
     (let* ([a (document:text old)]
            [b (document:text new)]
            [a-bounds (line-bounds a)]
            [b-bounds (line-bounds b)]
-           [numbers (make-hashtable string-hash string=?)]
-           [a-ids (line-ids a a-bounds numbers #t)]
-           [b-ids (line-ids b b-bounds numbers #f)])
+           [numbers (make-line-numbers)]
+           [a-ids (line-ids old a a-bounds numbers)]
+           [b-ids (line-ids new b b-bounds numbers)])
       (define (same? i j)
         (let ([c (string-ref a i)])
           (and (char=? c (string-ref b j))
@@ -263,9 +321,16 @@
     (let ([contents (decode (read-bytes path) (not (writable? path)))])
       (cons contents (changed-hunks old (contents-document contents)))))
 
-  (define (encode doc bom crlf)
-    (let-values ([(out extract) (open-bytevector-output-port)])
-      (when bom (put-bytevector out #vu8(#xEF #xBB #xBF)))
+  (define (encode-document doc format)
+    (unless (document? doc)
+      (assertion-violation 'encode-document "not a document" doc))
+    (unless (text-format? format)
+      (assertion-violation 'encode-document "not a text format" format))
+    (encode doc format))
+
+  (define (encode doc format)
+    (let-values ([(out extract) (open-bytevector-output-port)] [(crlf) (text-format-crlf? format)])
+      (when (text-format-bom? format) (put-bytevector out #vu8(#xEF #xBB #xBF)))
       (document:for-each-utf8-chunk doc 0 (document:length doc)
         (lambda (bv start end)
           (if crlf
@@ -339,13 +404,13 @@
       (mkdir folder))
     #t)
 
-  (define (save-file path doc bom crlf)
+  (define (save-file path doc format)
     (let ([folder (path-parent path)])
       (unless (file-directory? folder)
         (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
                           (make-irritants-condition (list folder)))))
       (check-not-folder path)
-      (let ([bytes (encode doc bom crlf)])
+      (let ([bytes (encode doc format)])
         (unless (and (not (and (file-exists? path) (in-place? path)))
                      (write-by-rename! path bytes))
           (write-in-place! path bytes))

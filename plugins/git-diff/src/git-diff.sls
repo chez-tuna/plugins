@@ -33,6 +33,7 @@
 (define (%spec-fields spec) (list (%spec-kind spec) (%spec-range spec) (%spec-files spec) (%spec-tag spec)))
 
 
+
 (define-enumeration header (author author-date commit commit-date) %headers)
 
 (define-enumeration related-ref (parents merged contained follows precedes) %related-refs)
@@ -135,21 +136,44 @@
 
 (define (%revision-attributes revision) (if revision `((revision . ,revision)) '()))
 
-(define (%file-sections files revision)
-  (map (lambda (f) (diff-sections:file-section f (%revision-attributes revision) git-mode:file-section)) files))
+(define %file-sections
+  (case-lambda
+    [(files revision) (%file-sections files revision #f)]
+    [(files revision old)
+     (map (lambda (f) (diff-sections:file-section f (append (%revision-attributes revision) (if old `((old-revision . ,old)) '()))
+                                                  git-mode:file-section))
+          files)]))
 
 (define (%diffstat files revision)
   (if (and (diffstat?) (pair? files))
       (list (diff-sections:diffstat-section files (%revision-attributes revision) git-mode:file-section))
       '()))
 
+;; A line's old version, which visiting a removed line opens, is the
+;; range's start, or for A...B the merge base, as Magit's
+;; magit-split-range reads it.
+(define (%old-side repository spec)
+  (let ([range (%spec-range spec)])
+    (case (%spec-kind spec)
+      [(staged) range]
+      [(committed)
+       (let ([dots (%dots range)])
+         (and dots
+              (let ([before (let ([a (substring range 0 (car dots))]) (if (string=? a "") "HEAD" a))])
+                (if (fx= (cdr dots) 3)
+                    (let ([base (git:query repository (list "merge-base" before (%new-side range)))])
+                      (let ([s (utf8->string base)]) (substring s 0 (fxmax 0 (fx- (string-length s) 1)))))
+                    before))))]
+      [else #f])))
+
 (define (%diff-contents repository spec arguments)
   (let ([files (git:diff repository (append arguments (%spec-arguments spec)))]
-        [revision (and (eq? (%spec-kind spec) 'committed) (%new-side (%spec-range spec)))])
+        [revision (and (eq? (%spec-kind spec) 'committed) (%new-side (%spec-range spec)))]
+        [old (%old-side repository spec)])
     (append
       (%diffstat files revision)
       (if (null? files) (list (%line '() "No changes\n")) '())
-      (%file-sections files revision)
+      (%file-sections files revision old)
       (apply append (map (lambda (entry) (entry spec)) (hooks:entries sections))))))
 
 (define (%refresh-diff! b)
@@ -209,6 +233,76 @@
       (when (null? (filter (lambda (s) (eq? (ui:section-type s) 'file)) (ui:top-sections b)))
         (ask:message "No changes")))
     b))
+
+(define (show-locked repository spec arguments)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-diff:show-locked "not a repository" repository))
+  (unless (spec? spec)
+    (assertion-violation 'git-diff:show-locked "not a spec" spec))
+  (unless (and (list? arguments) (for-all string? arguments))
+    (assertion-violation 'git-diff:show-locked "not a list of strings" arguments))
+  (let ([b (git-mode:buffer repository "git-diff" mode %refresh-diff! spec)])
+    (buffers:with-buffer b
+      (%set-local! git-mode:side %side-in-diff diff-sections:source (%diff-source b) git-mode:value-name %value
+                   git:diff-arguments arguments))
+    (buffers:rename! b (git-mode:buffer-name b (%value spec)))
+    (git-mode:show-value! b spec)
+    b))
+
+(define (%line-in-hunk hunk-section index)
+  (let ([found #f])
+    (document:for-each-child hunk-section (document:node-start hunk-section) (document:node-end hunk-section)
+      (lambda (child at)
+        (when (and (not found) (document:node? child) (eqv? index (document:node-attribute child 'index #f)))
+          (set! found at))))
+    found))
+
+;; As Magit's magit-diff--locate-file-position: the hunk line of PATH
+;; that shows its new side's LINE, past removed lines, COLUMN into its
+;; text; a hunk after the line gives the file's heading, and the last
+;; hunk before it gives that hunk's heading. Gives the place and whether
+;; it is a changed line, a line of a hunk, or the file's heading; a place
+;; on a line is its node's start and the column past the line's prefix.
+(define (locate-file-position sections path line column)
+  (let ([file (find (lambda (s) (and (eq? (ui:section-type s) 'file) (equal? (ui:section-value s) path))) sections)])
+    (if (not file)
+        (values #f #f)
+        (let loop ([hunks (filter (lambda (s) (eq? (ui:section-type s) 'hunk)) (ui:section-children file))])
+          (if (null? hunks)
+              (values #f #f)
+              (let* ([h (diff-sections:hunk (car hunks))] [begin (diff:hunk-new-start h)] [end (+ begin (diff:hunk-new-count h))]
+                     [lines (diff:hunk-lines h)])
+                (cond
+                  [(> begin line) (values (ui:section-heading-start file) 'file)]
+                  [(<= begin line end)
+                   (let walk ([i 0] [l begin])
+                     (let ([kind (and (fx< i (vector-length lines)) (diff:line-kind (vector-ref lines i)))])
+                       (if (and kind (or (< l line) (eq? kind 'removed)))
+                           (walk (fx+ i 1) (if (eq? kind 'removed) l (+ l 1)))
+                           (let ([at (and kind (%line-in-hunk (car hunks) i))])
+                             (if at
+                                 (values (cons at (fx+ column 1)) (if (eq? kind 'added) 'line 'hunk))
+                                 (values (ui:section-heading-start (car hunks)) 'hunk))))))]
+                  [(null? (cdr hunks)) (values (ui:section-heading-start (car hunks)) 'hunk)]
+                  [else (loop (cdr hunks))])))))))
+
+(define (goto-file-position buffer path line column)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'git-diff:goto-file-position "not a buffer" buffer))
+  (let-values ([(at found) (locate-file-position (ui:top-sections buffer) path line column)])
+    (when at
+      (go-to-place! buffer at))))
+
+(define (go-to-place! buffer at)
+  (let* ([doc (buffers:document buffer)]
+         [p (if (pair? at)
+                (document:column-position doc (document:line doc (fx+ (car at) 1)) (cdr at) (buffers:with-buffer buffer (views:tab-width)))
+                at)])
+    (for-each (lambda (v)
+                (let reveal ([s (ui:section-at v p)])
+                  (when s (ui:show-section! v s) (reveal (ui:section-parent s buffer))))
+                (views:set-point! v p))
+              (views:showing buffer))))
 
 (define (%show-selected! repository spec arguments)
   (let ([b (show repository spec arguments)])
@@ -322,9 +416,13 @@
       (layout:select! (layout:display-buffer b)))))
 
 (define (%show-or-scroll! who scroll)
-  (let* ([v (views:current)] [repository (git-mode:current-repository)]
-         [revision (or (%revision-at v) (%read-revision "Show commit: "))]
-         [name (%commit-name repository revision)]
+  (let ([repository (git-mode:current-repository)])
+    (show-or-scroll-revision! repository (or (%revision-at (views:current)) (%read-revision "Show commit: ")) scroll)))
+
+;; As Magit's magit-diff-show-or-scroll: a commit buffer shown with this
+;; commit scrolls, else it shows the commit, unselected.
+(define (show-or-scroll-revision! repository revision scroll)
+  (let* ([name (%commit-name repository revision)]
          [existing (let ([b (git-mode:unlocked-buffer repository revision-mode)])
                      (and b (pair? (views:showing b)) (equal? (%spec-range (buffers:with-buffer b (git-mode:value))) name) b))])
     (if existing
@@ -736,6 +834,13 @@
 (tables:set! web:stylesheets 'git-diff "git-diff/git-diff.css")
 ;; A spec is a buffer's git-mode:value, which a buffer's history and its
 ;; lock compare with equal?.
+(record-type-equal-procedure (record-type-descriptor %spec)
+  (lambda (a b equal?) (equal? (%spec-fields a) (%spec-fields b))))
+(record-type-hash-procedure (record-type-descriptor %spec)
+  (lambda (spec hash) (hash (%spec-fields spec))))
+
+;; Two specs of the same diff are equal?, so a buffer locked to one is
+;; found from the other.
 (record-type-equal-procedure (record-type-descriptor %spec)
   (lambda (a b equal?) (equal? (%spec-fields a) (%spec-fields b))))
 (record-type-hash-procedure (record-type-descriptor %spec)

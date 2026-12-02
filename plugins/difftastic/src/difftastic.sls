@@ -112,12 +112,10 @@
   (fold-left (lambda (command word) (string-append command " " (%quoted word)))
              "DFT_UNSTABLE=yes" (append (list (program) "--display" "json") (arguments))))
 
+;; The reader's raise is reported as it ends; here it is only a failure.
 (define (%parse output)
-  (suspend
-    (lambda (resume)
-      (let ([result #f])
-        (jobs:start %reader output (lambda (v) (set! result v))
-          (lambda (ended) (resume (lambda () (if (or (condition? ended) ended) (vector 'failed "the reader stopped") result)))))))))
+  (guard (c [(not (cancelled? c)) (vector 'failed "the reader stopped")])
+    (jobs:call %reader output)))
 
 (define (%refinements files parsed)
   (fold-right

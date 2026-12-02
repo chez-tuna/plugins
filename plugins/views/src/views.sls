@@ -54,6 +54,25 @@
 (tables:define-table span-sources
   "Maps a procedure of a view, a client and the start and end of the run drawn, which returns spans as buffers:spans does, to the priority of a layer they draw as.")
 
+(tables:define-table gutter-sources
+  "Maps a procedure of a view, a client and the start and end of the run drawn, which returns #f when its column is not drawn there or a list of (position datum) entries, each position a line's start, to the views:gutter-column it draws.")
+
+(define-record-type (%gutter-column %make-gutter-column gutter-column?)
+  (sealed #t)
+  (fields order name width))
+
+;; A column's name is part of the attribute its cells carry and of a
+;; selector a theme writes, so it is kept to what both take unquoted.
+(define (gutter-column order name width)
+  (unless (real? order)
+    (assertion-violation 'views:gutter-column "not a real number" order))
+  (unless (and (string? name) (fx> (string-length name) 0)
+               (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\0 c #\9) (char=? c #\-))) (string->list name)))
+    (assertion-violation 'views:gutter-column "not a name of lower-case letters, digits and hyphens" name))
+  (unless (and (real? width) (> width 0))
+    (assertion-violation 'views:gutter-column "not a positive real number" width))
+  (%make-gutter-column order name width))
+
 (tables:define-table position-describers
   "Maps a kind's constructor to a procedure of a node of the kind and a view that describes where the view's point is in the node.")
 
@@ -1822,7 +1841,11 @@
   (define-record-type (context new-context context?)
     (sealed #t)
     (fields view client doc lo hi ws we root cursors anchors regions spans longest folds (mutable shown) item-ids marks? ends
-            marker pieces gaps before))
+            marker pieces gaps before gutter))
+
+  (define-record-type gutter
+    (sealed #t)
+    (fields columns cells placed))
 
   ;; CLASSES and ATTRIBUTES are kept apart from OPEN, since an atom
   ;; standing alone that the span covers takes them on its own element.
@@ -2203,7 +2226,77 @@
                                             (sideways-pieces v doc ws we (side-windows v cs) marks))])
               (new-context v client doc lo hi ws we (document:token doc 0) (shown (cursor-points v doc replacing)) (shown (anchor-points v))
                            regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) '() (item-ids v b) #t (make-eqv-hashtable)
-                           marker pieces gaps (document:offset doc lo (document:unit characters)))))))))
+                           marker pieces gaps (document:offset doc lo (document:unit characters))
+                           (and client (gutter-of v doc client ws we)))))))))
+
+  (define (gutter-entries? entries)
+    (and (list? entries)
+         (for-all (lambda (e) (and (list? e) (fx= (length e) 2) (fixnum? (car e)))) entries)))
+
+  ;; A source that fails is reported and its column left out, as a span
+  ;; source's spans are.
+  (define (gutter-of v doc client ws we)
+    (let ([drawn (fold-left
+                   (lambda (acc e)
+                     (let ([entries (guard (c [(not (cancelled? c)) (report c) #f])
+                                      (let ([entries ((car e) v client ws we)])
+                                        (unless (or (not entries) (gutter-entries? entries))
+                                          (assertion-violation 'views:gutter-sources "a source returned what is not a list of entries" entries))
+                                        entries))])
+                       (if entries (cons (cons (cdr e) entries) acc) acc)))
+                   '() (tables:entries gutter-sources))])
+      (and (pair? drawn)
+           (let* ([drawn (list-sort (lambda (a b) (< (%gutter-column-order (car a)) (%gutter-column-order (car b)))) drawn)]
+                  [n (length drawn)]
+                  [cells (make-eqv-hashtable)])
+             (let loop ([drawn drawn] [i 0])
+               (unless (null? drawn)
+                 (for-each
+                   (lambda (entry)
+                     (let* ([line (document:line doc (car entry))]
+                            [row (or (hashtable-ref cells line #f)
+                                     (let ([row (make-vector n #f)]) (hashtable-set! cells line row) row))])
+                       (vector-set! row i (cadr entry))))
+                   (cdar drawn))
+                 (loop (cdr drawn) (fx+ i 1))))
+             (make-gutter (map car drawn) cells (make-eqv-hashtable))))))
+
+  (define (gutter-size gutter)
+    (fold-left (lambda (sum c) (+ sum (%gutter-column-width c))) 0 (gutter-columns gutter)))
+
+  (define (em-text x) (string-append (if (integer? x) (number->string (exact x)) (number-text (inexact x))) "em"))
+
+  ;; The cells stand for where the line's first item starts, so a click
+  ;; on one, or on text in it, names that place, and the line's text is
+  ;; counted past them.
+  (define (gutter-html ctx line start)
+    (let ([g (context-gutter ctx)])
+      (and g
+           (let ([row (hashtable-ref (gutter-cells g) line #f)] [marks? (context-marks? ctx)])
+             (haml (:span.view-gutter
+                     (:span.view-gutter-cells
+                       (let loop ([columns (gutter-columns g)] [i 0] [acc '()])
+                         (if (null? columns)
+                             (reverse acc)
+                             (let* ([c (car columns)] [d (and row (vector-ref row i))])
+                               (loop (cdr columns) (fx+ i 1)
+                                     (cons (haml (:span.view-gutter-cell ([data-gutter (%gutter-column-name c)]
+                                                                          [data-at (and marks? start)] [data-to (and marks? start)]
+                                                                          [style "--views-gutter-cell-size: " (em-text (%gutter-column-width c))])
+                                                   (when d (datum-html ctx d))))
+                                           acc))))))))))))
+
+  ;; Items are drawn in order, so a line's first item drawn takes its
+  ;; cells; a segment past a long line's first, drawn where the run
+  ;; starts inside the line, stands below its first row and takes none.
+  (define (line-gutter-html ctx line rs segment)
+    (let ([g (context-gutter ctx)])
+      (and g
+           (or (not segment) (fx= (cdr segment) 0))
+           (not (hashtable-contains? (gutter-placed g) line))
+           (begin
+             (hashtable-set! (gutter-placed g) line #t)
+             (gutter-html ctx line rs)))))
 
   ;; A page scrolled by hand keeps where its hand left it, so a view
   ;; element made anew, as a tab switch makes one, is placed there.
@@ -2277,8 +2370,12 @@
                       [data-lines lines]
                       [data-chars chars]
                       [data-text-scale (not (fx= (text-scale) 0))]
-                      [style (and (not (fx= (text-scale) 0))
-                                  (format "--views-text-scale: ~a" (number-text (inexact (expt (text-scale-step) (text-scale))))))]
+                      [style (let ([scale (and (not (fx= (text-scale) 0))
+                                               (format "--views-text-scale: ~a" (number-text (inexact (expt (text-scale-step) (text-scale))))))]
+                                   [gutter (let ([g (context-gutter ctx)]) (and g (string-append "--views-gutter-size: " (em-text (gutter-size g)))))])
+                               (cond
+                                 [(and scale gutter) (string-append scale "; " gutter)]
+                                 [else (or scale gutter)]))]
                       [class (and (not (wrap-lines)) "nowrap")])
             (bars-html)
             (when (fx> ws lo) (spacer-html "above" doc lo ws))
@@ -2530,8 +2627,8 @@
       (cond
         [(fx> s e) '()]
         [(and inline? (context-marks? ctx))
-         (haml (:span ([data-at s]) (line-content ctx (items-of ctx node s e) s e)))]
-        [inline? (line-content ctx (items-of ctx node s e) s e)]
+         (haml (:span ([data-at s]) (line-content ctx (items-of ctx node s e) s e #f)))]
+        [inline? (line-content ctx (items-of ctx node s e) s e #f)]
         [else (block-html ctx node (items-of ctx node s e) s e ce wrap)])))
 
   (define (newline-index str from)
@@ -2549,7 +2646,7 @@
       (define (wrapped child html) (if wrap (wrap child html) html))
       (define (line-of-run run rs re class line at-start? segment)
         (line-html ctx line (if (pair? run) (item-start (car run)) rs) class at-start?
-                   (line-content ctx run rs re) (exists text-piece? run) segment))
+                   (line-content ctx run rs re (line-gutter-html ctx line rs segment)) (exists text-piece? run) segment))
       (define (one-line run rs re class line at-start? segment acc)
         (cons (wrapped rs (line-of-run run rs re class line at-start? segment)) acc))
       ;; Each segment but the last ends before the next starts, so that
@@ -2589,7 +2686,8 @@
           ;; it is drawn whole.
           [(hashtable-ref (context-pieces ctx) s #f)
            => (lambda (pieces)
-                (cons (wrapped rs (line-html ctx line rs class at-start? (sideways-content ctx run re s pieces)
+                (cons (wrapped rs (line-html ctx line rs class at-start?
+                                             (sideways-content ctx run re s pieces (line-gutter-html ctx line rs #f))
                                              (exists text-piece? run) #f))
                       acc))]
           [else (one-line run rs re class line at-start? #f acc)]))
@@ -2646,21 +2744,24 @@
 
   ;; Each segment of a line that does not wrap has its id, so the page
   ;; holds it still sideways as it holds an item still.
-  (define (sideways-content ctx run re s pieces)
-    (let loop ([pieces pieces] [run run] [acc '()])
+  ;; The cells go where the line's first text row starts: in its first
+  ;; segment's text, or, where a gap stands for that text, before it.
+  (define (sideways-content ctx run re s pieces gutter)
+    (let loop ([pieces pieces] [run run] [gutter gutter] [acc '()])
       (if (null? pieces)
           (reverse acc)
           (let* ([piece (car pieces)] [last? (null? (cdr pieces))])
             (if (gap-mark? piece)
                 (let-values ([(before after) (split-run run (gap-mark-to piece))])
-                  (loop (cdr pieces) after (cons (gap-html ctx s (gap-mark-at piece) (gap-mark-to piece)) acc)))
+                  (loop (cdr pieces) after #f
+                        (cons (gap-html ctx s (gap-mark-at piece) (gap-mark-to piece)) (if gutter (cons gutter acc) acc))))
                 (let ([i (segment-mark-index piece)] [a (segment-mark-at piece)] [z (segment-mark-to piece)])
                   (let-values ([(before after) (split-run run z)])
-                    (loop (cdr pieces) after
+                    (loop (cdr pieces) after #f
                           (cons (haml (:span.segment ([id (and (context-marks? ctx) (segment-id ctx (cons s i)))]
                                                       [data-segment i] [data-offset (fx- a s)] [data-at a] [data-to z]
                                                       [data-chars (stretch-chars (context-doc ctx) a z)])
-                                        (line-content ctx before a (if last? re (fx- z 1)))))
+                                        (line-content ctx before a (if last? re (fx- z 1)) gutter)))
                                 acc)))))))))
 
   (define (row-gap-html ctx line s a)
@@ -2778,7 +2879,7 @@
         datum
         (guard (c [(not (cancelled? c)) (report c) '()])
           (let* ([doc (document:from-datum datum)] [n (document:length doc)]
-                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n #f '() '() '#() '#() 0 '() '() #f #f (make-eqv-hashtable) #f #f '() 0)])
+                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n #f '() '() '#() '#() 0 '() '() #f #f (make-eqv-hashtable) #f #f '() 0 #f)])
             (parameterize ([current-context sub])
               (let loop ([p 0] [acc '()])
                 (if (fx>= p n)
@@ -2796,7 +2897,13 @@
 
   ;; A cursor or span datum inside an inline node is the node's own to
   ;; draw, so the line passes over it.
-  (define (line-content ctx items rs re)
+  ;; The gutter comes after any datum drawn before the line's text and
+  ;; outside every span, so a span covering the line's start, as the
+  ;; region does, never paints it.
+  (define gutter-order 1)
+
+  (define (line-content ctx items rs re gutter)
+    (define (with-gutter html) (if gutter (cons gutter html) html))
     (let ([spans (let ([near (spans-near ctx rs re)] [open (enclosing-regions)])
                    (if (null? open) near (remp (lambda (s) (memq s open)) near)))]
           [cursors (cursors-in ctx rs re)]
@@ -2809,7 +2916,7 @@
         (exists (lambda (s) (and (span-entry-replace s) (fx= (span-entry-start s) p) (fx< p (span-entry-end s)))) spans))
       (cond
         [(and (null? spans) (null? cursors) (null? anchors))
-         (let loop ([items items] [acc '()])
+         (let loop ([items items] [acc (with-gutter '())])
            (cond
              [(null? items) (reverse acc)]
              [(raw-byte? (car items))
@@ -2827,7 +2934,7 @@
                               [(gap-mark? item) '()]
                               [else (fold-html ctx item)])
                             acc)))]))]
-        [(and (null? cursors) (null? anchors) (for-all text-piece? items) (flat? spans)) (flat-content ctx items spans)]
+        [(and (null? cursors) (null? anchors) (for-all text-piece? items) (flat? spans)) (with-gutter (flat-content ctx items spans))]
         [else
           (let ([insertions (list-sort
                                (lambda (a b) (or (fx< (insertion-at a) (insertion-at b))
@@ -2842,18 +2949,19 @@
                                                              (cons (make-insertion start 0 (datum (span-entry-before s) start start) #f) acc)
                                                              acc)]
                                                     [acc (if (span-entry-replace s)
-                                                             (cons (make-insertion start 1 (datum (span-entry-replace s) start end) s) acc)
+                                                             (cons (make-insertion start 2 (datum (span-entry-replace s) start end) s) acc)
                                                              acc)]
                                                     [acc (if (empty-region-piece? s)
-                                                             (cons (make-insertion start 4 (lambda () (list (fragment-open s start end) (span-entry-close s))) #f) acc)
+                                                             (cons (make-insertion start 5 (lambda () (list (fragment-open s start end) (span-entry-close s))) #f) acc)
                                                              acc)])
                                                (if (span-entry-after s)
-                                                   (cons (make-insertion end 2 (datum (span-entry-after s) end end) #f) acc)
+                                                   (cons (make-insertion end 3 (datum (span-entry-after s) end end) #f) acc)
                                                    acc)))
-                                           '() spans)
-                                         (map (lambda (m) (make-insertion (car m) 3 (lambda () (cdr m)) #f)) anchors)
+                                           (if gutter (list (make-insertion rs gutter-order (lambda () gutter) #f)) '())
+                                           spans)
+                                         (map (lambda (m) (make-insertion (car m) 4 (lambda () (cdr m)) #f)) anchors)
                                          (map (lambda (m)
-                                                (make-insertion (car m) (if (replaced-from? (car m)) 0 3) (lambda () (cursor-html (cdr m))) #f))
+                                                (make-insertion (car m) (if (replaced-from? (car m)) 0 4) (lambda () (cursor-html (cdr m))) #f))
                                               cursors))))]
                 [solid (filter (lambda (s) (fx< (span-entry-start s) (span-entry-end s))) spans)]
                 [pieces '()])
@@ -2889,9 +2997,10 @@
                 (let ([i (car insertions)])
                   (set! insertions (cdr insertions))
                   (let ([s (insertion-span i)] [at (insertion-at i)])
-                    (if s
-                        (add! (covering (span-entry-start s) (span-entry-end s)) (span-entry-start s) (span-entry-end s) ((insertion-html i)))
-                        (add! (inside at) at at ((insertion-html i)))))
+                    (cond
+                      [s (add! (covering (span-entry-start s) (span-entry-end s)) (span-entry-start s) (span-entry-end s) ((insertion-html i)))]
+                      [(fx= (insertion-order i) gutter-order) (add! '() at at ((insertion-html i)))]
+                      [else (add! (inside at) at at ((insertion-html i)))]))
                   (emit-insertions! upto))))
             (let ([cuts (list-sort fx< (append (map insertion-at insertions)
                                                (fold-left (lambda (acc s) (cons* (span-entry-start s) (span-entry-end s) acc))
@@ -2937,9 +3046,9 @@
                                   (cons (styled-entry (style (caddr s) '() #f) (car s) (cadr s) rank) acc)))))]
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
            [ctx (new-context v client #f 0 n 0 n #f '() '() '#() sorted (longest-span sorted) '() '() #f #f
-                             (make-eqv-hashtable) #f #f '() 0)])
+                             (make-eqv-hashtable) #f #f '() 0 #f)])
       (parameterize ([current-context ctx] [enclosing-regions '()])
-        (line-content ctx (list (make-text-piece 0 text)) 0 n))))
+        (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 
   ;; Highlighting's spans seldom overlap: a line whose spans are apart,
   ;; with no cursor or datum in it, draws each span as one element.

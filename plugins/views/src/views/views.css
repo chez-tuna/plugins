@@ -33,6 +33,14 @@
        scrolls the strip. */
     overscroll-behavior-block: var(--view-overscroll-block, contain);
     overscroll-behavior-inline: auto;
+    /* The gutter stands in the padding at the text's start, so every
+       measure of the view's text, which reads the padding as holding
+       none, starts after it. */
+    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em));
+    padding-inline-end: var(--views-padding-inline, 0px);
+    /* The gutter's containing block, so its cells scroll with the text
+       both ways. */
+    position: relative;
   }
 
   .view.nowrap {
@@ -53,7 +61,7 @@
     position: sticky;
     inset-block-start: 0;
     inset-inline-start: 0;
-    z-index: 1;
+    z-index: 2;
     block-size: 0;
     inline-size: 0;
     cursor: default;
@@ -163,6 +171,52 @@
     padding-inline-start: var(--views-gap, 0px);
   }
 
+  /* A line's cells are placed against the view, at the start of the
+     line's first text row, which is their static place: below a datum
+     drawn above the line, and in the gutter however deep the line sits.
+     Placed, they take no room in the row, so its text and wrapping are
+     unchanged. The cells take the pointer; the box around them takes
+     none, so a click beside them is the text's. */
+  .view .view-gutter {
+    position: absolute;
+    inset-inline-start: var(--views-padding-inline, 0px);
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .view .view-gutter-cells {
+    display: flex;
+    inline-size: var(--views-gutter-size, 0em);
+  }
+
+  /* A cell keeps to one row, as Emacs's margins cut what is wider than
+     they are, so it never runs into the next line's cell. */
+  .view .view-gutter-cell {
+    flex: none;
+    inline-size: var(--views-gutter-cell-size, 0em);
+    block-size: var(--views-line-height);
+    overflow: clip;
+    white-space: nowrap;
+    cursor: default;
+    pointer-events: auto;
+  }
+
+  /* Where lines do not wrap, the box spans the widest text the view lays
+     out, so its cells, sticky inside it, keep to the view's edge however
+     far it scrolls sideways, whatever their own line's length. A sticky
+     box keeps to the scroll box's content edge, past the padding the
+     gutter stands in, so its inset is minus the gutter. It hides the
+     text scrolled under it. */
+  .view.nowrap .view-gutter {
+    inline-size: calc(var(--views-gutter-size, 0em) + var(--views-text-extent, 0px));
+  }
+
+  .view.nowrap .view-gutter-cells {
+    position: sticky;
+    inset-inline-start: calc(-1 * var(--views-gutter-size, 0em));
+    background-color: var(--views-gutter-background, var(--tuna-surface, Canvas));
+  }
+
   /* A node's element and a datum's only name the positions they stand for,
      so a click on them names one; the elements inside lay them out. */
   .view .node,
@@ -247,7 +301,7 @@
      atom's own background. Views' marks take no room; the anchor's pixel
      would show. */
   .region,
-  .region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *) {
+  .region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *, .view-gutter, .view-gutter *) {
     background-color: var(--tuna-region, Highlight);
   }
 
@@ -361,7 +415,7 @@
     }
 
     .region,
-    .region :not(.cursor, .view-anchor, .view-place),
+    .region :not(.cursor, .view-anchor, .view-place, .view-gutter, .view-gutter *),
     .view .line.region-line,
     .view .node[data-region] > * {
       forced-color-adjust: none;
@@ -369,9 +423,9 @@
     }
 
     .region,
-    .region *,
+    .region :not(.view-gutter, .view-gutter *),
     .view .line.region-line,
-    .view .line.region-line * {
+    .view .line.region-line :not(.view-gutter, .view-gutter *) {
       color: HighlightText;
     }
 
@@ -397,7 +451,7 @@
 @layer themes {
   @media not (forced-colors: active) {
     .region,
-    .region :not(.cursor, .above-region, .above-region *) {
+    .region :not(.cursor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
       color: var(--views-region-color, revert-layer);
     }
   }

@@ -152,6 +152,7 @@
         }
         return null;
       }
+      if (isGutter(node)) return null;
       for (const child of node.childNodes) {
         const x = visit(child);
         if (x !== null) return x;
@@ -163,13 +164,42 @@
     return { x: textBox(element).right, past: Math.max(0, left) };
   }
 
+  // A line's gutter stands in the view's padding and, where lines do not
+  // wrap, reaches to the widest text's end, so none of its text is the
+  // line's.
+  function isGutter(node) {
+    return node.nodeType === Node.ELEMENT_NODE && node.classList.contains("view-gutter");
+  }
+
+  function gutterOf(line) {
+    return line.querySelector(":scope > .view-gutter, :scope > .segment > .view-gutter");
+  }
+
+  function rangeBox(boxes, setUp) {
+    const range = document.createRange();
+    setUp(range);
+    for (const r of range.getClientRects()) if (r.width > 0 || r.height > 0) boxes.push(r);
+  }
+
   // A line's own box is as wide as the view; its text may end before or
   // run past it.
   function textBox(line) {
-    const range = document.createRange();
-    range.selectNodeContents(line);
-    const b = range.getBoundingClientRect();
-    return b.width > 0 || b.height > 0 ? b : line.getBoundingClientRect();
+    const gutter = gutterOf(line);
+    if (gutter === null) {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const b = range.getBoundingClientRect();
+      return b.width > 0 || b.height > 0 ? b : line.getBoundingClientRect();
+    }
+    const boxes = [];
+    rangeBox(boxes, (range) => { range.setStart(line, 0); range.setEndBefore(gutter); });
+    rangeBox(boxes, (range) => { range.setStartAfter(gutter); range.setEnd(line, line.childNodes.length); });
+    if (boxes.length === 0) return line.getBoundingClientRect();
+    const left = Math.min(...boxes.map((b) => b.left));
+    const top = Math.min(...boxes.map((b) => b.top));
+    const right = Math.max(...boxes.map((b) => b.right));
+    const bottom = Math.max(...boxes.map((b) => b.bottom));
+    return new DOMRect(left, top, right - left, bottom - top);
   }
 
   // A gap stands for characters of its line never drawn, so its first

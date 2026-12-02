@@ -98,3 +98,44 @@
           "git checkout -q --detach\n"
           "cd -\n"
           "git worktree remove --force \"$wt\"\n")))
+
+;; A file's history by two authors with a rename, then staged and
+;; unstaged changes, at fixed dates:
+;;   Ada, 2026-01-10, "Add old.py": old.py L1 to L6
+;;   Bob, 2026-02-10, "Bob edits line 3": L3 bob, and L7, L8 added
+;;   Ada, 2026-03-10, "Rename old.py to lib.py": L1 ada
+;;   Bob, 2026-04-10, "Bob edits line 5": L5 bob, and other.txt; pushed
+;;   Ada, 2026-05-10, "Ada drops line 2"
+;;   staged L4 staged; unstaged L1 work, new after L6, L8 dropped; new.txt
+(define (file-history! name)
+  (let ([origin (string-append "origin-" name ".git")])
+    (git! "" "init" "-q" "--bare" "-b" "main" origin)
+    (git! "" "init" "-q" "-b" "main" name)
+    (git! name "remote" "add" "origin" (string-append "../" origin))
+    (run! name "sh" "-c"
+          (string-append
+            "set -e\n"
+            "as() { export GIT_AUTHOR_NAME=\"$1\" GIT_AUTHOR_EMAIL=\"$1@example.com\" GIT_COMMITTER_NAME=\"$1\" "
+            "GIT_COMMITTER_EMAIL=\"$1@example.com\" GIT_AUTHOR_DATE=\"$2T12:00:00+0000\" GIT_COMMITTER_DATE=\"$2T12:00:00+0000\"; }\n"
+            "as Ada 2026-01-10\n"
+            "printf 'L1\\nL2\\nL3\\nL4\\nL5\\nL6\\n' > old.py\n"
+            "git add old.py; git commit -qm 'Add old.py'\n"
+            "as Bob 2026-02-10\n"
+            "printf 'L1\\nL2\\nL3 bob\\nL4\\nL5\\nL6\\nL7\\nL8\\n' > old.py\n"
+            "git commit -qam 'Bob edits line 3'\n"
+            "as Ada 2026-03-10\n"
+            "git mv old.py lib.py\n"
+            "printf 'L1 ada\\nL2\\nL3 bob\\nL4\\nL5\\nL6\\nL7\\nL8\\n' > lib.py\n"
+            "git commit -qam 'Rename old.py to lib.py'\n"
+            "as Bob 2026-04-10\n"
+            "printf 'L1 ada\\nL2\\nL3 bob\\nL4\\nL5 bob\\nL6\\nL7\\nL8\\n' > lib.py\n"
+            "printf 'other\\n' > other.txt\n"
+            "git add other.txt; git commit -qam 'Bob edits line 5'\n"
+            "git push -q -u origin main 2>/dev/null\n"
+            "as Ada 2026-05-10\n"
+            "printf 'L1 ada\\nL3 bob\\nL4\\nL5 bob\\nL6\\nL7\\nL8\\n' > lib.py\n"
+            "git commit -qam 'Ada drops line 2'\n"
+            "printf 'L1 ada\\nL3 bob\\nL4 staged\\nL5 bob\\nL6\\nL7\\nL8\\n' > lib.py\n"
+            "git add lib.py\n"
+            "printf 'L1 work\\nL3 bob\\nL4 staged\\nL5 bob\\nL6\\nnew\\nL7\\n' > lib.py\n"
+            "printf 'fresh\\n' > new.txt\n"))))

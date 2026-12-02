@@ -1,0 +1,39 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* A heading is drawn above its chunk's first line, not text, so the
+     cursor never enters it; it spans the view as Magit's heading face
+     extends to the window's edge. */
+  .git-blame-heading {
+    font-family: var(--tuna-font-ui);
+    color: var(--git-blame-heading-color, var(--tuna-text));
+    background-color: var(--git-blame-heading-background, var(--tuna-surface-subtle));
+  }
+
+  .git-blame-separator {
+    border-block-start: var(--tuna-border-width-1, 1px) solid var(--git-blame-separator-color, var(--tuna-border));
+  }
+
+  [data-gutter="git-blame"] {
+    font-family: var(--tuna-font-ui);
+    color: var(--git-blame-margin-color, var(--tuna-text-muted));
+  }
+
+  .git-blame-line {
+    padding-inline-start: var(--git-blame-line-padding, 7em);
+    font-family: var(--tuna-font-ui);
+    color: var(--git-blame-line-color, var(--tuna-text-muted));
+  }
+}
+
+@layer defaults.faces {
+  [data-face="git-blame.highlight"] {
+    color: var(--git-blame-highlight-color, revert-layer);
+    background-color: var(--git-blame-highlight-background, var(--tuna-surface-subtle));
+    font-weight: var(--git-blame-highlight-font-weight, revert-layer);
+    font-style: var(--git-blame-highlight-font-style, revert-layer);
+    font-family: var(--git-blame-highlight-font-family, revert-layer);
+    font-size: var(--git-blame-highlight-font-size, revert-layer);
+    text-decoration: var(--git-blame-highlight-text-decoration, revert-layer);
+  }
+}

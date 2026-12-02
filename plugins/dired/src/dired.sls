@@ -238,6 +238,10 @@
   (%check-view 'dired:entry-at view)
   (%entry-containing (buffers:document (views:buffer view)) (views:point view)))
 
+(define (entries buffer)
+  (%check-listing 'dired:entries buffer)
+  (remp %trivial? (%entries buffer)))
+
 (define (entry-path entry)
   (%check-entry 'dired:entry-path entry)
   (document:node-attribute entry 'path))

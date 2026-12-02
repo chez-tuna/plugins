@@ -46,6 +46,25 @@
 
 (hooks:define-hook before-refresh "Called with the repository before each refresh.")
 
+(hooks:define-hook visitors
+  "Procedures of a git-mode:diff-side and whether to show in another view, which show that version of the file and return its buffer, or return #f; git-mode:visit-file calls them, by depth, before it visits the working tree's file.")
+
+(define-record-type (%diff-side %make-diff-side diff-side?)
+  (sealed #t)
+  (fields revision path line column))
+
+(define (diff-side revision path line column)
+  (unless (string? revision) (assertion-violation 'git-mode:diff-side "not a string" revision))
+  (unless (string? path) (assertion-violation 'git-mode:diff-side "not a string" path))
+  (unless (and (fixnum? line) (fx> line 0)) (assertion-violation 'git-mode:diff-side "not a line number" line))
+  (unless (and (fixnum? column) (fx>= column 0)) (assertion-violation 'git-mode:diff-side "not a column" column))
+  (%make-diff-side revision path line column))
+
+(define (diff-side-revision s) (unless (diff-side? s) (assertion-violation 'git-mode:diff-side-revision "not a diff side" s)) (%diff-side-revision s))
+(define (diff-side-path s) (unless (diff-side? s) (assertion-violation 'git-mode:diff-side-path "not a diff side" s)) (%diff-side-path s))
+(define (diff-side-line s) (unless (diff-side? s) (assertion-violation 'git-mode:diff-side-line "not a diff side" s)) (%diff-side-line s))
+(define (diff-side-column s) (unless (diff-side? s) (assertion-violation 'git-mode:diff-side-column "not a diff side" s)) (%diff-side-column s))
+
 (hooks:define-hook after-refresh "Called with the repository after each refresh.")
 
 (tables:define-table keymap "Keys in every Git buffer.")
@@ -106,29 +125,42 @@
   (let ([n (document:length (buffers:document buffer))])
     (buffers:set-spans! (buffers:layer buffer %read-only) 0 n (list (list 0 n '())))))
 
-(define (buffer repo prefix major-mode rebuild)
+(define buffer
+  (case-lambda
+    [(repo prefix major-mode rebuild)
+     (%check-buffer-arguments 'git-mode:buffer repo prefix major-mode rebuild)
+     (or (unlocked-buffer repo major-mode) (%make-buffer repo prefix major-mode rebuild))]
+    [(repo prefix major-mode rebuild locked-value)
+     (%check-buffer-arguments 'git-mode:buffer repo prefix major-mode rebuild)
+     (or (%locked-to repo major-mode locked-value)
+         (let ([b (%make-buffer repo prefix major-mode rebuild)])
+           (%set-local! b locked? #t value locked-value)
+           b))]))
+
+(define (%check-buffer-arguments who repo prefix major-mode rebuild)
   (unless (git:repository? repo)
-    (assertion-violation 'git-mode:buffer "not a repository" repo))
+    (assertion-violation who "not a repository" repo))
   (unless (string? prefix)
-    (assertion-violation 'git-mode:buffer "not a string" prefix))
+    (assertion-violation who "not a string" prefix))
   (unless (and (symbol? major-mode) (modes:derived? major-mode mode))
-    (assertion-violation 'git-mode:buffer "not a mode derived from git-mode:mode" major-mode))
+    (assertion-violation who "not a mode derived from git-mode:mode" major-mode))
   (unless (procedure? rebuild)
-    (assertion-violation 'git-mode:buffer "not a procedure" rebuild))
-  (or (unlocked-buffer repo major-mode)
-      (let* ([name (%name repo prefix #f #f)]
-             [b (buffers:make name (%contents '()))])
-        (buffers:set-silent! b #t)
-        (modes:set-major-mode major-mode b)
-        ;; As git-mode, so the user's own local values still beat these. Lines
-        ;; do not wrap, as in Magit, so a commit row stays one line and its
-        ;; graph meets the next row's.
-        (buffers:with-buffer b
-          (call-as-owner %self
-            (lambda ()
-              (options:set-local! repository repo %refresher rebuild %prefix prefix buffers:revert-function refresh
-                                 files:offer-save? #f views:wrap-lines #f))))
-        b)))
+    (assertion-violation who "not a procedure" rebuild)))
+
+(define (%make-buffer repo prefix major-mode rebuild)
+  (let* ([name (%name repo prefix #f #f)]
+         [b (buffers:make name (%contents '()))])
+    (buffers:set-silent! b #t)
+    (modes:set-major-mode major-mode b)
+    ;; As git-mode, so the user's own local values still beat these. Lines
+    ;; do not wrap, as in Magit, so a commit row stays one line and its
+    ;; graph meets the next row's.
+    (buffers:with-buffer b
+      (call-as-owner %self
+        (lambda ()
+          (options:set-local! repository repo %refresher rebuild %prefix prefix buffers:revert-function refresh
+                             files:offer-save? #f views:wrap-lines #f))))
+    b))
 
 (define (%name repository prefix value self)
   (let loop ([n 1])
@@ -690,6 +722,45 @@
     [(committed) (let ([revision (document:node-attribute file-section 'revision #f)]) (and revision (list revision)))]
     [else #f]))
 
+(define (%staged-changes? repository path)
+  (not (eqv? 0 (bytevector-length (git:query repository (list "diff" "--cached" "--name-only" "--" path))))))
+
+;; As Magit's magit-diff-visit--sides: the old and new versions a diff
+;; line is in, #f for the working tree. A commit's or a range's file
+;; section names them in its revision and old-revision attributes.
+(define (%sides repository side file-section path)
+  (case side
+    [(staged) (values (or (document:node-attribute file-section 'old-revision #f) "HEAD") "{index}")]
+    [(unstaged) (values (if (%staged-changes? repository path) "{index}" "HEAD") #f)]
+    [(committed)
+     (let ([new (document:node-attribute file-section 'revision #f)])
+       (values (and new (or (document:node-attribute file-section 'old-revision #f) (string-append new "^"))) new))]
+    [else (values #f #f)]))
+
+(define (%visited-side view)
+  (let* ([b (views:buffer view)] [repository (%repository-of b)]
+         [section (ui:section-at view)] [file-section (and section (diff-sections:file-section-of section b))]
+         [side (and file-section (section-side file-section view))])
+    (and file-section (memq side '(staged unstaged committed))
+         (let-values ([(hunk-section index) (diff-sections:line-at view)])
+           (let* ([file (diff-sections:file file-section b)]
+                  [numbers (and hunk-section (call-with-values (lambda () (diff:line-numbers (diff-sections:hunk hunk-section) index)) cons))]
+                  [removed? (and numbers (not (cdr numbers)))]
+                  [path (if removed? (diff:file-old-path file) (ui:section-value file-section))])
+             (let-values ([(old new) (%sides repository side file-section path)])
+               (let ([revision (if removed? old new)])
+                 (and revision
+                      (diff-side revision path
+                                 (cond
+                                   [(not numbers) (%first-changed-line file)]
+                                   [removed? (car numbers)]
+                                   [else (cdr numbers)])
+                                 (if hunk-section
+                                     (let* ([doc (buffers:document b)] [p (views:point view)]
+                                            [width (bytevector-length (diff:line-prefix (vector-ref (diff:hunk-lines (diff-sections:hunk hunk-section)) index)))])
+                                       (fxmax 0 (fx- (document:column doc p (buffers:with-buffer b (views:tab-width))) width)))
+                                     0))))))))))
+
 (define (%visit-target view)
   (let* ([b (views:buffer view)] [repository (%repository-of b)] [root (git:repository-root repository)]
          [section (ui:section-at view)] [file-section (and section (diff-sections:file-section-of section b))]
@@ -715,7 +786,12 @@
 (define (%with-slash path)
   (if (and (fx> (string-length path) 0) (char=? (string-ref path (fx- (string-length path) 1)) #\/)) path (string-append path "/")))
 
-(define (%visit! view other-view?)
+(define (%visit! view other-view? worktree?)
+  (let ([side (and (not worktree?) (%visited-side view))])
+    (unless (and side (exists (lambda (entry) (entry side other-view?)) (hooks:entries visitors)))
+      (%visit-worktree! view other-view?))))
+
+(define (%visit-worktree! view other-view?)
   (let-values ([(path line column) (%visit-target view)])
     (let ([repository (and (file-directory? path) (git:find-repository path))])
       (unless (and repository (string=? (git:repository-root repository) (%with-slash path))
@@ -731,12 +807,12 @@
                                       (buffers:with-buffer b (views:tab-width))))))))))))
 
 (commands:define-command (visit-file [other-view (commands:prefix-argument)])
-  "Visits the working tree's file of the section at point, at the line of point's diff line; with C-u, in another view."
-  (%visit! (%git-view 'git-mode:visit-file) (and other-view #t)))
+  "Visits the version of the file that point's diff line is in, through git-mode:visitors, else the working tree's file at that line; with C-u, in another view."
+  (%visit! (%git-view 'git-mode:visit-file) (and other-view #t) #f))
 
 (commands:define-command (visit-worktree-file [other-view (commands:prefix-argument)])
   "Visits the working tree's file of the section at point, at the line of point's diff line, from a staged or committed diff too."
-  (%visit! (%git-view 'git-mode:visit-worktree-file) (and other-view #t)))
+  (%visit! (%git-view 'git-mode:visit-worktree-file) (and other-view #t) #t))
 
 (transient:define-menu dispatch-menu "Every Git menu and the commands that act on changes."
   (title "Transient and dwim commands"))
@@ -905,6 +981,11 @@
                              (if forward? (list (forward-link '() "[forward]")) '())
                              '("\n"))))
         '())))
+
+(define (locked-buffer repository major-mode v)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-mode:locked-buffer "not a repository" repository))
+  (%locked-to repository major-mode v))
 
 (define (%locked-to repository major-mode v)
   (find (lambda (o) (and (eq? (modes:major-mode o) major-mode) (buffers:with-buffer o (locked?))
@@ -1149,12 +1230,12 @@
 
 (define (%margin-of b) (or (buffers:with-buffer b (%margin)) (%margin-default b)))
 
-(define (%age seconds abbreviated?)
-  (let ([age (abs (- (time-second (current-time 'time-utc)) seconds))])
+(define (age seconds abbreviated?)
+  (let ([elapsed (abs (- (time-second (current-time 'time-utc)) seconds))])
     (let loop ([units (age-units)])
       (let* ([u (car units)] [weight (cadddr u)])
-        (if (or (null? (cdr units)) (>= (/ age weight) 1))
-            (let ([n (exact (round (/ age weight)))])
+        (if (or (null? (cdr units)) (>= (/ elapsed weight) 1))
+            (let ([n (exact (round (/ elapsed weight)))])
               (if abbreviated?
                   (string-append (number->string n) (car u))
                   (string-append (number->string n) " " (if (= n 1) (cadr u) (caddr u)))))
@@ -1162,7 +1243,7 @@
 
 (define (%two n) (if (< n 10) (string-append "0" (number->string n)) (number->string n)))
 
-(define (%date seconds)
+(define (date seconds)
   (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
     (string-append (number->string (date-year d)) "-" (%two (date-month d)) "-" (%two (date-day d)) " "
                    (%two (date-hour d)) ":" (%two (date-minute d)))))
@@ -1203,9 +1284,9 @@
                    (:span.git-mode-margin-author (%cut (document:node-attribute node 'author "") (margin-settings-author-width settings))))
                  (:span.git-mode-margin-date
                    (case (margin-settings-style settings)
-                     [(age) (%age time #f)]
-                     [(age-abbreviated) (%age time #t)]
-                     [else (%date time)])))))])))
+                     [(age) (age time #f)]
+                     [(age-abbreviated) (age time #t)]
+                     [else (date time)])))))])))
 
 (buffers:define-kind %margin-atom (content atom) (draw %draw-margin))
 

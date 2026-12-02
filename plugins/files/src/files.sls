@@ -221,7 +221,7 @@
   (emit (filter (lambda (path) (not (readable? path))) paths)))
 
 (module %internals
-  (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash
+  (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash entry-format
    entry-left-alone entry-left-alone-set!
    entry-live? visited-buffers buffer-at open-buffer! remember-read! take-read!
    move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
@@ -250,7 +250,7 @@
   (define-record-type entry
     (sealed #t)
     (fields buffer (mutable path) (mutable given-name) (mutable length) (mutable hash)
-            (mutable bom) (mutable crlf) (mutable holder) (mutable job) (mutable waiters) (mutable left-alone)))
+            (mutable format) (mutable holder) (mutable job) (mutable waiters) (mutable left-alone)))
 
   (define by-buffer (make-eq-hashtable))
   (define by-path (make-hashtable string-hash string=?))
@@ -436,7 +436,7 @@
       (lambda ()
         (let* ([b (buffers:make (name-for! path) doc)]
                [e (make-entry b path (buffers:name b) length hash
-                    (and read (contents-bom? read)) (and read (contents-crlf? read)) #f #f '() #f)])
+                    (if read (contents-format read) plain-text-format) #f #f '() #f)])
           (unless (and read (eq? doc (contents-document read)))
             (buffers:set-modified! b #t))
           (when (and read (contents-write-protected? read))
@@ -485,7 +485,7 @@
                 e)
               (let ([name (name-for! path)])
                 (buffers:rename! b name)
-                (let ([e (make-entry b path name 0 fnv-basis #f #f #f #f '() #f)])
+                (let ([e (make-entry b path name 0 fnv-basis plain-text-format #f #f '() #f)])
                   (add-entry! e)
                   (save-visits!)
                   e)))))))
@@ -514,8 +514,7 @@
         (entry-length-set! e (contents-length read))
         (entry-hash-set! e (contents-hash read))
         (entry-left-alone-set! e #f)
-        (entry-bom-set! e (contents-bom? read))
-        (entry-crlf-set! e (contents-crlf? read)))))
+        (entry-format-set! e (contents-format read)))))
 
   ;; As Emacs's delete-trailing-whitespace, text the buffer refuses to
   ;; change is left as it is and the rest is trimmed. Lines go last first,
@@ -701,7 +700,7 @@
         (add-final-newline! b))
       (when (entry-live? e)
         (let ([version (buffers:version b)])
-          (run-job who %writer (list (entry-path e) (buffers:document b) (entry-bom e) (entry-crlf e))
+          (run-job who %writer (list (entry-path e) (buffers:document b) (entry-format e))
             (lambda (result) (record-save! e version result))
             e)))))
 
@@ -781,6 +780,9 @@
 (define (temporary? buffer)
   (check-buffer 'files:temporary? buffer)
   (and (temporary-buffer? buffer) #t))
+
+(define (text-format buffer)
+  (entry-format (file-entry 'files:text-format buffer)))
 
 (define (path buffer)
   (check-buffer 'files:path buffer)
@@ -1177,6 +1179,14 @@
              (move-entries-under! from to)
              (after-rename from to))))
        (void))]))
+
+;; Another program, such as git mv, moved the file: its buffers follow
+;; it as files:rename-file's do, as Emacs's set-visited-file-name with
+;; along-with-file.
+(define (follow-move! from to)
+  (let ([from (%operation-path 'files:follow-move! from)] [to (%operation-path 'files:follow-move! to)])
+    (move-entries-under! from to)
+    (after-rename from to)))
 
 (define copy-file
   (case-lambda

@@ -49,7 +49,7 @@
   (check-equal? '(("--tuna-text-muted") () () () () () ())
     (map (lambda (r) (apply bare-tokens r))
          '(("views/views.css" ".cursor") ("views/views.css" ".cursor.primary")
-           ("views/views.css" ".region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *)")
+           ("views/views.css" ".region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *, .view-gutter, .view-gutter *)")
            ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
            ("layout/layout.css" ".layout-view:not(.locked) > .view") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
 

@@ -112,3 +112,16 @@
   (check-raises (lambda (c) (and (who-condition? c) (eq? 'transient:argument-value (condition-who c)) (string=? "not a string" (condition-message c))))
     (transient:argument-value '() 'strategy)))
 
+
+(test "transient:show! with starting arguments shows the menu with them for that showing, in place of its option's value"
+  (options:set! transient-test/magit:merge-arguments '("--no-ff"))
+  (transient:show! transient-test/magit:merge-menu #f '("--ff-only"))
+  (test-user:settle)
+  (check-equal? (merge-drawn "*--ff-only" "--no-ff" "--strategy=") (transient-test:menu))
+  (test-user:press! "m")
+  (check-equal? '("--ff-only") (car (transient-test/magit:merges)))
+  (test-user:press! "C-c m")
+  (check-equal? (merge-drawn "--ff-only" "*--no-ff" "--strategy=") (transient-test:menu))
+  (test-user:press! "C-g")
+  (options:unset! transient-test/magit:merge-arguments)
+  (check-raises assertion-violation? (transient:show! transient-test/magit:merge-menu #f '(1))))

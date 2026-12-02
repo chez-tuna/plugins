@@ -608,18 +608,29 @@
 ;; menu shown before.
 (define show!
   (case-lambda
-    [(menu) (show! menu #f)]
-    [(menu scope)
-     (%check-main-thread 'transient:show!)
-     (%check-menu 'transient:show! menu)
-     (if (and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
-         (unless (equal? scope (%showing-scope (car %stack)))
-           (%showing-scope-set! (car %stack) scope)
-           (%draw!))
-         (let ([v (layout:selected-view)])
-           (set! %stack (cons (%make-showing menu (views:id v) scope (%initial-arguments menu v) '() '() '()) %stack))
-           (%draw!)
-           (%display!)))]))
+    [(menu) (%show! menu #f #f)]
+    [(menu scope) (%show! menu scope #f)]
+    [(menu scope arguments)
+     (unless (and (list? arguments) (for-all string? arguments))
+       (assertion-violation 'transient:show! "not a list of strings" arguments))
+     (%show! menu scope arguments)]))
+
+;; Starting arguments, given or #f, replace the option's value for this
+;; showing only, as Transient's transient-setup takes :value.
+(define (%show! menu scope arguments)
+  (%check-main-thread 'transient:show!)
+  (%check-menu 'transient:show! menu)
+  (if (and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
+      (unless (and (equal? scope (%showing-scope (car %stack))) (not arguments))
+        (%showing-scope-set! (car %stack) scope)
+        (when arguments (%showing-arguments-set! (car %stack) (list-copy arguments)))
+        (%draw!))
+      (let ([v (layout:selected-view)])
+        (set! %stack (cons (%make-showing menu (views:id v) scope (if arguments (list-copy arguments) (%initial-arguments menu v))
+                                          '() '() '())
+                           %stack))
+        (%draw!)
+        (%display!))))
 
 (define (scope)
   (and (pair? %stack) (%showing-scope (car %stack))))

@@ -12,7 +12,7 @@
 (test "l shows the log menu: its argument groups, then Log, Reflog and Other, at level 4"
   (git-status-test:press! "l")
   (check-equal? '("Commit limiting" "History simplification" "Commit ordering" "Formatting" "Log" "Reflog" "Other") (headings))
-  (check-equal? '("- n" "- A" "- F" "- G" "- S") (keys-of "Commit limiting"))
+  (check-equal? '("- n" "- A" "- F" "- G" "- S" "- L") (keys-of "Commit limiting"))
   (check-equal? '("- D" "- -" "- f") (keys-of "History simplification"))
   (check-equal? '("- o" "- r") (keys-of "Commit ordering"))
   (check-equal? '("- g" "- c" "- d" "= S" "- h" "- p" "- s") (keys-of "Formatting"))
@@ -33,7 +33,7 @@
   (test-user:press! "l C-x l")
   (test-user:type! "7")
   (git-status-test:press! "RET")
-  (check-equal? '("- n" "- A" "= s" "= u" "- F" "- i" "- I" "- G" "- S" "= m" "= p") (keys-of "Commit limiting"))
+  (check-equal? '("- n" "- A" "= s" "= u" "- F" "- i" "- I" "- G" "- S" "- L" "= m" "= p") (keys-of "Commit limiting"))
   (check-equal? '("- D" "- -" "- f" "/ s" "/ d" "/ a" "/ f" "/ m") (keys-of "History simplification"))
   (check-equal? '("l" "o" "u" "L" "b" "a" "B" "T") (keys-of "Log"))
   (test-user:press! "C-x l")

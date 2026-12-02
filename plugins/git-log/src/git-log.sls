@@ -394,6 +394,23 @@
             (list revisions log-arguments files))
   (%show-log! repository revisions log-arguments files #f))
 
+(define (show-locked repository revisions log-arguments files)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-log:show-locked "not a repository" repository))
+  (for-each (lambda (v) (unless (%strings? v) (assertion-violation 'git-log:show-locked "not a list of strings" v)))
+            (list revisions log-arguments files))
+  (let* ([v (%value revisions log-arguments files #f)]
+         [b (git-mode:buffer repository "git-log" mode %refresh-log! v)])
+    (%set-local! b git-mode:value-name %value-name git-mode:side %side-in-log diff-sections:source (%log-source b)
+                 arguments (append log-arguments (git-mode:files-argument files)))
+    (buffers:rename! b (git-mode:buffer-name b (%value-name v)))
+    (git-mode:show-value! b v)
+    (git-mode:show-buffer! b)
+    (let ([view (layout:selected-view)])
+      (when (eq? (views:buffer view) b)
+        (views:set-point! view (or (views:next-stop view 0) 0))))
+    b))
+
 (define (%from-menu! revisions menu-arguments uncommitted?)
   (let-values ([(files arguments) (git-mode:arguments-files menu-arguments)])
     (%show-log! (git-mode:current-repository) revisions arguments files uncommitted?)))
@@ -869,6 +886,14 @@
 
 ;;; Menus' entries
 
+;; As Magit's magit-read-file-trace: the trace, START,END or :FUNCTION,
+;; then the file, as git's -L reads them.
+(define (%read-file-trace question)
+  (let* ([repository (git-mode:current-repository)]
+         [file (ask:line-with-candidates "File: " (git:tracked-files repository "HEAD") #f)]
+         [trace (ask:line "Trace: ")])
+    (string-append trace ":" file)))
+
 (define (%number-reader question) (number->string (ask:number "Limit number of commits: ")))
 
 (define (%line-reader prompt) (lambda (question) (ask:line prompt)))
@@ -885,6 +910,7 @@
           (transient:at-level 7 (transient:switch "- I" "Invert search pattern" "--invert-grep"))
           (transient:valued-switch "- G" "Search changes" "-G" (%line-reader "Search changes: "))
           (transient:valued-switch "- S" "Search occurrences" "-S" (%line-reader "Search occurrences: "))
+          (transient:valued-switch "- L" "Trace line evolution" "-L" %read-file-trace)
           (transient:at-level 7 (transient:switch "= m" "Omit merges" "--no-merges"))
           (transient:at-level 7 (transient:switch "= p" "First parent" "--first-parent")))
     (list "History simplification"
