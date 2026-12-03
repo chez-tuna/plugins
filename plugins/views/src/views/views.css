@@ -47,6 +47,13 @@
     white-space: pre;
   }
 
+  /* A whole root is drawn entire, so a drawing that fills its view takes
+     the view's height; a percentage of a view sized by its content is
+     that content's height, so such a view keeps it. */
+  .view-lines[data-whole] {
+    block-size: 100%;
+  }
+
   /* A style attribute carries only views' own property, and the font-size
      tokens design-tokens declares again on a scaled view read the scale
      as --tuna-text-scale. */

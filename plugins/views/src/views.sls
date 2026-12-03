@@ -1164,6 +1164,12 @@
     (or (document:atom? n)
         (let ([k (buffers:kind (document:node-kind n))]) (and k (buffers:kind-whole? k)))))
 
+  ;; A whole root is one item, so the view draws all of it: a drawing
+  ;; laid out as boxes, such as a dashboard's grid, has no run to cut.
+  (define (whole-root? doc)
+    (let ([root (document:token doc 0)])
+      (and (document:node? root) (whole-node? root))))
+
   (define (child-of doc n m)
     (let ([ns (document:node-start n)])
       (let loop ([m m])
@@ -1223,7 +1229,7 @@
   ;; other node standing alone opens into its children's items. A line
   ;; comes with the node it is a line of, since only a line has segments.
   (define (item-at doc lo hi p)
-    (if (fx>= lo hi)
+    (if (or (fx>= lo hi) (whole-root? doc))
         (values lo hi #f)
         (let* ([p (token-near doc lo hi p)] [at-node? (document:node? (document:token doc p))])
           (let loop ([n #f] [chain (holders doc p)])
@@ -2441,6 +2447,7 @@
             ;; The root has no element of its own, so the lines' element
             ;; carries its state.
             (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))]
+                              [data-whole (whole-root? doc)]
                               [style (format "tab-size: ~a" (tab-width))])
               root-html)
             (when (fx< we hi) (spacer-html "below" doc we hi)))))))
@@ -4332,6 +4339,10 @@
   (unless (or (not row) (fixnum? row))
     (assertion-violation 'views:row-start "not a row or #f" row))
   (row-start-in view (shown-buffer 'views:row-start view) client row))
+
+(define (leading-client view)
+  (check-view 'views:leading-client view)
+  (leader-of view))
 
 (define (body-size view client)
   (check-view 'views:body-size view)
