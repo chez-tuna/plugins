@@ -1622,7 +1622,7 @@
 
 (define (%process-charts labels)
   (list (charts:chart (kind area) (series (lambda () (list (charts:series "CPU" system-processes:cpu-usage labels)))))
-        (charts:chart (kind area) (series (lambda () (list (charts:series "resident" system-processes:rss labels)))))
+        (charts:chart (kind area) (series (lambda () (list (charts:series "RSS" system-processes:rss labels)))))
         (charts:chart (series (lambda () (list (charts:series "read" system-processes:io-read-rate labels)
                                                (charts:series "written" system-processes:io-write-rate labels)))))))
 
