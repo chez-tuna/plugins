@@ -1,6 +1,6 @@
 #!tuna
 (import (ui) (system-processes) (processes) (sampler) (header-line) (buffers) (document) (views) (layout) (editing)
-        (keys) (commands) (modes) (ask) (help) (web) (haml) (hooks) (options) (tables))
+        (keys) (commands) (modes) (ask) (transient) (web) (haml) (hooks) (options) (tables))
 ;; The options proced:filter and proced:format take these names, so
 ;; Chez's procedures go by others.
 (import (rename (only (chezscheme) filter format) (filter keep) (format formatted)))
@@ -379,7 +379,7 @@
 (define-record-type %list
   (sealed #t)
   (fields buffer (mutable snapshot) (mutable entries) (mutable columns) (mutable header) (mutable marks)
-          (mutable refinements) (mutable omitted) (mutable folded) (mutable take) (mutable pending-pid)))
+          (mutable refinements) (mutable omitted) (mutable folded) (mutable take) (mutable pending-pid) (mutable text)))
 
 (define-record-type %entry
   (sealed #t)
@@ -394,7 +394,7 @@
 
 (define (%make-state! b)
   (eq-hashtable-set! %lists b
-    (make-%list b '() '#() '() "" (make-eqv-hashtable) '() (make-eqv-hashtable) (make-eqv-hashtable) #f #f)))
+    (make-%list b '() '#() '() "" (make-eqv-hashtable) '() (make-eqv-hashtable) (make-eqv-hashtable) #f #f #f)))
 
 (define (%list-of b)
   (and (buffers:buffer? b) (eq? (modes:major-mode b) mode) (eq-hashtable-ref %lists b #f)))
@@ -412,6 +412,12 @@
     (unless (and view (views:buffer view) (%list-of (views:buffer view)))
       (assertion-violation who "not in a proced buffer"))
     (%list-of (views:buffer view))))
+
+(transient:define-menu menu "The commands of a proced buffer, by what they do." (title "Proced"))
+
+(commands:define-command (show-menu)
+  "Shows proced:menu for the list at point."
+  (transient:show! menu (%list-buffer (%current-list 'proced:show-menu))))
 
 (define (%value a row) ((%attribute-value a) row))
 
@@ -498,10 +504,19 @@
                          (hashtable-ref children pid '())))))
       (reverse (fold-left (lambda (acc r) (walk r 0 acc)) '() roots)))))
 
+(define (%holds-text? row text)
+  (let ([line (string-downcase (%args-text (%row-args row)))] [text (string-downcase text)])
+    (let ([n (string-length text)])
+      (let loop ([i 0])
+        (and (<= (+ i n) (string-length line))
+             (or (string=? text (substring line i (+ i n))) (loop (+ i 1))))))))
+
 (define (%built-entries l)
   (buffers:with-buffer (%list-buffer l)
     (let* ([accept (or (filter) %all-rows)]
-           [rows (keep (lambda (r) (and (accept r) (not (hashtable-ref (%list-omitted l) (system-processes:row-pid r) #f))))
+           [text (%list-text l)]
+           [rows (keep (lambda (r) (and (accept r) (not (hashtable-ref (%list-omitted l) (system-processes:row-pid r) #f))
+                                        (or (not text) (%holds-text? r text))))
                          (%list-snapshot l))]
            [rows (%refined rows (%list-refinements l))]
            [rows (%sorted rows (sort) (descending?))])
@@ -832,8 +847,8 @@
   (let ([rows (system-processes:rows)])
     (spawn-task (lambda (restore) (%take-reading! rows)))))
 
-(define (%make-list!)
-  (let ([b (buffers:make "*Proced*" "")])
+(define (make-list name)
+  (let ([b (buffers:make name "")])
     (buffers:set-silent! b #t)
     (modes:set-major-mode mode b)
     (buffers:set-read-only! b #t)
@@ -850,7 +865,7 @@
   (options:set-local! views:wrap-lines #f buffers:revert-function refresh))
 
 (define (%displayed)
-  (let* ([b (or (buffers:find "*Proced*") (%make-list!))] [view (layout:display-buffer b)])
+  (let* ([b (or (buffers:find "*Proced*") (make-list "*Proced*"))] [view (layout:display-buffer b)])
     (%take-next! (%list-of b))
     view))
 
@@ -865,7 +880,7 @@
       (let ([view (%displayed)])
         (layout:select! view)
         (views:with-view view
-          (ask:message (formatted "Type ~a to quit, ~a for help" (%keys-of layout:quit-view) (%keys-of help)))))))
+          (ask:message (formatted "Type ~a to quit, ~a for the menu" (%keys-of layout:quit-view) (%keys-of show-menu)))))))
 
 (commands:define-command (display)
   "Shows *Proced* as proced:show does, leaving the selected view selected, and says nothing."
@@ -1172,6 +1187,24 @@
         (%sort-by! l a (direction toggle))
         (ask:message "No sorter defined here."))))
 
+(define (%read-text)
+  (let ([answer (ask:line "Filter text: ")])
+    (if (string=? answer "") #f answer)))
+
+(commands:define-command (filter-text [text (%read-text)])
+  "Keeps the rows whose command line holds TEXT, ignoring case, beside proced:filter, across readings; #f keeps every row."
+  (unless (or (not text) (string? text))
+    (assertion-violation 'proced:filter-text "not a string or #f" text))
+  (let ([l (%current-list 'proced:filter-text)])
+    (%list-text-set! l text)
+    (%rebuild! l)))
+
+(commands:define-command (invert-sort)
+  "Reverses the direction the rows sort in."
+  (let ([l (%current-list 'proced:invert-sort)])
+    (buffers:with-buffer (%list-buffer l) (options:set-local! descending? (not (descending?))))
+    (%rebuild! l)))
+
 (define (%prefix-switch current)
   (let ([p (commands:prefix-argument)])
     (if p (> (commands:prefix-number) 0) (not current))))
@@ -1331,15 +1364,6 @@
     (buffers:with-buffer (%list-buffer l) (options:set-local! auto-update? (and on? #t)))
     (ask:message (formatted "Proced auto update ~a" (if on? "enabled" "disabled")))))
 
-(commands:define-command (help [view (views:current)])
-  "Says the main keys; a second time in a row, describes the mode."
-  (if (eq? (commands:last-command) help)
-      (help:describe-mode view)
-      (ask:message
-        (formatted " ~a next, ~a previous, ~a mark, ~a unmark, ~a kill, ~a quit (type ~a for more help)"
-                (%keys-of next-line) (%keys-of previous-line) (%keys-of mark) (%keys-of unmark)
-                (%keys-of send-signal) (%keys-of layout:quit-view) (%keys-of help)))))
-
 (define (%header-title a)
   (let ([descending? (if (and (pair? (sort)) (eq? (car (sort)) a)) (descending?) (%attribute-descending? a))])
     (formatted "mouse-1, mouse-2: sort by attribute ~a~a (~a)" (if descending? "-" "+") (%attribute-header a)
@@ -1362,7 +1386,9 @@
                                    [title (and (%attribute-order a) (%header-title a))])
                            name))
                    (if (eq? c (car (last-pair columns))) "" " "))))
-             columns)))))
+             columns)
+        (let ([text (%list-text l)])
+          (if text (list "  " (haml (:span.proced-text-filter "/ " text))) ""))))))
 
 (define (show-columns view)
   (unless (views:view? view)
@@ -1385,6 +1411,44 @@
 (tables:set! header-line:segments columns 50)
 (tables:set! views:span-properties 'proced-share %share-attributes)
 (tables:set! web:stylesheets 'proced "proced/proced.css")
+(transient:add! menu "Mark"
+  (transient:command "m" "Mark" mark)
+  (transient:command "u" "Unmark" unmark)
+  (transient:command "M" "Mark all" mark-all)
+  (transient:command "U" "Unmark all" unmark-all)
+  (transient:command "t" "Toggle marks" toggle-marks)
+  (transient:command "C" "Mark children" mark-children)
+  (transient:command "P" "Mark parents" mark-parents))
+
+(transient:add! menu "Filter"
+  (transient:command "f" "Filter" choose-filter)
+  (transient:command "/" "Filter by text" filter-text)
+  (transient:command "o" "Omit" omit))
+
+(transient:add! menu "Sort"
+  (transient:command "s c" "By %CPU" sort-by-cpu)
+  (transient:command "s m" "By %Mem" sort-by-memory)
+  (transient:command "s p" "By PID" sort-by-pid)
+  (transient:command "s s" "By start" sort-by-start)
+  (transient:command "s t" "By time" sort-by-time)
+  (transient:command "s u" "By user" sort-by-user)
+  (transient:command "s S" "By attribute" sort-by)
+  (transient:command "I" "Invert" invert-sort))
+
+(transient:add! menu "Tree"
+  (transient:command "T" "Tree" toggle-tree)
+  (transient:command "TAB" "Fold subtree" toggle-subtree))
+
+(transient:add! menu "Signals"
+  (transient:command "k" "Send signal" send-signal)
+  (transient:command "r" "Renice" renice))
+
+(transient:add! menu "Detail"
+  (transient:command "g" "Refresh" refresh))
+
+(transient:add! menu "Format"
+  (transient:command "F" "Format" choose-format))
+
 (keys:bind! keymap "n" next-line)
 (keys:bind! keymap "SPC" next-line)
 (keys:bind! keymap "p" previous-line)
@@ -1417,7 +1481,16 @@
 (keys:bind! keymap "k" send-signal)
 (keys:bind! keymap "x" send-signal)
 (keys:bind! keymap "r" renice)
-(keys:bind! keymap "?" help)
+(keys:bind! keymap "?" show-menu)
+(keys:bind! keymap "h" show-menu)
+(keys:bind! keymap "<f1>" show-menu)
+(keys:bind! keymap "/" filter-text)
+(keys:bind! keymap "<f4>" filter-text)
+(keys:bind! keymap "I" invert-sort)
+(keys:bind! keymap "<f5>" toggle-tree)
+(keys:bind! keymap "<f7>" renice)
+(keys:bind! keymap "<f8>" renice)
+(keys:bind! keymap "<f9>" send-signal)
 (keys:bind! header-keymap "<mouse-1>" sort-by-header)
 (keys:bind! header-keymap "<mouse-2>" sort-by-header)
 (keys:bind! header-keymap "<down-mouse-1>" keys:ignore)

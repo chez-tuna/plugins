@@ -206,3 +206,11 @@
 (test "the form checks its clauses as it expands and its values as it runs"
   (check-raises assertion-violation? (let () (proced:define-attribute bad (header 'bad) (value car)) bad))
   (check-raises assertion-violation? (let () (proced:define-attribute bad (header "Bad") (value 'car)) bad)))
+
+(test "I reverses the direction of the sort, whatever it sorts by"
+  (test-user:press! "s p")
+  (let ([before (state)])
+    (test-user:press! "I")
+    (check-equal? (list (car before) (not (cadr before))) (state))
+    (test-user:press! "I")
+    (check-equal? before (state))))

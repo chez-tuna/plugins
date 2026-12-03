@@ -19,7 +19,7 @@
     (check (proced-test:buffer))
     (check (eq? (proced-test:buffer) (views:buffer (layout:selected-view))))
     (check (eq? proced:mode (modes:major-mode (proced-test:buffer))))
-    (check-equal? "Type q to quit, ? for help" (proced-test:message))))
+    (check-equal? "Type q to quit, ? for the menu" (proced-test:message))))
 
 (test "a drawn list wants the rows every proced:interval seconds, and its first reading fills it, point on the first row's Args cell"
   (proced-test:wait-for-rows 2)
