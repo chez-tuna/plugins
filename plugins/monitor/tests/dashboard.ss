@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (monitor) (monitor-test) (charts) (machine) (sensors) (metrics) (sampler)
-        (buffers) (document) (views) (layout) (layout-split) (options) (json) (echo-area) (minibuffer) (completion)
-        (command-picker))
+        (proced) (transient) (buffers) (document) (views) (layout) (layout-split) (modes) (keys) (options) (haml)
+        (echo-area) (minibuffer) (completion) (command-picker))
 
 (monitor-test:use-fixtures!)
 (options:set! charts:interval 0.2)
@@ -11,318 +11,134 @@
   (monitor:show)
   (test-user:settle))
 
-(define (current-seconds) (time-second (current-time 'time-utc)))
+(define (message)
+  (test-user:settle)
+  (let ([m (test-user:elements (test-user:screen) "echo-area-message")])
+    (and (pair? m) (test-user:element-text (car m)))))
 
-(define (field json name) (cdr (assoc name json)))
+(define (list-buffer) (buffers:find "*Monitor processes*"))
 
-(define (chart-elements)
-  (filter (lambda (e) (test-user:element-attribute e "chart")) (test-user:elements (test-user:screen) "charts-atom")))
+(define (list-views)
+  (let ([b (list-buffer)]) (if b (filter layout:view-node (views:showing b)) '())))
 
-(define (chart-titled title)
-  (find (lambda (c) (equal? title (field c "title")))
-        (map (lambda (e) (string->json (test-user:element-attribute e "chart"))) (chart-elements))))
+(define (dashboard-views) (filter layout:view-node (views:showing (monitor-test:dashboard))))
 
-(define (series-names chart) (map (lambda (s) (field s "name")) (vector->list (field chart "series"))))
+(define (screen-groups)
+  (test-user:settle)
+  (map (lambda (g)
+         (list (let ([h (test-user:elements g "transient-heading")]) (and (pair? h) (test-user:element-text (car h))))
+               (length (test-user:elements g "transient-entry"))))
+       (test-user:elements (test-user:screen) "transient-group")))
 
-(define (wanted-by-charts? source) (exists (lambda (w) (equal? (car w) '(charts))) (sampler:wants source)))
-
-(define (title-at-point)
-  (let ([at (filter (lambda (e) (member "primary" (split (or (test-user:element-attribute e "class") ""))))
-                    (test-user:elements (test-user:screen) "at-cursor"))])
-    (and (pair? at)
-         (let ([titles (test-user:elements (car at) "monitor-panel-toggle")])
-           (and (pair? titles) (test-user:element-text (car titles)))))))
-
-(define (split s)
-  (let loop ([cs (string->list s)] [word '()] [acc '()])
-    (cond
-      [(null? cs) (reverse (if (null? word) acc (cons (list->string (reverse word)) acc)))]
-      [(char=? (car cs) #\space) (loop (cdr cs) '() (if (null? word) acc (cons (list->string (reverse word)) acc)))]
-      [else (loop (cdr cs) (cons (car cs) word) acc)])))
-
-(define (container? name)
-  (or (and (>= (string-length name) 4) (string=? "veth" (substring name 0 4)))
-      (and (>= (string-length name) 3) (string=? "br-" (substring name 0 3)))
-      (string=? name "docker0")))
-
-(define (names-container? names)
-  (exists (lambda (name) (exists container? (split name))) names))
-
-(define (panel-elements)
-  (filter (lambda (p) (not (test-user:element-attribute p "hidden"))) (test-user:elements (test-user:screen) "monitor-panel")))
-
-(define (panel-titled title)
-  (find (lambda (p) (exists (lambda (t) (string=? title (test-user:element-text t))) (test-user:elements p "monitor-panel-toggle")))
-        (panel-elements)))
-
-(define (tagged element tag)
-  (if (and (pair? element) (symbol? (car element)))
-      (let ([below (apply append (map (lambda (child) (tagged child tag)) (cdr element)))])
-        (if (eq? (car element) tag) (cons element below) below))
-      '()))
-
-(define (summary-names title)
-  (map test-user:element-text (tagged (panel-titled title) 'dt)))
-
-(test "M-x monitor shows *Monitor* and selects its view; with monitor:show-processes?, *Proced* is shown by the display rules"
-  (options:set! monitor:show-processes? #t)
+(test "M-x monitor shows *Monitor* in the selected view, the monitor's process list beside it, and says how to get the menu"
   (test-user:press! "M-x")
   (test-user:type! "monitor:show")
   (test-user:press! "RET")
   (check-equal? "*Monitor*" (buffers:name (views:buffer (view))))
-  (let ([proced-views (views:showing (buffers:find "*Proced*"))])
-    (check-equal? 1 (length proced-views))
-    (check (not (eq? (car proced-views) (view)))))
-  (options:set! monitor:show-processes? #f)
-  (monitor-test:reset!)
+  (check (eq? monitor:mode (modes:major-mode (monitor-test:dashboard))))
+  (check-equal? 1 (length (list-views)))
+  (check (eq? proced:mode (modes:major-mode (list-buffer))))
+  (check-equal? "Type ? for the menu" (message)))
+
+(test "M-x monitor again selects the dashboard and makes no second list"
+  (layout:select! (car (list-views)))
   (show!)
   (check-equal? "*Monitor*" (buffers:name (views:buffer (view))))
-  (check-equal? #f (buffers:find "*Proced*"))
-  (monitor-test:reset!))
+  (check-equal? 1 (length (list-views))))
 
-(test "while *Monitor* is drawn the summaries' sources are wanted every monitor:interval, and its charts want theirs"
-  (show!)
-  (for-each (lambda (s) (check-equal? 0.2 (monitor-test:wanted-by-monitor s))) (monitor-test:summary-sources))
-  (check (wanted-by-charts? machine:cpu))
-  (buffers:with-buffer (monitor-test:dashboard) (options:set-local! monitor:interval 0.5))
-  (let ([b (monitor-test:dashboard)])
-    (layout:switch-to-buffer (buffers:make (buffers:free-name "elsewhere") ""))
-    (test-user:settle)
-    (test-runner:wait-until (lambda () (not (monitor-test:wanted-by-monitor machine:memory))))
-    (layout:switch-to-buffer b)
-    (test-user:settle)
-    (test-runner:wait-until (lambda () (monitor-test:wanted-by-monitor machine:memory))))
-  (for-each (lambda (s) (check-equal? 0.5 (monitor-test:wanted-by-monitor s))) (monitor-test:summary-sources))
-  (options:set! monitor:interval 0.3)
-  (for-each (lambda (s) (check-equal? 0.5 (monitor-test:wanted-by-monitor s))) (monitor-test:summary-sources))
-  (options:set! monitor:interval 0.2)
-  (monitor-test:reset!))
+(test "in the list, monitor:processes-mode binds the panel digits, Z to proced's auto update, q and <f10> to end the arrangement, and leaves i to proced"
+  (let ([v (car (list-views))])
+    (check (views:with-view v (lambda () (modes:on? monitor:processes-mode v))))
+    (check-equal? (append (map (lambda (i) monitor:toggle-panel) (iota 8)) (list proced:toggle-auto-update monitor:quit monitor:quit #f))
+      (map (lambda (k) (keys:lookup-in (list monitor:processes-keymap) k)) '("1" "2" "3" "4" "5" "6" "7" "8" "Z" "q" "<f10>" "i")))))
 
-(test "*Monitor* not drawn reads nothing for it; drawn again, it wants again; killed, it wants nothing"
-  (show!)
-  (let ([b (monitor-test:dashboard)])
-    (layout:switch-to-buffer (buffers:make (buffers:free-name "elsewhere") ""))
-    (test-user:settle)
-    (test-runner:wait-until (lambda () (not (exists monitor-test:wanted-by-monitor (monitor-test:summary-sources)))))
-    (test-runner:wait-until (lambda () (not (wanted-by-charts? machine:cpu))))
-    (layout:switch-to-buffer b)
-    (test-user:settle)
-    (test-runner:wait-until (lambda () (for-all monitor-test:wanted-by-monitor (monitor-test:summary-sources))))
-    (buffers:kill! b)
-    (check (not (exists monitor-test:wanted-by-monitor (monitor-test:summary-sources))))
-    (check (not (wanted-by-charts? machine:cpu))))
-  (monitor-test:reset!))
+(test "the dashboard's keys: ? h <f1> the menu, digits the panels, P presets, n p panels, RET e expand, Z pause, q quit, + - = zoom"
+  (check-equal? (list monitor:show-menu monitor:show-menu monitor:show-menu monitor:toggle-panel monitor:next-preset monitor:next-panel
+                      monitor:previous-panel monitor:toggle-expanded monitor:toggle-expanded monitor:toggle-paused monitor:quit
+                      charts:zoom-in charts:zoom-out charts:reset-window)
+    (map (lambda (k) (keys:lookup-in (list monitor:keymap) k)) '("?" "h" "<f1>" "2" "P" "n" "p" "RET" "e" "Z" "q" "+" "-" "="))))
 
-(test "with 16 cores, no battery and an amdgpu card, the panels are CPU with 16 meters, memory, pressure, disks, network, temperatures and GPU"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (test-runner:wait-until
-    (lambda ()
-      (test-user:settle)
-      (equal? '("CPU" "Memory" "Pressure" "Disks" "Network" "Temperatures" "GPU") (monitor-test:panels-shown))))
-  (check-equal? 16 (length (test-user:elements (car (test-user:elements (panel-titled "CPU") "monitor-meters")) "monitor-meter")))
-  (test-runner:wait-until (lambda () (test-user:settle) (pair? (series-names (chart-titled "Busy by mode")))))
-  (let ([modes (series-names (chart-titled "Busy by mode"))])
-    (check (member "user" modes))
-    (check (not (member "idle" modes))))
-  (monitor-test:reset!))
+(test "a digit hides its panel and says so; again shows it; 4 ends the list and makes it again"
+  (layout:select! (car (dashboard-views)))
+  (test-user:press! "2")
+  (check-equal? "Panel Memory hidden" (message))
+  (test-user:press! "2")
+  (check-equal? "Panel Memory shown" (message))
+  (test-user:press! "4")
+  (check-equal? '() (list-views))
+  (check-equal? "Panel Processes hidden" (message))
+  (test-user:press! "4")
+  (check-equal? 1 (length (list-views)))
+  (check-equal? "Panel Processes shown" (message)))
 
-(test "the network panel leaves out veth, br- and docker0 interfaces; monitor:show-container-interfaces? shows them with their history"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (test-runner:wait-until (lambda () (test-user:settle) (pair? (series-names (chart-titled "Received and sent")))))
-  (let ([names (series-names (chart-titled "Received and sent"))])
-    (check (member "received enp2s0" names))
-    (check (not (names-container? names))))
-  (check (member "enp2s0" (summary-names "Network")))
-  (check (not (names-container? (summary-names "Network"))))
-  (options:set! monitor:show-container-interfaces? #t)
+(test "P shows the next preset's panels, a negative prefix the one before"
+  (layout:select! (car (dashboard-views)))
+  (test-user:press! "P")
+  (check-equal? "Preset 2: CPU, Memory, Network" (message))
+  (test-user:press! "C-u - P")
+  (check-equal? "Preset 1: CPU, Memory, Network, Disks, Temperatures, Pressure, GPU, Battery" (message)))
+
+(test "? shows monitor:menu: Panels, View and Charts, none over 12 entries"
+  (layout:select! (car (dashboard-views)))
+  (test-user:press! "?")
+  (let ([groups (screen-groups)])
+    (check-equal? '("Panels" "View" "Charts") (map car groups))
+    (check (for-all (lambda (g) (<= 1 (cadr g) 12)) groups)))
+  (test-user:press! "C-g"))
+
+(test "in the monitor's list, proced's menu adds a Dashboard group; in *Proced* it does not"
+  (layout:select! (car (list-views)))
+  (test-user:press! "?")
+  (check (member "Dashboard" (map car (screen-groups))))
+  (test-user:press! "C-g")
+  (proced:show)
   (test-user:settle)
-  (let* ([chart (chart-titled "Received and sent")]
-         [veth (find (lambda (s) (equal? "received vethf30521e" (field s "name"))) (vector->list (field chart "series")))])
-    (check (names-container? (series-names chart)))
-    (check (> (vector-length (field veth "points")) 0)))
-  (check (member "docker0" (summary-names "Network")))
-  (options:set! monitor:show-container-interfaces? #f)
-  (monitor-test:reset!))
+  (test-user:press! "?")
+  (check (not (member "Dashboard" (map car (screen-groups)))))
+  (test-user:press! "C-g")
+  (buffers:kill! (buffers:find "*Proced*"))
+  (test-user:settle))
 
-(test "n and p move point to the next and previous shown panel's title, with a count; past the ends they say so"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (test-runner:wait-until (lambda () (test-user:settle) (member "GPU" (monitor-test:panels-shown))))
-  (check-equal? "CPU" (title-at-point))
-  (test-user:press! "n")
-  (check-equal? "Memory" (title-at-point))
-  (test-user:press! "C-u 3 n")
-  (check-equal? "Network" (title-at-point))
-  (test-user:press! "p")
-  (check-equal? "Disks" (title-at-point))
-  (test-user:press! "n n n")
-  (check-equal? "GPU" (title-at-point))
-  (check-equal? '("No next panel") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "n")))))
-  (check-equal? "GPU" (title-at-point))
-  (test-user:press! "C-u 6 p")
-  (check-equal? "CPU" (title-at-point))
-  (check-equal? '("No previous panel") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "p")))))
-  (monitor-test:reset!))
-
-(define (expanded? title)
-  (and (test-user:element-attribute (panel-titled title) "data-expanded") #t))
-
-(test "RET or e on a title expands its panel, with its details, and again puts it back; each view keeps its own"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (check (not (expanded? "CPU")))
-  (check-equal? #f (chart-titled "Busy by core"))
-  (test-user:press! "RET")
-  (check (expanded? "CPU"))
-  (check-equal? "true" (test-user:element-attribute (car (test-user:elements (panel-titled "CPU") "monitor-panel-toggle")) "aria-expanded"))
-  (test-runner:wait-until (lambda () (test-user:settle) (let ([c (chart-titled "Busy by core")]) (and c (= 16 (length (series-names c)))))))
-  (test-user:press! "e")
-  (check (not (expanded? "CPU")))
-  (check-equal? #f (chart-titled "Busy by core"))
-  (test-user:press! "RET")
-  (let* ([left (view)] [right (layout-split:split-view! left (layout-split:direction row))]
-         [cpu (lambda () (document:enclosing (buffers:document (monitor-test:dashboard)) (views:point left)))])
-    (test-user:settle)
-    (check (views:node-state right (cpu) #f))
-    (layout:select! right)
-    (test-user:press! "RET")
-    (check (views:node-state left (cpu) #f))
-    (check (not (views:node-state right (cpu) #f))))
-  (monitor-test:reset!))
-
-(define (toggle-of title) (car (test-user:elements (panel-titled title) "monitor-panel-toggle")))
-
-(test "a click on a title expands its panel and leaves point and the region"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (let ([cpu (views:point (view))])
-    (test-user:click-element! (toggle-of "Memory"))
-    (check (expanded? "Memory"))
-    (check-equal? cpu (views:point (view)))
-    (check-equal? #f (views:mark (view)))
-    (test-user:click-element! (toggle-of "Memory"))
-    (check (not (expanded? "Memory"))))
-  (monitor-test:reset!))
-
-(test "+, - and = zoom every chart of the dashboard in the view, f ends them at now and again follows now"
-  (show!)
-  (let ([t (current-seconds)])
-    (metrics:record! machine:network-receive '("old0") 1.0 (- t 500))
-    (metrics:record! machine:network-receive '("old0") 1.0 (- t 499)))
-  (test-user:press! "+")
-  (let-values ([(seconds end) (charts:window (view) "monitor")]) (check-equal? '(30 #f) (list seconds end)))
-  (test-user:press! "-")
-  (let-values ([(seconds end) (charts:window (view) "monitor")]) (check (= 60 seconds)) (check-equal? #f end))
-  (test-user:press! "-")
-  (let-values ([(seconds end) (charts:window (view) "monitor")]) (check (= 120 seconds)) (check-equal? #f end))
-  (test-user:press! "=")
-  (let-values ([(seconds end) (charts:window (view) "monitor")]) (check-equal? '(60 #f) (list seconds end)))
-  (check (wanted-by-charts? machine:cpu))
-  (test-user:press! "f")
+(test "Z pauses: the charts stop at now and the panels' sources are no longer wanted; again resumes"
+  (layout:select! (car (dashboard-views)))
+  (test-user:settle)
+  (test-runner:wait-until (lambda () (monitor-test:wanted-by-monitor machine:cpu)))
+  (test-user:press! "Z")
   (let-values ([(seconds end) (charts:window (view) "monitor")])
-    (check (real? end))
-    (check (< (abs (- end (current-seconds))) 5)))
-  (check (not (wanted-by-charts? machine:cpu)))
-  (check-equal? 0.2 (monitor-test:wanted-by-monitor machine:cpu))
-  (test-user:press! "f")
-  (let-values ([(seconds end) (charts:window (view) "monitor")]) (check-equal? '(60 #f) (list seconds end)))
-  (check (wanted-by-charts? machine:cpu))
-  (monitor-test:reset!))
+    (check end))
+  (test-runner:wait-until (lambda () (not (monitor-test:wanted-by-monitor machine:cpu))))
+  (test-user:press! "Z")
+  (let-values ([(seconds end) (charts:window (view) "monitor")])
+    (check-equal? #f end))
+  (test-runner:wait-until (lambda () (monitor-test:wanted-by-monitor machine:cpu))))
 
-(test "g reads every summary source at once; q buries *Monitor*"
-  (show!)
-  (options:set! monitor:interval 3600)
-  (let* ([sources (list machine:load machine:cpufreq machine:file-systems sensors:batteries)])
-    (test-runner:wait-until (lambda () (for-all sampler:last-time sources)))
-    (let ([before (map sampler:last-time sources)])
-      (test-user:press! "g")
-      (test-runner:wait-until (lambda () (for-all (lambda (s t) (not (eqv? t (sampler:last-time s)))) sources before)))))
-  (options:set! monitor:interval 0.2)
+(test "q in the dashboard ends the arrangement: the list's views go, and the view shows what it showed before"
+  (layout:select! (car (dashboard-views)))
   (test-user:press! "q")
-  (check (buffers:live? (monitor-test:dashboard)))
-  (check-equal? '() (views:showing (monitor-test:dashboard)))
-  (monitor-test:reset!))
+  (check-equal? '() (list-views))
+  (check (not (equal? "*Monitor*" (buffers:name (views:buffer (view)))))))
 
-(test "the temperatures chart draws each sensor's critical limit as a line, and nothing is reported"
-  (let ([reports (test-runner:reports-during
-                   (lambda ()
-                     (show!)
-                     (monitor-test:wait-for-rates!)
-                     (test-runner:wait-until
-                       (lambda () (test-user:settle) (let ([c (chart-titled "Temperatures")]) (and c (pair? (vector->list (field c "limits")))))))))])
-    (check-equal? '() reports))
-  (let ([limits (vector->list (field (chart-titled "Temperatures") "limits"))])
-    (check (for-all (lambda (l) (string? (field l "label"))) limits))
-    (check (exists (lambda (l) (> (field l "value") 50)) limits)))
-  (monitor-test:reset!))
-
-(define load-chart
-  (charts:chart
-    (series (lambda () (list (charts:series "1 min" machine:load-average-1 '()))))))
-
-(test "a user's panel added to monitor:panels is drawn in its place; one with no summary is always drawn"
-  (let ([before (monitor:panels)])
-    (options:set! monitor:panels (append before (list (monitor:panel (title "Load") (sources machine:load) (charts load-chart)))))
-    (show!)
-    (monitor-test:wait-for-rates!)
-    (test-runner:wait-until (lambda () (test-user:settle) (equal? "Load" (car (last-pair (monitor-test:panels-shown))))))
-    (options:set! monitor:panels (cons (monitor:panel (title "First")) before))
-    (test-user:settle)
-    (check-equal? "First" (car (monitor-test:panels-shown)))
-    (check (not (member "Load" (monitor-test:panels-shown))))
-    (options:set! monitor:panels before))
-  (monitor-test:reset!))
-
-(test "the panels are read again when monitor:panels changes: a panel taken out takes its sources' wants with it"
+(test "q in the list ends it too"
   (show!)
-  (options:set! monitor:panels (list monitor:memory-panel))
-  (test-user:settle)
-  (check-equal? 0.2 (monitor-test:wanted-by-monitor machine:memory))
-  (check-equal? #f (monitor-test:wanted-by-monitor machine:network))
-  (test-runner:wait-until (lambda () (not (wanted-by-charts? machine:cpu))))
-  (options:unset! monitor:panels)
-  (test-user:settle)
-  (check-equal? 0.2 (monitor-test:wanted-by-monitor machine:network))
+  (layout:select! (car (list-views)))
+  (test-user:press! "q")
+  (check-equal? '() (list-views))
   (monitor-test:reset!))
 
-(define (raising view) (error 'raising "the summary failed"))
+(define (chart) (charts:chart (series (lambda () '()))))
 
-(test "a summary that raises is reported once and its panel is not drawn"
-  (let ([before (monitor:panels)])
-    (let ([reports (test-runner:reports-during
-                     (lambda ()
-                       (options:set! monitor:panels (list (monitor:panel (title "Broken") (summary raising)) monitor:memory-panel))
-                       (show!)
-                       (test-user:press! "C-n C-p")
-                       (test-user:settle)))])
-      (check-equal? '("the summary failed") (map condition-message reports)))
-    (check (not (member "Broken" (monitor-test:panels-shown))))
-    (options:set! monitor:panels before))
-  (monitor-test:reset!))
+(test "a panel is an expression, its clauses evaluated in the order written; it needs a title and a key row; its parts are checked"
+  (let ([order '()])
+    (monitor:panel (key-row (begin (set! order (cons 'key-row order)) (lambda () #f)))
+                   (title (begin (set! order (cons 'title order)) "T")))
+    (check-equal? '(key-row title) (reverse order)))
+  (check (monitor:panel? (monitor:panel (title "T") (key-row (lambda () #f)) (charts (chart)) (weight 3) (span))))
+  (check-raises assertion-violation? (monitor:panel (title 'T) (key-row (lambda () #f))))
+  (check-raises assertion-violation? (monitor:panel (title "T") (key-row (lambda () #f)) (weight 0)))
+  (check-raises assertion-violation? (monitor:panel (title "T") (key-row (lambda () #f)) (full-extra 'x))))
 
-(test "a panel is an expression, its clauses evaluated in the order written; its parts are checked"
-  (let* ([order '()]
-         [note (lambda (clause value) (set! order (cons clause order)) value)]
-         [p (monitor:panel (charts (note 'charts load-chart)) (title (note 'title "T")) (sources (note 'sources machine:load)))])
-    (check (monitor:panel? p))
-    (check-equal? '(charts title sources) (reverse order)))
-  (check-raises assertion-violation? (monitor:panel (title 'name)))
-  (check-raises assertion-violation? (monitor:panel (title "T") (sources 'source)))
-  (check-raises assertion-violation? (monitor:panel (title "T") (summary "text")))
-  (check-raises assertion-violation? (monitor:panel (title "T") (charts 'chart)))
-  (check-raises assertion-violation? (monitor:panel (title "T") (details 'chart))))
-
-(test "a killed *Monitor* is collected"
-  (show!)
-  (monitor-test:wait-for-rates!)
-  (test-user:press! "RET")
-  (let ([shown (weak-cons (monitor-test:dashboard) '())])
-    (buffers:kill! (car shown))
-    (test-user:settle)
-    (test-runner:wait-until
-      (lambda ()
-        (test-runner:collect-garbage)
-        (bwp-object? (car shown)))))
-  (monitor-test:reset!))
+(test "the default panels are in priority order, and the presets' first is all of them"
+  (check-equal? (list monitor:cpu-panel monitor:memory-panel monitor:network-panel monitor:disks-panel monitor:temperatures-panel
+                      monitor:pressure-panel monitor:gpu-panel monitor:battery-panel)
+    (monitor:panels))
+  (check-equal? (monitor:panels) (car (monitor:presets))))

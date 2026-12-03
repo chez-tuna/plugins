@@ -12,7 +12,6 @@
   (options:set! machine:proc-root %link)
   (options:set! machine:sys-root (machine-test:fixture "sys"))
   (options:set! sensors:sys-root (string-append (test-runner:plugins-folder) "/sensors/tests/lib/sensors-test/fixtures/sys"))
-  (options:set! monitor:show-processes? #f)
   (options:set! monitor:interval 0.2))
 
 (define (wait-for-rates!)
@@ -35,7 +34,8 @@
         machine:file-systems machine:network machine:gpu sensors:batteries))
 
 (define (reset!)
-  (for-each (lambda (name) (let ([b (buffers:find name)]) (when b (buffers:kill! b)))) '("*Monitor*" "*Proced*"))
+  (for-each (lambda (name) (let ([b (buffers:find name)]) (when b (buffers:kill! b))))
+            '("*Monitor*" "*Proced*" "*Monitor processes*"))
   (for-each (lambda (v)
               (let ([node (layout:view-node v)])
                 (when (and node (not (eq? v (view))) (not (layout:locked? node)))

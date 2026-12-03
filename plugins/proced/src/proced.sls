@@ -109,8 +109,9 @@
     (if (and (>= size 1024.0) (pair? (cdr prefixes)))
         (loop (/ size 1024.0) (cdr prefixes))
         (let ([fraction (- size (floor size))])
-          (formatted (if (and (< size 10) (>= fraction 0.05) (< fraction 0.95)) "~,1f ~aB" "~,0f ~aB")
-                  size (car prefixes))))))
+          (if (and (< size 10) (>= fraction 0.05) (< fraction 0.95))
+              (formatted "~,1f ~aB" size (car prefixes))
+              (formatted "~a ~aB" (exact (round size)) (car prefixes)))))))
 
 (define (%percent-text share) (formatted "~,1f" (* 100 share)))
 

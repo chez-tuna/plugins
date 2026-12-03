@@ -335,11 +335,11 @@
         [else p])))
 
   ;; The children a kind's shown clause leaves out of a view, as ranges of
-  ;; the buffer at the version the view was last drawn at: only a draw
+  ;; its buffer at the version the view was last drawn at: only a draw
   ;; walks the nodes, so a view not drawn since an edit hides nothing.
   (define (hidden-of v b)
     (let ([h (view-record-hidden v)])
-      (if (and (pair? h) (eq? (car h) b) (fx= (cadr h) (buffers:version b))) (caddr h) '())))
+      (if (and (pair? h) (fx= (car h) (buffers:version b))) (cdr h) '())))
 
   (define (hidden-at? hidden p)
     (exists (lambda (r) (fx<= (car r) p (fx- (cdr r) 1))) hidden))
@@ -718,6 +718,7 @@
                 (if (null? vs) (hashtable-delete! by-buffer old) (hashtable-set! by-buffer old vs))))
             (when b (hashtable-update! by-buffer b (lambda (vs) (cons v vs)) '()))
             (view-record-buffer-set! v b)
+            (view-record-hidden-set! v '())
             (view-record-shown-count-set! v (fx+ (view-record-shown-count v) 1))))
         (for-each-client-view (lambda (c cs) (forget-range! v cs)) v)
         (forget-items! v)
@@ -3329,7 +3330,7 @@
   (define (note-hidden! v b ranges)
     (let ([ranges (list-sort (lambda (x y) (fx< (car x) (car y))) ranges)])
       (unless (equal? ranges (hidden-of v b))
-        (view-record-hidden-set! v (list b (buffers:version b) ranges))
+        (view-record-hidden-set! v (cons (buffers:version b) ranges))
         (ranges-changed! v b)
         (let-values ([(lo hi) (bounds-of v)])
           (for-each

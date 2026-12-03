@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (monitor) (monitor-test) (charts) (machine) (metrics)
-        (buffers) (views) (layout) (options) (design-tokens) (modus))
+        (buffers) (views) (layout) (options) (design-tokens) (modus) (echo-area))
 
 (options:set! metrics:retention '((raw 4)))
 (monitor-test:use-fixtures!)
@@ -29,45 +29,58 @@
 
 (monitor:show)
 (test-browser:wait-for-applied page)
+;; The page leads the view once its input moves point, so the dashboard
+;; is fitted to it.
+(test-browser:press! page "<right>")
+(test-browser:wait-for-applied page)
 (monitor-test:wait-for-rates!)
 
-(test "the grid holds one panel a row at 390 px, more as the view widens"
-  (test-runner:wait-until
-    (lambda () (test-browser:wait-for-applied page) (equal? 7 (js "document.querySelectorAll('.monitor-panel:not([hidden])').length"))))
-  (check-equal? 3 (columns-on page))
-  (let ([middle (test-browser:open (page-options [width 900] [height 900] [color-scheme (color-scheme light)]))]
-        [phone (test-browser:open (page-options [width 390] [height 844] [color-scheme (color-scheme light)]))])
-    (test-browser:wait-for-applied middle)
-    (test-browser:wait-for-applied phone)
-    (check-equal? 2 (columns-on middle))
-    (check-equal? 1 (columns-on phone))
-    (test-browser:close! middle)
-    (test-browser:close! phone)))
+(define (panels-drawn-on page)
+  (js-on page "[...document.querySelectorAll('.monitor-panel')].map((p) => p.querySelector('.monitor-panel-toggle').textContent)"))
 
-(test "every chart of the shown panels draws, and the drawn charts fetched ECharts once"
-  (test-runner:wait-until (lambda () (equal? 7 (js "document.querySelectorAll('charts-chart canvas').length"))))
+(test "the dashboard fills its view without scrolling, and draws the panels the fit takes for its size"
+  (test-runner:wait-until
+    (lambda () (test-browser:wait-for-applied page) (> (vector-length (panels-drawn-on page)) 1)))
+  (check-equal? (js "Math.round(document.querySelector('.monitor-grid').getBoundingClientRect().height)")
+                (js "document.querySelector('.monitor-grid').closest('.view').clientHeight"))
+  (check-equal? (js "document.querySelector('.monitor-grid').closest('.view').clientHeight")
+                (js "document.querySelector('.monitor-grid').closest('.view').scrollHeight"))
+  (check-equal? "CPU" (vector-ref (panels-drawn-on page) 0))
+  (check (js "[...document.querySelectorAll('.monitor-panel')].every((p) => p.getBoundingClientRect().height >= 5 * parseFloat(getComputedStyle(p).lineHeight))")))
+
+(test "the page whose input last moved point leads, and every page draws the panels that fit the leading page"
+  (let ([small (test-browser:open (page-options [width 800] [height 600] [color-scheme (color-scheme light)]))]
+        [count (vector-length (panels-drawn-on page))])
+    (test-browser:wait-for-applied small)
+    (test-browser:press! small "n")
+    (test-runner:wait-until
+      (lambda () (test-browser:wait-for-applied small) (< 0 (vector-length (panels-drawn-on small)) count)))
+    (test-browser:wait-for-applied page)
+    (check-equal? (panels-drawn-on small) (panels-drawn-on page))
+    (test-browser:close! small)
+    (test-browser:press! page "p")
+    (test-runner:wait-until (lambda () (test-browser:wait-for-applied page) (= count (vector-length (panels-drawn-on page)))))))
+
+(test "every chart of the drawn panels draws, and the drawn charts fetched ECharts once"
+  (test-runner:wait-until (lambda () (equal? (js "document.querySelectorAll('.monitor-panel').length")
+                                             (js "document.querySelectorAll('.monitor-panel charts-chart canvas').length"))))
   (check-equal? 1 (js "performance.getEntriesByType('resource').filter((e) => e.name.includes('echarts.esm.min.js')).length")))
 
-(test "a click on a title expands its panel across the grid with taller charts and its details, leaving point; again, back"
-  (let ([point (views:point (view))]
-        [height (js "document.querySelector('.monitor-panel charts-chart').getBoundingClientRect().height")])
+(test "a click on a title fills the dashboard with its panel and details, leaving point; again, the panels come back"
+  (let ([point (views:point (view))] [count (vector-length (panels-drawn-on page))])
     (test-browser:click! page (toggle "CPU"))
     (test-browser:wait-for-applied page)
+    (check-equal? '#("CPU") (panels-drawn-on page))
     (check (js "document.querySelector('.monitor-panel').hasAttribute('data-expanded')"))
     (check-equal? "true" (js "document.querySelector('.monitor-panel-toggle').getAttribute('aria-expanded')"))
-    (check (< (abs (- (js "document.querySelector('.monitor-panel').getBoundingClientRect().width")
-                      (js "document.querySelector('.monitor-grid').getBoundingClientRect().width")))
-              1))
-    (check (< (abs (- (* 2 height) (js "document.querySelector('.monitor-panel charts-chart').getBoundingClientRect().height"))) 1))
-    (test-runner:wait-until (lambda () (equal? 8 (js "document.querySelectorAll('charts-chart canvas').length"))))
     (check-equal? point (views:point (view)))
     (test-browser:click! page (toggle "CPU"))
     (test-browser:wait-for-applied page)
-    (check (not (js "document.querySelector('.monitor-panel').hasAttribute('data-expanded')")))))
+    (check-equal? count (vector-length (panels-drawn-on page)))))
 
 (test "a drag from a title selects nothing and leaves point"
   (let ([point (views:point (view))])
-    (test-browser:drag! page (toggle "Memory") (let ([b (test-browser:call (lambda () (element-box (toggle "Network"))))])
+    (test-browser:drag! page (toggle "Memory") (let ([b (test-browser:call (lambda () (element-box (toggle "CPU"))))])
                                                  (make-point (+ (rectangle-x b) 2) (+ (rectangle-y b) 2))))
     (test-browser:wait-for-applied page)
     (check-equal? point (views:point (view)))
