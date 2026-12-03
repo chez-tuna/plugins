@@ -36,20 +36,24 @@
   (let ([p (processes:start "sleep" '("60") ignore-output)])
     (sampler-test:wanting system-processes:source 1
       (lambda ()
-        (let ([r (wait-for-row (processes:pid p))])
+        ;; A reading between the fork and the exec gives Tuna's own command.
+        (test-runner:wait-until
+          (lambda () (let ([r (row-of (processes:pid p))]) (and r (equal? '("sleep" "60") (system-processes:row-args r))))))
+        (let ([r (row-of (processes:pid p))])
           (check-equal? (get-process-id) (system-processes:row-ppid r))
-          (check-equal? '("sleep" "60") (system-processes:row-args r))
           (processes:stop! p)
           (test-runner:wait-until (lambda () (not (row-of (processes:pid p))))))))))
 
 (test "a process's first reading has no recent CPU use; the next has, and a busy process uses most of a core"
   (let ([busy (processes:start "sh" '("-c" "exec yes > /dev/null") ignore-output)])
-    (sampler-test:wanting system-processes:source 3600
+    ;; Processor time is counted in ticks of 10 ms, which misstate the
+    ;; share over an interval of a few ticks, so readings are a second apart.
+    (sampler-test:wanting system-processes:source 1
       (lambda ()
         (let ([pid (processes:pid busy)])
           (test-runner:wait-until (lambda () (row-of pid)))
           (check-equal? #f (system-processes:row-cpu-usage (row-of pid)))
-          (sampler-test:reading! system-processes:source)
+          (test-runner:wait-until (lambda () (system-processes:row-cpu-usage (row-of pid))))
           (check (> (system-processes:row-cpu-usage (row-of pid)) 0.5))
           (check (for-all (lambda (r) (let ([u (system-processes:row-cpu-usage r)]) (or (not u) (>= u 0))))
                           (system-processes:rows))))))

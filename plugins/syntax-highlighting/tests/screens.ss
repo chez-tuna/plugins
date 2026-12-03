@@ -45,6 +45,9 @@
   (test-user:settle)
   (check-equal? 1 (length (test-user:elements-with (test-user:screen) "data-face")))
   (check-equal? '((spans 0) (screen 0)) (logged (lambda () (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #f)))))
-  (check-equal? '((screen 0) (spans 1) (screen 1)) (logged (lambda () (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #t)))))
+  (check-equal? '((screen 0) (spans 1) (screen 1))
+                (logged (lambda ()
+                          (buffers:with-buffer b (options:set-local! syntax-highlighting:mode #t))
+                          (faces-become b '(("#a" comment))))))
   (check-equal? '((spans 0) (screen 0)) (logged (lambda () (modes:set-major-mode modes:fundamental b)))))
 

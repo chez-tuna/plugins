@@ -12,16 +12,15 @@
 ;; A buffer's names come from the scope its job finds, after which the job
 ;; highlights again with them; text added after that is lexed with the
 ;; names, so once it shows, every face is final.
-(define (final-faces b scoped?)
-  (when scoped?
-    (test-runner:wait-until (lambda () (not (eq? (chez-scheme:names b) (chez-scheme:repl-names))))))
+(define (final-faces b)
+  (test-runner:wait-until (lambda () (not (eq? (chez-scheme:names b) (chez-scheme:repl-names)))))
   (let ([end (- (document:length (buffers:document b)) 1)])
     (buffers:replace! b end end " 7"))
   (test-runner:wait-until (lambda () (eq? 'number (chez-scheme-test/scheme-buffers:face-of b "7"))))
   (chez-scheme-test/scheme-buffers:faces b))
 
-(define (word-faces content scoped? . words)
-  (let* ([b (chez-scheme-test/scheme-buffers:scheme-buffer "names.ss" content)] [faces (final-faces b scoped?)])
+(define (word-faces content . words)
+  (let* ([b (chez-scheme-test/scheme-buffers:scheme-buffer "names.ss" content)] [faces (final-faces b)])
     (buffers:kill! b)
     (map (lambda (word) (let ([found (assoc word faces)]) (and found (cadr found)))) words)))
 
@@ -33,40 +32,40 @@
 
 (test "#!tuna gives a module's scope, (chezscheme) and (tuna), after its own imports"
   (check-equal? '(keyword function.builtin #f)
-                (word-faces "#!tuna\n(import (options))\n(options:define-option x 1 number?) (car 1) (buffers:make)" #t
+                (word-faces "#!tuna\n(import (options))\n(options:define-option x 1 number?) (car 1) (buffers:make)"
                             "options:define-option" "car" "buffers:make"))
   (check-equal? '(#f keyword function.builtin)
-                (word-faces "#!tuna\n(options:define-option x 1 number?) (define-public (y) (module-definitions 1))" #t
+                (word-faces "#!tuna\n(options:define-option x 1 number?) (define-public (y) (module-definitions 1))"
                             "options:define-option" "define-public" "module-definitions")))
 
 (test "import forms give their specs, with only, except, prefix, rename, library and for"
   (check-equal? '(function.builtin #f function.builtin function.builtin keyword)
-                (word-faces "(import (only (rnrs) car) (prefix (buffers) b/) (rename (chezscheme) (cdr tail)))\n(car cdr tail b/buffers:make b/buffers:with-buffer)" #t
+                (word-faces "(import (only (rnrs) car) (prefix (buffers) b/) (rename (chezscheme) (cdr tail)))\n(car cdr tail b/buffers:make b/buffers:with-buffer)"
                             "car" "cdr" "tail" "b/buffers:make" "b/buffers:with-buffer"))
   (check-equal? '(#f function.builtin function.builtin #f)
-                (word-faces "(import (except (chezscheme) car) (for (only (modes) modes:ancestry) run))\n(car cdr modes:ancestry modes:lighter)" #t
+                (word-faces "(import (except (chezscheme) car) (for (only (modes) modes:ancestry) run))\n(car cdr modes:ancestry modes:lighter)"
                             "car" "cdr" "modes:ancestry" "modes:lighter"))
   (check-equal? '(function.builtin #f)
-                (word-faces "(import (library (chezscheme)))\n(car buffers:make)" #t "car" "buffers:make")))
+                (word-faces "(import (library (chezscheme)))\n(car buffers:make)" "car" "buffers:make")))
 
 (test "use-plugin lines give the plugin's main module, and a configuration also has the REPL's scope"
   (check-equal? '(function.builtin function.builtin)
-                (word-faces "(use-plugin modes)\n(modes:ancestry buffers:make)" #t "modes:ancestry" "buffers:make"))
+                (word-faces "(use-plugin modes)\n(modes:ancestry buffers:make)" "modes:ancestry" "buffers:make"))
   (check-equal? '(keyword function.builtin keyword)
-                (word-faces "(import (tuna))\n(use-plugin modes)\n(define (f x) (car (list x)))\n(options:define-option o 1 number?)" #t
+                (word-faces "(import (tuna))\n(use-plugin modes)\n(define (f x) (car (list x)))\n(options:define-option o 1 number?)"
                             "define" "car" "options:define-option")))
 
 (test "data the reader makes that is not a spec is left out of the scope, and the job goes on"
   (let ([bad (chez-scheme-test/scheme-buffers:scheme-buffer "bad.ss" "(import #&x (chezscheme) #vfx(1) #0=(a . #0#))\n(car 1)")])
-    (check-equal? 'function.builtin (cadr (assoc "car" (final-faces bad #t))))
+    (check-equal? 'function.builtin (cadr (assoc "car" (final-faces bad))))
     (buffers:replace! bad (chez-scheme-test/scheme-buffers:after bad "(car 1)") (chez-scheme-test/scheme-buffers:after bad "(car 1)") " (cdr 2)")
     (test-runner:wait-until (lambda () (eq? 'function.builtin (chez-scheme-test/scheme-buffers:face-of bad "cdr"))))
     (buffers:kill! bad))
-  (check-equal? '(function.builtin) (word-faces "(library (a #!eof) (export) (import (chezscheme)))\n(car 1)" #t "car")))
+  (check-equal? '(function.builtin) (word-faces "(library (a #!eof) (export) (import (chezscheme)))\n(car 1)" "car")))
 
 (test "with none of these, the REPL's scope: procedures and hooks are drawn as procedures, tables and other values not at all, macros as syntax, and a helper as any other procedure"
   (check-equal? '(function.builtin keyword function.builtin function.builtin #f #f keyword function.builtin keyword)
-                (word-faces "(car options:define-option modes:ancestry modes:major-mode-changed syntax:lexers faces:comment buffers:with-buffer chez-scheme:%highlight-input syntax:class)" #f
+                (word-faces "(car options:define-option modes:ancestry modes:major-mode-changed syntax:lexers faces:comment buffers:with-buffer chez-scheme:%highlight-input syntax:class)"
                             "car" "options:define-option" "modes:ancestry" "modes:major-mode-changed" "syntax:lexers" "faces:comment"
                             "buffers:with-buffer" "chez-scheme:%highlight-input" "syntax:class")))
 
@@ -75,28 +74,28 @@
 (define tunes (files:visit (chez-scheme-test/scheme-buffers:home-file ".config/tuna/lib/tunes.sls")))
 
 (test "a module's file, found by its path, spells its own exports without the prefix, and its helpers are drawn there"
-  (let ([faces (final-faces tunes #t)])
+  (let ([faces (final-faces tunes)])
     (check-equal? '("hum" function) (assoc "hum" faces))
     (check-equal? '("%note" function.builtin) (assoc "%note" faces))))
 
 (test "a library form names the file's own library; in another module's file an import's helper is no name"
-  (check-equal? '(#f keyword) (word-faces "(library (zeppo) (export sing) (import (chezscheme)))\n(zeppo:sing define-syntax)" #t "zeppo:sing" "define-syntax"))
-  (check-equal? '(#f function.builtin) (word-faces "#!tuna\n(import (tunes))\n(tunes:%note tunes:hum)" #t "tunes:%note" "tunes:hum")))
+  (check-equal? '(#f keyword) (word-faces "(library (zeppo) (export sing) (import (chezscheme)))\n(zeppo:sing define-syntax)" "zeppo:sing" "define-syntax"))
+  (check-equal? '(#f function.builtin) (word-faces "#!tuna\n(import (tunes))\n(tunes:%note tunes:hum)" "tunes:%note" "tunes:hum")))
 
 (test "a library the running Tuna has not loaded adds no names"
-  (check-equal? '(#f #f) (word-faces "(import (nowhere))\n(nowhere:thing car)" #t "nowhere:thing" "car")))
+  (check-equal? '(#f #f) (word-faces "(import (nowhere))\n(nowhere:thing car)" "nowhere:thing" "car")))
 
 (define plugins (test-runner:plugins-folder))
 
 (define bs (files:visit (string-append plugins "/buffers/src/buffers.sls")))
 
 (test "each name a module's file sees is its spelling, the export it refers to, that export's library and its kind"
-  (final-faces bs #t)
+  (final-faces bs)
   (check-equal? '((buffers:insert! (buffers) procedure) (document:text (document) procedure) #f)
                 (described bs '(insert! document:text buffers:insert!))))
 
 (test "a module's file is offered its own helpers, not its imports'; its body imports (tuna replaced) ahead of its first line's libraries"
-  (final-faces zeppo #t)
+  (final-faces zeppo)
   (check-equal? '((zeppo:%tune (zeppo) procedure) (zeppo:sing (zeppo) procedure) (zeppo:volume (zeppo) variable)
                   (spawn-task (tuna) procedure) (buffers:insert! (buffers) procedure) #f)
                 (described zeppo '(%tune sing volume spawn-task buffers:insert! buffers:%replace)))
@@ -120,7 +119,7 @@
 
 (test "a configuration gets its own imports' names, then the REPL's"
   (let ([config (chez-scheme-test/scheme-buffers:scheme-buffer "init.ss" "(import (tuna) (document))\n(use-plugin buffers)\n")])
-    (final-faces config #t)
+    (final-faces config)
     (check-equal? '((zeppo:%tune (zeppo) procedure) (document:text (document) procedure) (spawn-task (tuna) procedure))
                   (described config '(zeppo:%tune document:text spawn-task)))))
 

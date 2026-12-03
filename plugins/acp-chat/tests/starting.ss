@@ -77,7 +77,7 @@
   (tables:set! acp:agents 'missing (acp:agent "Missing" '("/nonexistent/acp-agent")))
   (options:set! acp-chat:agent 'missing)
   (layout:switch-to-buffer file-buffer)
-  (test-runner:reports-during (lambda () (test-user:press! "C-u C-c a a")))
+  (test-runner:reports-during (lambda () (test-user:press! "C-u C-c a a")) 1)
   (let ([missing (chat-test:current)])
     (test-runner:wait-until (lambda () (eq? 'exited (acp:session-activity missing))))
     (test-user:settle)

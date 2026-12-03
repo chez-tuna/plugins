@@ -33,7 +33,8 @@
 ;; thousand calls apart, so none lands in the handler before it enters
 ;; the guard again.
 (define (stress! seconds)
-  (let ([until (+ (real-time) (* 1000 seconds))] [quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
+  (let ([until (+ (real-time) (* 1000 seconds))] [longest (+ (real-time) (* 10000 seconds))]
+        [quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
     (let again ()
       (guard (c [(cancelled? c) (set! quits (+ quits 1)) (again)])
         (unless forked
@@ -48,7 +49,10 @@
                       (loop))
                     (set! stopped #t))))))
         (let loop ([k 0])
-          (when (< (real-time) until)
+          ;; A slower machine lands fewer quits in the time, so the
+          ;; stress goes on until over a hundred have landed, up to ten times
+          ;; as long.
+          (when (or (< (real-time) until) (and (<= quits 100) (< (real-time) longest)))
             (step! k)
             (set! rounds (+ rounds 1))
             (loop (+ k 1))))

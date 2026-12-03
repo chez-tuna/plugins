@@ -11,15 +11,14 @@
         (check-equal? (car used) (car (metrics:latest machine:memory-total '())))
         (check-equal? (cdr used) (- (metrics-test/latest:latest-value machine:memory-total '()) (metrics-test/latest:latest-value machine:memory-available '())))))))
 
-(test "the network filter leaves Docker's veth interfaces out; the loopback and the wired interface are recorded"
+(test "the network filter leaves Docker's veth interfaces out; every other interface of this machine is recorded"
   (options:set! machine:network-filter (lambda (name) (not (prefix? "veth" name))))
   (sampler-test:wanting machine:network 1
     (lambda ()
       (test-runner:wait-until (lambda () (metrics:latest machine:network-receive '("lo"))))
       (let ([interfaces (map car (metrics:label-sets machine:network-receive))])
-        (check (member "lo" interfaces))
-        (check (member "enp2s0" interfaces))
-        (check (not (exists (lambda (name) (prefix? "veth" name)) interfaces))))))
+        (check-equal? (list-sort string<? (remp (lambda (name) (prefix? "veth" name)) (directory-list "/sys/class/net")))
+                      (list-sort string<? interfaces)))))
   (options:unset! machine:network-filter))
 
 (test "on this machine the root file system is recorded, and a file system that needs no device is not"

@@ -105,4 +105,5 @@
     (mkdir empty)
     (call-with-output-file (string-append empty "/n.txt") (lambda (p) (put-string p "n\n")))
     (layout:switch-to-buffer (files:visit (string-append empty "/n.txt")))
-    (check-equal? (list (string-append "no Pi session in " empty "/")) (pi-picker-test/pi-picking:press! "C-c p r"))))
+    (check-equal? (list (string-append "no Pi session in " empty "/"))
+      (map condition-message (test-runner:reports-during (lambda () (test-user:press! "C-c p r")) 1)))))

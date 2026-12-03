@@ -16,8 +16,9 @@
 (define (line-blame-at! line)
   (git-file-test:go-to-line! line)
   (git-status-test:press! "C-e")
-  (test-runner:wait-until (lambda () (pair? (line-blames))))
-  (car (line-blames)))
+  (let ([shown '()])
+    (test-runner:wait-until (lambda () (set! shown (line-blames)) (pair? shown)))
+    (car shown)))
 
 (define (ends-with? s tail)
   (and (>= (string-length s) (string-length tail)) (string=? tail (substring s (- (string-length s) (string-length tail)) (string-length s)))))

@@ -548,23 +548,27 @@
   (let ([u (find (lambda (a) (and (fx> (string-length a) 2) (string=? (substring a 0 2) "-U"))) arguments)])
     (or (and u (string->number (substring u 2 (string-length u)))) default)))
 
-(define (%set-context! n)
-  (let* ([b (buffers:current)] [repository (git-mode:current-repository)] [default (%default-context repository)]
+;; Reading the default runs git, which pauses the command, and a key
+;; pressed meanwhile changes the context too, so the context is read only
+;; after the pause, and changed in the same step.
+(define (%change-context! change)
+  (let* ([b (buffers:current)] [default (%default-context (git-mode:current-repository))]
+         [n (max 0 (change (%context (git:diff-arguments) default) default))]
          [arguments (remp (lambda (a) (and (fx>= (string-length a) 2) (string=? (substring a 0 2) "-U"))) (git:diff-arguments))])
     (%set-local! git:diff-arguments (if (= n default) arguments (append arguments (list (string-append "-U" (number->string n))))))
     (git-mode:refresh-buffer b)))
 
 (commands:define-command (more-context [count (commands:prefix-number)])
   "Adds COUNT lines of context to every diff of the current Git buffer."
-  (%set-context! (max 0 (+ (%context (git:diff-arguments) (%default-context (git-mode:current-repository))) count))))
+  (%change-context! (lambda (context default) (+ context count))))
 
 (commands:define-command (less-context [count (commands:prefix-number)])
   "Removes COUNT lines of context from every diff of the current Git buffer, never below none."
-  (%set-context! (max 0 (- (%context (git:diff-arguments) (%default-context (git-mode:current-repository))) count))))
+  (%change-context! (lambda (context default) (- context count))))
 
 (commands:define-command (default-context)
   "Gives every diff of the current Git buffer the default context."
-  (%set-context! (%default-context (git-mode:current-repository))))
+  (%change-context! (lambda (context default) default)))
 
 (define (%top b type) (find (lambda (s) (eq? (ui:section-type s) type)) (ui:top-sections b)))
 

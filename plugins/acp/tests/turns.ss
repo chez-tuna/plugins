@@ -33,6 +33,9 @@
   (check-equal? (getenv "HOME") (acp:session-directory s)))
 
 (test "acp:session-changed runs once for each message that changes the session: the send, each chunk and the prompt's answer"
+  ;; The agent names its commands after its answer to the start, which a
+  ;; turn must not count.
+  (test-runner:wait-until (lambda () (pair? (acp:session-commands s))))
   (set! changes '())
   (acp-test:turn! s "(say \"m1\" \"Hel\" \"lo\" \"!\")")
   (check-equal? 5 (length (filter (lambda (x) (eq? x s)) changes)))

@@ -3,12 +3,37 @@
 (define (fixture name)
   (string-append (test-runner:plugins-folder) "/sensors/tests/lib/sensors-test/fixtures/" name))
 
-(test "on this machine the processor's temperature is recorded in degrees, labelled by chip, device and sensor"
+;; A virtual machine has no temperature sensors; there the fixture tree
+;; stands in for the machine.
+(define temperature-root
+  (if (exists (lambda (chip)
+                (exists (lambda (name) (and (> (string-length name) 4) (string=? "temp" (substring name 0 4))))
+                        (directory-list (string-append "/sys/class/hwmon/" chip))))
+              (if (file-directory? "/sys/class/hwmon") (directory-list "/sys/class/hwmon") '()))
+      "/sys"
+      (fixture "sys")))
+
+(define (chip-names root)
+  (map (lambda (chip)
+         (let ([text (call-with-input-file (format "~a/class/hwmon/~a/name" root chip) get-string-all)])
+           (substring text 0 (- (string-length text) 1))))
+       (directory-list (string-append root "/class/hwmon"))))
+
+(test "on this machine its temperatures are recorded in degrees, labelled by chip, device and sensor"
+  (options:set! sensors:sys-root temperature-root)
   (sampler-test:wanting sensors:hwmon 5
     (lambda ()
-      (let ([tctl (metrics-test/latest:latest-value sensors:temperature '("k10temp" "0000:00:18.3" "Tctl"))])
-        (check (flonum? tctl))
-        (check (< 10 tctl 120))))))
+      (let ([labels (metrics:label-sets sensors:temperature)])
+        (check (pair? labels))
+        (for-each
+          (lambda (label)
+            (check (member (car label) (chip-names temperature-root)))
+            (check (= 3 (length label)))
+            (let ([degrees (metrics-test/latest:latest-value sensors:temperature label)])
+              (check (flonum? degrees))
+              (check (<= -273.15 degrees 1000))))
+          labels))))
+  (options:unset! sensors:sys-root))
 
 (test "on this machine there is no battery, so no battery series, and the source does not fail"
   (sampler-test:wanting sensors:batteries 5

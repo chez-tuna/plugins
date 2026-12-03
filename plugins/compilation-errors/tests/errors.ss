@@ -27,6 +27,14 @@
 
 (define visited compilation-errors-test:visited)
 
+;; A move's message and the file it shows each come once its job has
+;; read the file, in either order.
+(define (said-after keys)
+  (test-user:press! keys)
+  (let ([said '()])
+    (test-runner:wait-until (lambda () (set! said (append said (T))) (pair? said)))
+    said))
+
 (test "M-n and TAB go from error to error without visiting, passing over infos; M-p and <backtab> go back; a time stamp and plain lines are no errors"
   (views:set-point! bv 1)
   (test-user:press! "M-n")
@@ -69,13 +77,17 @@
   (views:set-point! bv (compilation-errors-test:find-text build "a.c:2"))
   (test-user:press! "C-o")
   (check-equal? #t (eq? bv (layout:selected-view)))
-  (test-user:press! "n")
-  (check-equal? (list #t "sub/b.c:4: warning: four" '("Next locus from *errors*"))
-                (list (eq? bv (layout:selected-view)) (line-at bv) (T)))
-  (check (exists (lambda (v) (and (equal? "b.c" (buffers:name (views:buffer v))) (= 4 (cadr (compilation-errors-test:place v)))))
-                 (layout:views)))
-  (test-user:press! "p")
-  (check-equal? (list "a.c:2:9: error: c undeclared" '("Previous locus from *errors*")) (list (line-at bv) (T))))
+  (test-runner:wait-until
+    (lambda () (exists (lambda (v) (and (equal? "a.c" (buffers:name (views:buffer v))) (= 2 (cadr (compilation-errors-test:place v)))))
+                       (layout:views))))
+  (let ([said (said-after "n")])
+    (check-equal? (list #t "sub/b.c:4: warning: four" '("Next locus from *errors*"))
+                  (list (eq? bv (layout:selected-view)) (line-at bv) said)))
+  (test-runner:wait-until
+    (lambda () (exists (lambda (v) (and (equal? "b.c" (buffers:name (views:buffer v))) (= 4 (cadr (compilation-errors-test:place v)))))
+                       (layout:views))))
+  (let ([said (said-after "p")])
+    (check-equal? (list "a.c:2:9: error: c undeclared" '("Previous locus from *errors*")) (list (line-at bv) said))))
 
 (test "a click on an error, with the first or the middle button, visits it"
   (layout:select! bv)

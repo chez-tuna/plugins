@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (test-user) (eval-test caught-reports) (options) (ask) (echo-area) (document) (buffers) (views) (layout) (dired))
+(import (test-runner) (test-user) (eval-test caught-reports) (hooks) (options) (ask) (echo-area) (document) (buffers) (views) (layout) (dired))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))
 
@@ -79,10 +79,18 @@
 (define (press-until-shown! keys name)
   (press-until! keys (lambda () (equal? name (buffers:name (views:buffer (view)))))))
 
+;; A read that finds what the listing shows changes nothing in it, so a
+;; read is waited for as well as a change. The batch that read may still
+;; be running, and it draws the screen as it ends.
 (define (relisted! b thunk)
-  (let ([version (buffers:version b)])
-    (thunk)
-    (test-runner:wait-until (lambda () (not (= version (buffers:version b)))))))
+  (let* ([version (buffers:version b)] [read? #f]
+         [note (lambda (listing) (when (eq? listing b) (set! read? #t)))])
+    (hooks:add! dired:after-read note)
+    (guard (c [#t (hooks:remove! dired:after-read note) (raise c)])
+      (thunk)
+      (test-runner:wait-until (lambda () (or read? (not (= version (buffers:version b)))))))
+    (hooks:remove! dired:after-read note)
+    (test-user:settle)))
 
 (define (press-until-read! keys)
   (let ([b (views:buffer (view))])

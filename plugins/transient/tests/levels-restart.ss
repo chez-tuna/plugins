@@ -1,4 +1,7 @@
 (import (tuna) (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (completion))
 
 (test "a menu's level outlasts a restart"
   (let ([home (string-append (getenv "HOME") "/restarted")])

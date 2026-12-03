@@ -1,4 +1,8 @@
 (import (tuna) (test) (test-runner) (program))
+;; The idle Tuna's plugins, so the run's install builds their libraries
+;; and compiles them before the test waits on that Tuna; it leaves out
+;; console, whose reader would end this Tuna at the end of its input.
+(import (timers) (web) (layout) (echo-area) (status-line))
 
 (define (cpu-ticks pid)
   (call-with-input-file (format "/proc/~a/stat" pid)

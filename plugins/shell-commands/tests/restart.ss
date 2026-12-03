@@ -1,4 +1,7 @@
 (import (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (shell-commands))
 
 (test "the lines given to M-! and compile are offered by M-p after a restart"
   (let ([home (string-append (getenv "HOME") "/restarted")])

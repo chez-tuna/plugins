@@ -114,7 +114,7 @@
 (test "a target that has ended is named as gone, and the others are sent"
   (let ([a (proced-test:start-sleep!)] [b (proced-test:start-sleep!)])
     (test-user:press! "g")
-    (test-runner:wait-until (lambda () (= 2 (length (proced-test:pids)))))
+    (test-runner:wait-until (lambda () (equal? (list-sort < (map processes:pid (list a b))) (list-sort < (proced-test:pids)))))
     (goto-line! 1)
     (test-user:press! "C-u 2 m")
     (processes:stop! a)
@@ -128,7 +128,7 @@
 (test "r shows the targets and reads New priority:, sets each nice value and says so; a value the system refuses is named"
   (let ([p (proced-test:start-sleep!)])
     (test-user:press! "g")
-    (test-runner:wait-until (lambda () (= 1 (length (proced-test:pids)))))
+    (test-runner:wait-until (lambda () (equal? (list (processes:pid p)) (proced-test:pids))))
     (goto-line! 1)
     (test-user:press! "r")
     (check-equal? "New priority: " (question))

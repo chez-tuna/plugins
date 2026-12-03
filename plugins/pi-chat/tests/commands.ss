@@ -105,7 +105,7 @@
   (test-user:settle)
   (pi-chat-test:at! chat "read lib")
   (test-user:press! "RET")
-  (check (eq? file-buffer (current-buffer)))
+  (test-runner:wait-until (lambda () (eq? file-buffer (current-buffer))))
   (check-equal? 2 (document:line (buffers:document file-buffer) (views:point (pi-chat-test:view))))
   (check (memq b (map views:buffer (layout:views))))
   (layout:reset-layout)
@@ -119,6 +119,9 @@
   (chat:set-prompt! chat ""))
 
 (test "a session command that would stop a working Pi asks first"
+  ;; A Pi that has started reports itself streaming, so a state read
+  ;; still on its way keeps the chat working; once told to stop, it is not.
+  (test-pi:set-state! f '(("isStreaming" . #t)))
   (test-pi:say! f (test-pi:event "agent_start"))
   (test-runner:wait-until (lambda () (pi:chat-working? chat)))
   (chat:show! chat)
@@ -126,7 +129,10 @@
   (check-equal? "Pi is working; stop it and start a new session? (y or n) " (pi-chat-test:minibuffer-text))
   (test-user:press! "n")
   (check-equal? #f (test-pi:last-request f "new_session"))
-  (test-user:press! "C-c C-n y")
+  (test-user:press! "C-c C-n")
+  (check-equal? "Pi is working; stop it and start a new session? (y or n) " (pi-chat-test:minibuffer-text))
+  (test-pi:set-state! f '())
+  (test-user:press! "y")
   (test-runner:wait-until (lambda () (test-pi:last-request f "new_session")))
   (check (pi:chat? chat)))
 

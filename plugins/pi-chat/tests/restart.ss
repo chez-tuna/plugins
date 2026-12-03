@@ -1,4 +1,7 @@
 (import (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (chat))
 
 (test "the unsent prompt comes back after a restart, from saved data, in the chat started again on its session"
   (let ([home (string-append (getenv "HOME") "/restarted")])

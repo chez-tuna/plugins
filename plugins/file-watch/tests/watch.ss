@@ -4,6 +4,13 @@
 
 (define before (file-watch-test/descriptors:inotify-watch-counts))
 
+;; An ended instance's job closes its copies of the descriptors once it
+;; reads the stop, after unwatch! has returned; until then they count as
+;; an instance with no watches.
+(define (instances-ended!)
+  (test-runner:wait-until
+    (lambda () (not (exists zero? (file-watch-test/descriptors:inotify-watch-counts))))))
+
 (file-watch-test:folder! "w")
 (file-watch-test:write! "w/a.txt" "one\n")
 (file-watch-test:write! "w/b.txt" "one\n")
@@ -67,6 +74,7 @@
   (let* ([a-calls '()] [b-calls '()]
          [a (file-watch:watch! (home "w/a.txt") (lambda (entry kind) (set! a-calls (cons kind a-calls))))]
          [b (file-watch:watch! (home "w/b.txt") (lambda (entry kind) (set! b-calls (cons kind b-calls))))])
+    (instances-ended!)
     (check-equal? (cons 1 before) (list-sort < (file-watch-test/descriptors:inotify-watch-counts)))
     (file-watch-test:write! "w/b.txt" "two\n")
     (test-runner:wait-until (lambda () (pair? b-calls)))
@@ -212,11 +220,26 @@
             (string->number (list->string (filter char-numeric? (string->list line))))
             (loop))))))
 
+;; The kernel function a poll waits in is named differently by kernel
+;; version, so a thread in poll is known by its system call.
+(define poll-calls
+  (case (machine-type)
+    [(ta6le) '(7 271)]
+    [(tarm64le) '(73)]
+    [else (error 'poll-calls "no poll system call numbers for this machine" (machine-type))]))
+
+(define (in-poll? task)
+  (memv (read (open-string-input-port (task-file task "syscall"))) poll-calls))
+
 ;; This file loads no plugin with a thread of its own in poll, so the one
-;; thread there is the job.
+;; thread there is the job. A thread can end between the listing and the
+;; read of its files, and then it is in no poll.
 (define (poll-wakes)
-  (map voluntary-switches
-       (filter (lambda (task) (starts-with? (task-file task "wchan") "do_poll")) (directory-list "/proc/self/task"))))
+  (filter values
+    (map (lambda (task)
+           (guard (c [(i/o-error? c) #f])
+             (and (in-poll? task) (voluntary-switches task))))
+         (directory-list "/proc/self/task"))))
 
 ;; The second of idleness is the behaviour under test: a job that wakes on
 ;; a timer or a poll timeout would switch in it.
@@ -252,7 +275,7 @@
     (file-watch:unwatch! w)
     (advice-remove! jobs:send! take)
     (check-equal? '() (file-watch-test/descriptors:written taken))
-    (check-equal? '() (file-watch-test/descriptors:watch-descriptors))))
+    (test-runner:wait-until (lambda () (null? (file-watch-test/descriptors:watch-descriptors))))))
 
 ;; A cancel lands within about a thousand calls, unless cancels are held
 ;; off, and then soon after they are allowed again.

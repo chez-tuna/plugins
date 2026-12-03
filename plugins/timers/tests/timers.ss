@@ -182,15 +182,18 @@
     (check-equal? '() (timers:live))))
 
 ;; The block ends half a period before the next due time, so the one
-;; run that waited is the only one when the task goes on.
+;; run that waited is the only one when the task goes on. The next run is
+;; timed rather than counted after a sleep, which a busy machine
+;; lengthens past further due times.
 (test "a repeating timer that falls behind runs once"
-  (let* ([runs 0] [t (timers:run-after 0.1 (lambda () (set! runs (+ runs 1))) 0.1)])
+  (let* ([start (seconds-now)] [runs '()]
+         [t (timers:run-after 0.1 (lambda () (set! runs (cons (- (seconds-now) start) runs))) 0.1)])
     (block 0.45)
     (timers:sleep 0.01)
-    (check-equal? 1 runs)
-    (timers:sleep 0.1)
-    (check-equal? 2 runs)
-    (timers:cancel! t)))
+    (check-equal? 1 (length runs))
+    (test-runner:wait-until (lambda () (>= (length runs) 2)))
+    (timers:cancel! t)
+    (check (>= (cadr (reverse runs)) 0.5))))
 
 ;; The tasks start one at a time and every one starts before any wakes,
 ;; so a sleep's time is set between its task's start and the next's.

@@ -76,7 +76,7 @@
 (test "RET on a tool call with a location opens its file in another view at the location's line, the chat kept"
   (acp-chat-test:at-last! s "Edit notes.txt")
   (test-user:press! "RET")
-  (check (eq? file-buffer (views:buffer (chat-test:view))))
+  (test-runner:wait-until (lambda () (eq? file-buffer (views:buffer (chat-test:view)))))
   (check-equal? 2 (document:line (buffers:document file-buffer) (views:point (chat-test:view))))
   (check (memq (chat:buffer s) (map views:buffer (layout:views))))
   (layout:reset-layout)

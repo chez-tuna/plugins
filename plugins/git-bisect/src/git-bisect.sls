@@ -140,14 +140,18 @@
 
 ;;; The status buffer's sections
 
+;; git quotes the term from 2.55 on.
 (define (%first-bad line)
-  (let ([n (string-length line)] [suffix " is the first bad commit"])
-    (and (fx> n (string-length suffix))
-         (string=? suffix (substring line (fx- n (string-length suffix)) n))
-         (let ([hash (substring line 0 (fx- n (string-length suffix)))])
-           (and (fx>= (string-length hash) 40)
-                (for-all (lambda (c) (or (char-numeric? c) (char<=? #\a c #\z))) (string->list hash))
-                hash)))))
+  (let ([n (string-length line)])
+    (exists
+      (lambda (suffix)
+        (and (fx> n (string-length suffix))
+             (string=? suffix (substring line (fx- n (string-length suffix)) n))
+             (let ([hash (substring line 0 (fx- n (string-length suffix)))])
+               (and (fx>= (string-length hash) 40)
+                    (for-all (lambda (c) (or (char-numeric? c) (char<=? #\a c #\z))) (string->list hash))
+                    hash))))
+      '(" is the first bad commit" " is the first 'bad' commit"))))
 
 ;; git may print the line naming the first bad commit after others, so
 ;; every line is looked at, as Magit's magit-insert-bisect-output does.

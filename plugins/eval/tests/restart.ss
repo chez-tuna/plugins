@@ -1,4 +1,7 @@
 (import (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (eval))
 
 (test "M-:'s history is saved data, so it outlives Tuna"
   (let ([home (string-append (getenv "HOME") "/restarted")])

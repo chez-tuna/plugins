@@ -1,4 +1,7 @@
 (import (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (dired))
 
 (define home (string-append (getenv "HOME") "/restarted"))
 

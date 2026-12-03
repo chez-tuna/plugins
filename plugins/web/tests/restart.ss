@@ -14,6 +14,9 @@
 
 (test "a page open across a restart is told to reload by the Tuna that starts again on the same port, and its reload is served as a new client of it"
   (test-runner:make-home! home "restart/page.ss")
+  ;; Other test files' Tunas take the free ports from 7337 up, and one may
+  ;; take this Tuna's while it restarts, so it is given a port of its own.
+  (call-with-output-file (home-file "port") (lambda (p) (write (web-test/http:free-port) p)))
   (let* ([status #f]
          [child (processes:start (car (command-line)) '() (lambda (bytes end) (void)) (lambda (s) (set! status s))
                   (processes:options [directory home] [environment (test-runner:home-environment home)]))]

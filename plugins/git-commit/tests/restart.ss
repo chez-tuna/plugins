@@ -1,4 +1,7 @@
 (import (tuna) (test) (test-runner))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (git-commit))
 
 (test "a saved message outlasts a restart"
   (let ([home (string-append (getenv "HOME") "/restarted")])

@@ -2,7 +2,11 @@
 (define %readlink (begin (load-shared-object #f) (foreign-procedure "readlink" (string u8* size_t) ssize_t)))
 
 (define %kcmp-file 0)
-(define %syscall-kcmp 312)
+(define %syscall-kcmp
+  (case (machine-type)
+    [(ta6le) 312]
+    [(tarm64le) 272]
+    [else (error 'file-watch-test/descriptors "no kcmp system call number for this machine" (machine-type))]))
 (define %syscall (foreign-procedure (__varargs_after 1) "syscall" (long int int int unsigned-long unsigned-long) long))
 
 (define (%link-target fd)

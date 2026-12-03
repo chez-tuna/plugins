@@ -1,5 +1,5 @@
 #!tuna
-(import (options) (ask) (jobs) (document) (buffers))
+(import (options) (ask) (jobs) (document) (buffers) (files attributes))
 
 (define (expand path)
   (if (and (>= (string-length path) 2) (string=? (substring path 0 2) "~/"))
@@ -22,19 +22,11 @@
 
 (define %symlink (foreign-procedure "symlink" (string string) int))
 
-(define %stat (foreign-procedure "stat" (string uptr) int))
-
 (define (link! from to) (%link (expand from) (expand to)))
 
 (define (symlink! target link) (%symlink (expand target) (expand link)))
 
-;; st_nlink is at offset 16 of struct stat on x86-64 Linux.
-(define (link-count path)
-  (let ([buffer (foreign-alloc 144)])
-    (%stat (expand path) buffer)
-    (let ([n (foreign-ref 'unsigned-64 buffer 16)])
-      (foreign-free buffer)
-      n)))
+(define (link-count path) (file-attributes-links (read-file-attributes (expand path))))
 
 (define (mode path) (get-mode (expand path)))
 

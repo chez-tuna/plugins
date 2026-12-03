@@ -7,6 +7,11 @@
 
 (define link (sampler-test:scratch "proc"))
 
+(define (processors stat-text)
+  (length (filter (lambda (line) (and (> (string-length line) 3) (string=? "cpu" (substring line 0 3))
+                                      (char-numeric? (string-ref line 3))))
+                  (machine-test:split-lines stat-text))))
+
 (define (pair-of a b) (machine-test:pair-of machine:cpu link a b))
 
 (test "on this machine CPU usage is a share, recorded from the second reading on"
@@ -17,7 +22,7 @@
       (let ([usage (metrics-test/latest:latest-value machine:cpu-usage '())])
         (check (flonum? usage))
         (check (<= 0 usage 1)))
-      (check-equal? 16 (length (metrics:label-sets machine:cpu-core-usage))))))
+      (check-equal? (processors (sampler-test:read-text "/proc/stat")) (length (metrics:label-sets machine:cpu-core-usage))))))
 
 (options:set! machine:proc-root link)
 
@@ -52,10 +57,23 @@
 
 (options:unset! machine:proc-root)
 
+;; A virtual machine's processors have no frequency files; there the
+;; fixture tree stands in for the machine.
+(define frequency-root
+  (if (file-directory? "/sys/devices/system/cpu/cpu0/cpufreq") "/sys" (machine-test:fixture "sys")))
+
+(define (frequency-processors)
+  (list-sort <
+    (filter (lambda (cpu) (and cpu (file-directory? (format "~a/devices/system/cpu/cpu~a/cpufreq" frequency-root cpu))))
+            (map (lambda (name) (and (> (string-length name) 3) (string=? "cpu" (substring name 0 3))
+                                     (string->number (substring name 3 (string-length name)))))
+                 (directory-list (string-append frequency-root "/devices/system/cpu"))))))
+
 (test "on this machine each processor's frequency is recorded in hertz, within its limits"
+  (options:set! machine:sys-root frequency-root)
   (sampler-test:wanting machine:cpufreq 1
     (lambda ()
-      (test-runner:wait-until (lambda () (= 16 (length (metrics:label-sets machine:cpu-frequency)))))
+      (test-runner:wait-until (lambda () (= (length (frequency-processors)) (length (metrics:label-sets machine:cpu-frequency)))))
       (for-each
         (lambda (cpu)
           (let ([hz (metrics-test/latest:latest-value machine:cpu-frequency (list cpu))]
@@ -63,9 +81,10 @@
                          (* 1000 (string->number
                                    (car (machine-test:split-lines
                                           (sampler-test:read-text
-                                            (format "/sys/devices/system/cpu/cpu~a/cpufreq/~a" cpu file)))))))])
+                                            (format "~a/devices/system/cpu/cpu~a/cpufreq/~a" frequency-root cpu file)))))))])
             (check (<= (* 0.5 (limit "scaling_min_freq")) hz (* 1.5 (limit "scaling_max_freq"))))))
-        (iota 16)))))
+        (frequency-processors))))
+  (options:unset! machine:sys-root))
 
 (test "while nobody wants them, no source of the plugin has an interval, and each metric names its source"
   (for-each (lambda (s) (check-equal? #f (sampler:interval s)))

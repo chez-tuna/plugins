@@ -125,7 +125,7 @@
   (check-equal? #f (options:documentation level)))
 
 (test "other threads read whole values while the main thread changes them"
-  (let ([s (scopes:make)] [stop? #f] [mutex (make-mutex)] [seen '()] [init '(options init)])
+  (let ([s (scopes:make)] [stop? #f] [mutex (make-mutex)] [seen '()] [init '(options init)] [local-seen? #f])
     (define (reader scope)
       (fork-task
         (lambda (restore)
@@ -133,11 +133,16 @@
             (let loop ([values '()])
               (if stop?
                   (with-mutex mutex (set! seen (append values seen)))
-                  (loop (let ([v (level-5)]) (if (memv v values) values (cons v values))))))))))
+                  (loop (let ([v (level-5)])
+                          (when (<= 100 v 109) (set! local-seen? #t))
+                          (if (memv v values) values (cons v values))))))))))
     (let ([readers (list (reader #f) (reader #f) (reader s) (reader s))])
       (as-test-owner
         (lambda ()
-          (do ([i 0 (+ i 1)]) ((= i 5000))
+          ;; A busy machine may not run a reader in a scope while the first
+          ;; changes are made, so changes go on until one has read a local
+          ;; value.
+          (do ([i 0 (+ i 1)]) ((and (>= i 5000) (or local-seen? (>= i 1000000))))
             (options:set! level-5 (fxmod i 10))
             (parameterize ([scopes:current s])
               (options:set-local! level-5 (fx+ 100 (fxmod i 10)))

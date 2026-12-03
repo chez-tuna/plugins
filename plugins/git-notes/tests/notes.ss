@@ -12,6 +12,13 @@
 
 (define (last-command) (git:command-arguments (car (reverse (git:commands repo)))))
 
+;; The menu reads the settings in a task of its own, which no git command
+;; waits for, so a check waits for the menu to show what it expects.
+(define (menu-shows expected part)
+  (guard (c [(error? c) (void)])
+    (test-runner:wait-until (lambda () (equal? expected (part (transient-test:menu))))))
+  (check-equal? expected (part (transient-test:menu))))
+
 (define (asked) (git-status-test:take-asked!))
 
 (define %choices '())
@@ -41,13 +48,13 @@
 
 (test "T shows the notes menu: local and global settings, the arguments for prune, edit and remove, and merge, and the actions"
   (git-status-test:press! "T")
-  (check-equal? '("Notes" ("Configure local settings" ("c" "core.notesRef unset") ("d" "notes.displayRef unset"))
+  (menu-shows '("Notes" ("Configure local settings" ("c" "core.notesRef unset") ("d" "notes.displayRef unset"))
                   ("Configure global settings" ("C" "core.notesRef unset") ("D" "notes.displayRef unset"))
                   ("Arguments for prune" ("- n" "Dry run" "--dry-run"))
                   ("Arguments for edit and remove" ("- r" "Manipulate ref" "--ref="))
                   ("Arguments for merge" ("- s" "Merge strategy" "--strategy="))
                   ("Actions" ("T" "Edit") ("r" "Remove") ("m" "Merge") ("p" "Prune")))
-                (transient-test:menu))
+                values)
   (git-status-test:press! "C-g"))
 
 (test "T c asks a notes ref among those there are, written without refs/notes/, and sets core.notesRef; c again unsets it, saying nothing; C does so globally"
@@ -55,7 +62,7 @@
   (git-status-test:press! "T c")
   (check-equal? '("Set local core.notesRef: ") (chosen))
   (check-equal? "refs/notes/review\n" (out "config" "--local" "core.notesRef"))
-  (check-equal? '("c" "core.notesRef refs/notes/review") (car (cdr (cadr (transient-test:menu)))))
+  (menu-shows '("c" "core.notesRef refs/notes/review") (lambda (m) (car (cdr (cadr m)))))
   (git-status-test:take-said!)
   (git-status-test:press! "c")
   (check-equal? '() (git-status-test:take-said!))
@@ -64,7 +71,7 @@
   (git-status-test:press! "C")
   (check-equal? '("Set global core.notesRef: ") (chosen))
   (check-equal? "refs/notes/review\n" (out "config" "--global" "core.notesRef"))
-  (check-equal? '("C" "core.notesRef refs/notes/review") (car (cdr (caddr (transient-test:menu)))))
+  (menu-shows '("C" "core.notesRef refs/notes/review") (lambda (m) (car (cdr (caddr m)))))
   (git-status-test:press! "C")
   (check-equal? '() (git:config-all repo "core.notesRef"))
   (git-status-test:press! "C-g"))
@@ -84,7 +91,7 @@
   (git-status-test:press! "T d")
   (check-equal? '("Set local notes.displayRef: ") (asked))
   (check-equal? '("refs/notes/commits" "refs/notes/review") (git:config-all repo "notes.displayRef"))
-  (check-equal? '("d" "notes.displayRef refs/notes/commits, refs/notes/review") (car (cddr (cadr (transient-test:menu)))))
+  (menu-shows '("d" "notes.displayRef refs/notes/commits, refs/notes/review") (lambda (m) (car (cddr (cadr m)))))
   (git-status-test:answer! "review")
   (git-status-test:press! "D")
   (check-equal? "refs/notes/review\n" (git-status-test:git-out "repo" "config" "--global" "notes.displayRef"))
@@ -172,10 +179,10 @@
   (git-test/repositories:run! "repo" "sh" "-c" "git notes merge -s manual third >/dev/null 2>&1 || true")
   (refresh!)
   (git-status-test:press! "T")
-  (check-equal? '("Notes" ("Configure local settings" ("d" "notes.displayRef unset"))
+  (menu-shows '("Notes" ("Configure local settings" ("d" "notes.displayRef unset"))
                   ("Configure global settings" ("C" "core.notesRef unset") ("D" "notes.displayRef unset"))
                   ("Actions" ("c" "Commit merge") ("a" "Abort merge")))
-                (transient-test:menu))
+                values)
   (git-status-test:press! "a")
   (check-equal? '("notes" "merge" "--abort") (last-command))
   (git-test/repositories:run! "repo" "sh" "-c" "git notes merge -s manual third >/dev/null 2>&1 || true")

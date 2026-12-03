@@ -905,7 +905,15 @@
          (let* ([fields (map text (split-bytes (string->utf8 line) 0))]
                 [field (lambda (i) (if (fx< i (length fields)) (list-ref fields i) ""))])
            (%make-stash (field 0) (field 2) (or (string->number (field 1)) 0))))
-       (filter (lambda (l) (not (string=? l ""))) (lines (query repository '("stash" "list" "--format=%gd%x00%at%x00%gs"))))))
+       (filter (lambda (l) (not (string=? l "")))
+               (lines (guard (c [(and (failed-condition? c) (not (%stash-ref? repository))) #vu8()])
+                        (query repository '("stash" "list" "--format=%gd%x00%at%x00%gs")))))))
+
+;; git stash list reads refs/stash after it has checked that it exists,
+;; so a drop between the two fails the list, which is then empty.
+(define (%stash-ref? repository)
+  (let-values ([(status out err) (call-git (vector-ref repository 1) '("rev-parse" "--verify" "-q" "refs/stash") #f)])
+    (eqv? status 0)))
 
 (define (stash-name stash) ((%checked 'git:stash-name stash? "not a stash" %stash-name) stash))
 
@@ -2212,7 +2220,8 @@
                      (%make-bisect-commit (substring line 2 colon) (substring line (fx+ colon 3) end)
                                           (substring line (fx+ end 2) (string-length line)))))))))
 
-(define %first-bad-prefix "# first bad commit: ")
+;; git quotes the term from 2.55 on.
+(define %first-bad-prefixes '("# first bad commit: " "# first 'bad' commit: "))
 
 ;; As Magit's magit-wash-bisect-log: each step holds the commits named
 ;; since the step or status line before it.
@@ -2225,9 +2234,10 @@
           (cond
             [(starts-with? l "git bisect ") (loop (cdr ls) '() (cons (%make-bisect-step l (reverse pending)) steps) first-bad)]
             [(starts-with? l "# status: ") (loop (cdr ls) '() steps first-bad)]
-            [(starts-with? l %first-bad-prefix)
-             (let* ([from (string-length %first-bad-prefix)] [end (%bracketed-end l from)])
-               (loop (cdr ls) pending steps (if end (substring l (fx+ from 1) end) first-bad)))]
+            [(find (lambda (prefix) (starts-with? l prefix)) %first-bad-prefixes)
+             => (lambda (prefix)
+                  (let* ([from (string-length prefix)] [end (%bracketed-end l from)])
+                    (loop (cdr ls) pending steps (if end (substring l (fx+ from 1) end) first-bad))))]
             [(%bisect-commit-of l) => (lambda (c) (loop (cdr ls) (cons c pending) steps first-bad))]
             [else (loop (cdr ls) pending steps first-bad)])))))
 

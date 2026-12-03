@@ -124,6 +124,19 @@
   (press! "0")
   (check-equal? '() (buffers:with-buffer (git-status-test:status-buffer) (git:diff-arguments))))
 
+(test "a second + pressed while the first waits on git for the default context adds to the first"
+  (back-to-status!)
+  (let ([wrapper (string-append (getenv "HOME") "/slow-config-git")])
+    (call-with-output-file wrapper
+      (lambda (p) (put-string p "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = config ] && sleep 0.3 && break; done\nexec git \"$@\"\n"))
+      'replace)
+    (chmod wrapper #o755)
+    (options:set! git:program wrapper)
+    (press! "+ +")
+    (options:unset! git:program))
+  (check-equal? '("-U5") (buffers:with-buffer (git-status-test:status-buffer) (git:diff-arguments)))
+  (press! "0"))
+
 (test "D t turns the refiner off, and on again to the one that was in effect, not the table's first"
   (let ([first (diff-sections:make-refiner "first" (lambda () #t) (lambda (request) (diff-sections:deliver! request '())))]
         [second (diff-sections:make-refiner "second" (lambda () #t) (lambda (request) (diff-sections:deliver! request '())))])

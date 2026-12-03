@@ -112,6 +112,16 @@
     (check-equal? (git-bisect-test:hash "main~1") (ui:section-value (car (ui:top-sections (views:buffer (git-status-test:view))))))
     (check (member "Bisect Log (4)" (git-status-test:status)))))
 
+(test "the first bad commit's row is read from git's output in either wording, as git quotes the term from 2.55 on"
+  (let ([first-bad (git-bisect-test:hash "main~3")] [file (git-status-test:path "repo/.git/BISECT_CMD_OUTPUT")])
+    (for-each
+      (lambda (wording)
+        (call-with-output-file file (lambda (p) (put-string p (string-append first-bad wording "\n"))) 'replace)
+        (git-bisect-test:git-mode-refresh! repo)
+        (check (exists (lambda (s) (and (eq? 'commit (ui:section-type s)) (equal? first-bad (ui:section-value s))))
+                       (ui:top-sections (views:buffer (git-status-test:view))))))
+      '(" is the first bad commit" " is the first 'bad' commit"))))
+
 (test "B r asks Reset bisect?; n keeps bisecting; y runs git bisect reset and deletes the saved output"
   (answer! #f)
   (check-equal? '((git-mode:confirm "Abort")) (git-status-test:press-reporting! "B r"))
@@ -188,7 +198,8 @@
     (check-equal? '("Start bisect with bad revision (default main): " "Good revision: " "Bisect shell command: ") (asked))
     (check-equal? '(("bisect" "start" "main" "HEAD~4") ("bisect" "run" "/bin/sh" "-c" "! grep -q three a.txt")) (commands-since n)))
   (check-equal? '("Bisecting..." "Git finished" "Bisecting...done") (said))
-  (check (git-status-test:contains? (git-bisect-test:output) (string-append (git-bisect-test:hash "main~2") " is the first bad commit")))
+  (check (exists (lambda (wording) (git-status-test:contains? (git-bisect-test:output) (string-append (git-bisect-test:hash "main~2") wording)))
+                '(" is the first bad commit" " is the first 'bad' commit")))
   (check (member (string-append (git-bisect-test:hash "main~2") " is the first bad commit") (git-status-test:status)))
   (git-bisect-test:reset! repo))
 
