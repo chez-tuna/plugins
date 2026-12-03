@@ -49,6 +49,16 @@
   (check-raises (buffers-test:raised-with? 'buffers:constructor-kind "not a procedure" '(buffers-test/md:para)) (buffers:constructor-kind 'buffers-test/md:para))
   (check-raises (buffers-test:raised-with? 'buffers:kind-name "not a kind" '(buffers-test/md:para)) (buffers:kind-name 'buffers-test/md:para)))
 
+(define (first-child node view) '())
+
+(buffers:define-kind chooser (content nodes) (shown first-child))
+
+(test "a kind's shown clause is its kind-shown procedure, and a kind without one has #f"
+  (check-equal? (list first-child #f)
+    (list (buffers:kind-shown (buffers:constructor-kind chooser)) (buffers:kind-shown (buffers:constructor-kind grid))))
+  (check-raises (buffers-test:raised-with? 'buffers:define-kind "not a procedure or #f" '(not-a-procedure))
+    (load-module! '(buffers-test kind-shown-symbol))))
+
 (test "define-kind's clauses are checked where it is written, and its procedures when it runs"
   (check-equal? '(("clause given twice" (content nodes)) ("invalid clause" (colour red)) ("invalid clause" (content green))
                   ("invalid clause" (whole #t)) ("a text clause needs (content atom)" (text label))

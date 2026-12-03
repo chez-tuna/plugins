@@ -144,13 +144,13 @@
             (mutable folds) (mutable narrowing) (mutable options) (mutable states)
             (mutable saved?) (mutable host) (mutable dropped?) (mutable shown-count)
             (mutable items) (mutable items-key) (mutable drawn) (mutable next-item) (mutable leader) (mutable edge)
-            (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?))
+            (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?) (mutable hidden))
     (protocol
       (lambda (new)
         (lambda (id name buffer place folds narrowing saved?)
           (new id name buffer '() place #f (make-eq-hashtable)
                folds narrowing '() '() saved? #f #f 0 (make-eqv-hashtable) #f 0 1 #f 'top
-               '() '() #f #f)))))
+               '() '() #f #f '())))))
 
   ;; A place is an intent the page carries out in its own geometry: a
   ;; position, the item holding SPOT at the top with FRACTION of its
@@ -325,13 +325,36 @@
           (values (spot-position (car n)) (spot-position (cdr n)))
           (values 0 (view-length v)))))
 
-  (define (stop-within b lo hi p)
-    (let* ([p (fxmax lo (fxmin hi p))] [s (buffers:stop b p)])
+  (define (stop-within v b lo hi p)
+    (let* ([p (fxmax lo (fxmin hi p))] [hidden (hidden-of v b)] [s (buffers:stop b p)])
+      (define (shown-stop q step) (if (and q (hidden-at? hidden q)) (shown-stop (step b q) step) q))
       (cond
-        [(and s (fx<= lo s hi)) s]
-        [(let ([q (buffers:next-stop b p)]) (and q (fx<= q hi) q))]
-        [(let ([q (buffers:previous-stop b p)]) (and q (fx>= q lo) q))]
+        [(and s (fx<= lo s hi) (not (hidden-at? hidden s))) s]
+        [(let ([q (shown-stop (buffers:next-stop b p) buffers:next-stop)]) (and q (fx<= q hi) q))]
+        [(let ([q (shown-stop (buffers:previous-stop b p) buffers:previous-stop)]) (and q (fx>= q lo) q))]
         [else p])))
+
+  ;; The children a kind's shown clause leaves out of a view, as ranges of
+  ;; the buffer at the version the view was last drawn at: only a draw
+  ;; walks the nodes, so a view not drawn since an edit hides nothing.
+  (define (hidden-of v b)
+    (let ([h (view-record-hidden v)])
+      (if (and (pair? h) (eq? (car h) b) (fx= (cadr h) (buffers:version b))) (caddr h) '())))
+
+  (define (hidden-at? hidden p)
+    (exists (lambda (r) (fx<= (car r) p (fx- (cdr r) 1))) hidden))
+
+  (define (without-hidden ranges hidden)
+    (fold-left
+      (lambda (ranges h)
+        (apply append
+          (map (lambda (r)
+                 (filter (lambda (r) (fx< (car r) (cdr r)))
+                         (if (and (fx< (car h) (cdr r)) (fx< (car r) (cdr h)))
+                             (list (cons (car r) (car h)) (cons (cdr h) (cdr r)))
+                             (list r))))
+               ranges)))
+      ranges hidden))
 
   (define (point-of c) (spot-position (cursor-record-point c)))
 
@@ -465,13 +488,15 @@
 
   (define (drawn-ranges-of v)
     (let ([b (view-record-buffer v)])
-      (fold-left
-        (lambda (acc s)
-          (if (and b (eq? (client-view-range-buffer s) b) (fx= (client-view-drawn-batch s) batches)
-                   (client-view-from s))
-              (cons (cons (spot-position (client-view-from s)) (spot-position (client-view-to s))) acc)
-              acc))
-        '() (vector->list (hashtable-values (view-record-clients v))))))
+      (without-hidden
+        (fold-left
+          (lambda (acc s)
+            (if (and b (eq? (client-view-range-buffer s) b) (fx= (client-view-drawn-batch s) batches)
+                     (client-view-from s))
+                (cons (cons (spot-position (client-view-from s)) (spot-position (client-view-to s))) acc)
+                acc))
+          '() (vector->list (hashtable-values (view-record-clients v))))
+        (if b (hidden-of v b) '()))))
 
   (define (drawn-gutter-size v c)
     (let ([cs (hashtable-ref (view-record-clients v) c #f)])
@@ -667,7 +692,7 @@
 
   (define (reset-view! v b)
     (let* ([n (if b (buffer-length b) 0)]
-           [cursors (list (make-cursor-record v (point-spot b (if b (stop-within b 0 n 0) 0)) #f #f))])
+           [cursors (list (make-cursor-record v (point-spot b (if b (stop-within v b 0 n 0) 0)) #f #f))])
       (call-with-cancellation-masked
         (lambda (restore)
           (view-record-cursors-set! v cursors)
@@ -828,7 +853,7 @@
         (lambda (restore)
           (view-record-cursors-set! v
             (map (lambda (pm)
-                   (make-cursor-record v (point-spot b (stop-within b lo hi (spot-position (car pm))))
+                   (make-cursor-record v (point-spot b (stop-within v b lo hi (spot-position (car pm))))
                      (and (cdr pm) (fresh (cdr pm) #f)) #f))
                  (kept-cursors k)))
           (view-record-folds-set! v (map (lambda (f) (cons (fresh (car f) #t) (fresh (cdr f) #f))) (kept-folds k)))
@@ -844,7 +869,7 @@
     (let ([n (buffer-length b)])
       (call-with-cancellation-masked
         (lambda (restore)
-          (cursor-record-point-set! (car (view-record-cursors v)) (point-spot b (stop-within b 0 n (fxmin p n))))
+          (cursor-record-point-set! (car (view-record-cursors v)) (point-spot b (stop-within v b 0 n (fxmin p n))))
           (view-record-moved?-set! v #t)))
       (when pl
         (place-all! v (map-place pl (lambda (s) (make-spot b (spot-position s) #f)))))))
@@ -986,7 +1011,7 @@
            [lo (if narrowing (spot-position (car narrowing)) 0)]
            [hi (if narrowing (spot-position (cdr narrowing)) n)]
            [cs (view-record-cursors v)]
-           [points (map (lambda (c) (point-spot b (stop-within b lo hi (spot-position (cursor-record-point c))))) cs)]
+           [points (map (lambda (c) (point-spot b (stop-within v b lo hi (spot-position (cursor-record-point c))))) cs)]
            [marks (map (lambda (c) (let ([m (cursor-record-mark c)]) (and m (spot m #f)))) cs)]
            [pl (map-place (view-record-place v) (lambda (s) (spot s #f)))]
            [folds (map (lambda (f) (cons (spot (car f) #t) (spot (cdr f) #f))) (view-record-folds v))])
@@ -1582,7 +1607,7 @@
   (define (set-point-quietly! v b p)
     (let ([c (car (view-record-cursors v))])
       (let-values ([(lo hi) (bounds-of v)])
-        (set-cursor-spots! c (stop-within b lo hi p) (mark-of c))
+        (set-cursor-spots! c (stop-within v b lo hi p) (mark-of c))
         (cursor-record-goal-set! c #f))))
 
   ;; As Emacs's scrolling does, point that the view left goes to the start
@@ -1856,7 +1881,7 @@
   (define (page-to-end! v b forward? by)
     (let ([c (car (view-record-cursors v))] [doc (buffers:document b)])
       (let-values ([(lo hi) (bounds-of v)])
-        (let ([p (point-of c)] [edge (stop-within b lo hi (if forward? hi lo))])
+        (let ([p (point-of c)] [edge (stop-within v b lo hi (if forward? hi lo))])
           (and (not (fx= p edge))
                (begin
                  (move-point! v c
@@ -2654,8 +2679,43 @@
            (let ([a (fxmax from (line-gap-at (car gaps)))] [z (fxmin e (line-gap-to (car gaps)))])
              (loop (cdr gaps) z (append acc (drawn-items-of ctx node from a) (list (make-gap-mark a z)))))]))))
 
+  ;; A kind's shown clause names the children a view draws; the others'
+  ;; ranges are noted for the view's stops and drawn ranges.
+  (define hidden-found (make-thread-parameter #f))
+
+  (define shown-failed (make-weak-eq-hashtable))
+
+  (define (node-children node)
+    (let ([acc '()])
+      (document:for-each-child node (fx+ (document:node-start node) 1) (fx- (document:node-end node) 1)
+        (lambda (child at) (when (document:node? child) (set! acc (cons child acc)))))
+      (reverse acc)))
+
+  (define (hidden-children ctx node)
+    (let* ([kind (buffers:kind (document:node-kind node))] [shown (and kind (buffers:kind-shown kind))])
+      (if (not shown)
+          '()
+          (let* ([children (node-children node)] [starts (map document:node-start children)]
+                 [chosen (guard (c [(not (cancelled? c))
+                                    (unless (eq-hashtable-ref shown-failed kind #f)
+                                      (eq-hashtable-set! shown-failed kind #t)
+                                      (report-as (buffers:kind-owner kind) c))
+                                    starts])
+                           (let ([r (shown node (context-view ctx))])
+                             (unless (and (list? r) (for-all (lambda (n) (and (document:node? n) (memv (document:node-start n) starts))) r))
+                               (assertion-violation 'buffers:define-kind "a shown clause returned what is not a list of the node's children" r))
+                             (eq-hashtable-delete! shown-failed kind)
+                             (map document:node-start r)))]
+                 [hidden (filter (lambda (n) (not (memv (document:node-start n) chosen))) children)])
+            (let ([found (hidden-found)])
+              (when found
+                (for-each (lambda (n) (let ([r (cons (document:node-start n) (document:node-end n))])
+                                        (unless (member r (unbox found)) (set-box! found (cons r (unbox found))))))
+                          hidden)))
+            (map document:node-start hidden)))))
+
   (define (drawn-items-of ctx node s e)
-    (let* ([spans (context-folds ctx)] [n (vector-length spans)] [items '()])
+    (let* ([spans (context-folds ctx)] [n (vector-length spans)] [items '()] [hidden (hidden-children ctx node)])
       (define (fold-mark! f)
         (unless (memq f (context-shown ctx))
           (context-shown-set! ctx (cons f (context-shown ctx)))
@@ -2678,6 +2738,7 @@
         (lambda (child at)
           (cond
             [(string? child) (add-text! at child 0)]
+            [(memv at hidden)]
             [(fx= n 0) (set! items (cons child items))]
             [else
              (let* ([ns (document:node-start child)] [ne (node-end ctx child)]
@@ -3173,13 +3234,13 @@
   (define (move-point! v c p)
     (let ([b (view-record-buffer v)])
       (let-values ([(lo hi) (bounds-of v)])
-        (set-cursor-spots! c (stop-within b lo hi p) (mark-of c))
+        (set-cursor-spots! c (stop-within v b lo hi p) (mark-of c))
         (cursor-record-goal-set! c #f))))
 
   (define (add-cursor-at! v p)
     (let ([b (view-record-buffer v)])
       (let-values ([(lo hi) (bounds-of v)])
-        (let ([c (make-cursor-record v (point-spot b (stop-within b lo hi p)) #f #f)])
+        (let ([c (make-cursor-record v (point-spot b (stop-within v b lo hi p)) #f #f)])
           (view-record-cursors-set! v (append (view-record-cursors v) (list c)))
           (mark-dirty!)
           c))))
@@ -3214,7 +3275,7 @@
       (let loop ([q (buffers:next-stop b p)])
         (cond
           [(or (not q) (fx> q hi)) #f]
-          [(fx< q lo) (loop (buffers:next-stop b q))]
+          [(or (fx< q lo) (hidden-at? (hidden-of v b) q)) (loop (buffers:next-stop b q))]
           [(fold-holding v q)
            => (lambda (f)
                 (let* ([e (cdr f)] [s (buffers:stop b e)])
@@ -3226,7 +3287,7 @@
       (let loop ([q (buffers:previous-stop b p)])
         (cond
           [(or (not q) (fx< q lo)) #f]
-          [(fx> q hi) (loop (buffers:previous-stop b q))]
+          [(or (fx> q hi) (hidden-at? (hidden-of v b) q)) (loop (buffers:previous-stop b q))]
           [(fold-holding v q)
            => (lambda (f)
                 (let* ([e (car f)] [s (buffers:stop b e)])
@@ -3257,7 +3318,26 @@
                       (when (and client (not (client-view-range-buffer cs)))
                         (client-view-range-buffer-set! cs b)
                         (ranges-changed! v b))
-                      (view-html v doc ctx cs (node-html ctx (context-root ctx) #f)))))))))))
+                      (let* ([found (box '())]
+                             [html (parameterize ([hidden-found found])
+                                     (view-html v doc ctx cs (node-html ctx (context-root ctx) #f)))])
+                        (note-hidden! v b (unbox found))
+                        html))))))))))
+
+  ;; Point does not rest where the view draws nothing, so a cursor on a
+  ;; child the draw left out moves to a stop the view shows.
+  (define (note-hidden! v b ranges)
+    (let ([ranges (list-sort (lambda (x y) (fx< (car x) (car y))) ranges)])
+      (unless (equal? ranges (hidden-of v b))
+        (view-record-hidden-set! v (list b (buffers:version b) ranges))
+        (ranges-changed! v b)
+        (let-values ([(lo hi) (bounds-of v)])
+          (for-each
+            (lambda (c)
+              (let ([p (point-of c)])
+                (when (hidden-at? ranges p)
+                  (set-cursor-spots! c (stop-within v b lo hi p) (mark-of c)))))
+            (view-record-cursors v))))))
 
   (define (top-position v doc c)
     (let* ([cs (and c (hashtable-ref (view-record-clients v) c #f))] [f (and cs (client-view-facts cs))])
@@ -3661,7 +3741,7 @@
         (lambda (c)
           (let ([p (point-of c)])
             (unless (eqv? (buffers:stop b p) p)
-              (cursor-record-point-set! c (move-spot (cursor-record-point c) b (stop-within b lo hi p) #f)))))
+              (cursor-record-point-set! c (move-spot (cursor-record-point c) b (stop-within v b lo hi p) #f)))))
         (view-record-cursors v))))
 
   (define (note-edit buffer edit)

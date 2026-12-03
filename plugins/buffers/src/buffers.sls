@@ -13,7 +13,7 @@
    make-piece-record piece-record? piece-record-document piece-record-spans
    make-kind-entry kind-entry? kind-entry-name kind-entry-content kind-entry-inline? kind-entry-sticky
    kind-entry-stops kind-entry-draw kind-entry-keymap kind-entry-consent kind-entry-whole? kind-entry-isolating?
-   kind-entry-text kind-entry-owner
+   kind-entry-text kind-entry-shown kind-entry-owner
    make-layer-type layer-type? layer-type-name layer-type-priority layer-type-sticky
    layer-type-evaporate? layer-type-travels? layer-type-read-only? layer-type-keymap
    make-layer buffer-layer? buffer-layer-buffer buffer-layer-type buffer-layer-key buffer-layer-store
@@ -45,7 +45,7 @@
 
   (define-record-type kind-entry
     (sealed #t)
-    (fields name content inline? sticky stops draw keymap consent whole? isolating? text owner))
+    (fields name content inline? sticky stops draw keymap consent whole? isolating? text shown owner))
 
   (define-record-type layer-type
     (sealed #t)
@@ -393,16 +393,17 @@
     (unless (or (not v) (procedure? v))
       (assertion-violation who "not a procedure or #f" v)))
 
-  (define (define-kind! id content inline? sticky stops draw keymap consent whole? isolating? text)
+  (define (define-kind! id content inline? sticky stops draw keymap consent whole? isolating? text shown)
     (check-optional-procedure 'buffers:define-kind draw)
     (check-optional-procedure 'buffers:define-kind consent)
     (check-optional-procedure 'buffers:define-kind text)
+    (check-optional-procedure 'buffers:define-kind shown)
     (let ([name (exported-symbol id)])
       ;; The isolating children kept for a document are a fact about kinds.
       (set! walked (cons #f #f))
       (tables:set! kinds name
         (make-kind-entry name content inline? sticky stops draw keymap consent (or whole? (eq? content 'atom))
-          isolating? text (current-owner)))
+          isolating? text shown (current-owner)))
       (if (eq? content 'atom)
           (lambda (attributes) (vector name attributes))
           (lambda (attributes . datums) (cons* name attributes datums)))))
@@ -1871,7 +1872,7 @@
     (document:text doc start end (range-atom-texts doc start end)))
 
   (tables:set! kinds 'document:raw-byte
-    (make-kind-entry 'document:raw-byte 'atom #f 'both 'all #f #f #f #t #f (lambda (atom) "\xFFFD;") (current-owner)))
+    (make-kind-entry 'document:raw-byte 'atom #f 'both 'all #f #f #f #t #f (lambda (atom) "\xFFFD;") #f (current-owner)))
 
   (advice-add! batch-ended trim-logs!)
   (timers:run-when-idle 1 forget-unmade!))
@@ -2157,7 +2158,8 @@
       [(_ id clause ...)
        (identifier? #'id)
        (let loop ([clauses #'(clause ...)] [seen '()] [content #''text] [inline #'#f] [sticky #''both]
-                  [stops #''all] [draw #'#f] [keymap #'#f] [consent #'#f] [whole #'#f] [isolating #f] [text #f])
+                  [stops #''all] [draw #'#f] [keymap #'#f] [consent #'#f] [whole #'#f] [isolating #f] [text #f]
+                  [shown #'#f])
          (if (null? clauses)
              (begin
                (when (and text (not (equal? (syntax->datum content) ''atom)))
@@ -2167,7 +2169,7 @@
                #`(begin
                    (define-public id
                      (define-kind! 'id #,content #,inline #,sticky #,stops #,draw #,keymap #,consent #,whole
-                       #,(and isolating #t) #,(if text (syntax-case text () [(_ e) #'e]) #'#f)))
+                       #,(and isolating #t) #,(if text (syntax-case text () [(_ e) #'e]) #'#f) #,shown))
                    (define-values () (begin (note-constructor! id 'id) (values)))))
              (let* ([c (car clauses)] [rest (cdr clauses)]
                     [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
@@ -2181,25 +2183,26 @@
                  (syntax-violation 'buffers:define-kind "clause given twice" x c))
                (let ([seen (cons name seen)])
                  (case name
-                   [(content) (loop rest seen (choice '(text nodes atom)) inline sticky stops draw keymap consent whole isolating text)]
+                   [(content) (loop rest seen (choice '(text nodes atom)) inline sticky stops draw keymap consent whole isolating text shown)]
                    [(inline)
                     (syntax-case c ()
-                      [(_) (loop rest seen content #'#t sticky stops draw keymap consent whole isolating text)]
+                      [(_) (loop rest seen content #'#t sticky stops draw keymap consent whole isolating text shown)]
                       [_ (invalid c)])]
-                   [(sticky) (loop rest seen content inline (choice '(before after both neither)) stops draw keymap consent whole isolating text)]
-                   [(stops) (loop rest seen content inline sticky (choice '(all children none)) draw keymap consent whole isolating text)]
-                   [(draw) (loop rest seen content inline sticky stops (expression) keymap consent whole isolating text)]
-                   [(keymap) (loop rest seen content inline sticky stops draw (expression) consent whole isolating text)]
-                   [(consent) (loop rest seen content inline sticky stops draw keymap (expression) whole isolating text)]
+                   [(sticky) (loop rest seen content inline (choice '(before after both neither)) stops draw keymap consent whole isolating text shown)]
+                   [(stops) (loop rest seen content inline sticky (choice '(all children none)) draw keymap consent whole isolating text shown)]
+                   [(draw) (loop rest seen content inline sticky stops (expression) keymap consent whole isolating text shown)]
+                   [(keymap) (loop rest seen content inline sticky stops draw (expression) consent whole isolating text shown)]
+                   [(consent) (loop rest seen content inline sticky stops draw keymap (expression) whole isolating text shown)]
                    [(whole)
                     (syntax-case c ()
-                      [(_) (loop rest seen content inline sticky stops draw keymap consent #'#t isolating text)]
+                      [(_) (loop rest seen content inline sticky stops draw keymap consent #'#t isolating text shown)]
                       [_ (invalid c)])]
                    [(isolating)
                     (syntax-case c ()
-                      [(_) (loop rest seen content inline sticky stops draw keymap consent whole c text)]
+                      [(_) (loop rest seen content inline sticky stops draw keymap consent whole c text shown)]
                       [_ (invalid c)])]
-                   [(text) (expression) (loop rest seen content inline sticky stops draw keymap consent whole isolating c)]
+                   [(text) (expression) (loop rest seen content inline sticky stops draw keymap consent whole isolating c shown)]
+                   [(shown) (loop rest seen content inline sticky stops draw keymap consent whole isolating text (expression))]
                    [else (invalid c)])))))]
       [_ (syntax-violation 'buffers:define-kind "expected (buffers:define-kind id clause ...)" x)])))
 
@@ -2219,6 +2222,10 @@
 (define (kind-whole? kind)
   (check-kind 'buffers:kind-whole? kind)
   (kind-entry-whole? kind))
+
+(define (kind-shown kind)
+  (check-kind 'buffers:kind-shown kind)
+  (kind-entry-shown kind))
 
 (define (kind-isolating? kind)
   (check-kind 'buffers:kind-isolating? kind)
