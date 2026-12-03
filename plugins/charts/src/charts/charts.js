@@ -45,6 +45,60 @@ function formatter(unit) {
   return units[unit] ?? ((v) => `${plain(v)} ${unit}`);
 }
 
+const binary = new Set(["bytes", "bytes-per-second"]);
+
+function whole(x) {
+  return Number.isInteger(x) || Math.abs(x) >= 10 ? x.toFixed(0) : x.toFixed(1);
+}
+
+// An axis names its two ends, which niceEnd keeps round, so its labels
+// take no decimals a round number does not need.
+function axisFormatter(unit) {
+  if (unit === "ratio") return (v) => `${Math.round(v * 100)} %`;
+  if (binary.has(unit)) {
+    return (v) => {
+      let x = Math.abs(v);
+      let i = 0;
+      while (x >= 1024 && i < iec.length - 1) {
+        x /= 1024;
+        i += 1;
+      }
+      return `${Math.sign(v) < 0 ? "-" : ""}${whole(x)} ${iec[i]}${unit === "bytes" ? "" : "/s"}`;
+    };
+  }
+  const format = formatter(unit);
+  return (v) => format(Number(whole(v)));
+}
+
+const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+function niceEnd(v, unit) {
+  if (!(v > 0)) return 1;
+  const base = binary.has(unit) ? 1024 ** Math.floor(Math.log(v) / Math.log(1024)) : 1;
+  const x = v / base;
+  const power = 10 ** Math.floor(Math.log10(x));
+  return steps.find((s) => s * power >= x) * power * base;
+}
+
+function valueExtent(chart) {
+  let low = 0;
+  let high = 0;
+  if (chart.kind === "stacked-area") {
+    const sums = new Map();
+    for (const series of chart.series) for (const [time, value] of series.points) sums.set(time, (sums.get(time) ?? 0) + value);
+    for (const sum of sums.values()) high = Math.max(high, sum);
+  } else {
+    for (const series of chart.series) {
+      for (const [, value] of series.points) {
+        high = Math.max(high, value);
+        low = Math.min(low, value);
+      }
+    }
+  }
+  for (const limit of chart.limits) high = Math.max(high, limit.value);
+  return [low, high];
+}
+
 // A break is where readings of the series stopped, so a null there keeps
 // ECharts from joining the points on either side.
 function seriesData(series) {
@@ -79,7 +133,9 @@ function tokenReader(host) {
   };
 }
 
-const hues = ["blue", "green", "amber", "violet", "cyan", "pink", "orange", "teal"];
+// No series takes a hue near the warning token's, which a limit is drawn
+// in; charts.css gives the keys' swatches the same colours.
+const hues = ["blue", "pink", "green", "violet", "cyan", "teal", "indigo", "purple"];
 
 // Forced colours draw every series in one colour, so each takes a dash.
 const forced = matchMedia("(forced-colors: active)");
@@ -90,26 +146,30 @@ function paletteOf(read) {
     text: read("--charts-axis-text", "--tuna-text-muted"),
     strong: read("--tuna-text"),
     grid: read("--charts-grid-color", "--tuna-border"),
-    limit: read("--charts-limit-color", "--tuna-error"),
+    limit: read("--charts-limit-color", "--tuna-warning"),
     surface: read("--tuna-surface-raised"),
     series: hues.map((hue, i) => read(`--charts-series-${i}-color`, `--tuna-${hue}-9`)),
   };
 }
 
-// ECharts spaces a time axis's labels by the window's length alone, so
-// a narrow chart is given fewer of them.
-function optionOf(chart, palette, font, width) {
+// The panel around a chart names it and its series, so the canvas draws
+// no title or legend, which would lie over the plot; the value axis names
+// only its two ends, and the grid's margins hold half of each label.
+function optionOf(chart, palette, font) {
   const format = formatter(chart.unit);
   const text = { color: palette.text, fontFamily: font.family, fontSize: font.size };
   const limits = chart.limits.map((limit) => ({ yAxis: limit.value, name: limit.label }));
+  const [low, high] = valueExtent(chart);
+  const min = chart.range?.min ?? (low < 0 ? -niceEnd(-low, chart.unit) : 0);
+  const max = chart.range?.max ?? niceEnd(high, chart.unit);
+  const axisText = axisFormatter(chart.unit);
+  const margin = Math.ceil(font.size * 0.75) + 2;
   return {
     animation: false,
     aria: { enabled: true },
     color: palette.series,
     textStyle: text,
-    title: { text: chart.title ?? "", left: 0, top: 0, textStyle: { ...text, color: palette.strong, fontWeight: "normal" } },
-    legend: { top: 0, right: 0, textStyle: text, data: chart.series.map((s) => s.name) },
-    grid: { left: 4, right: 12, top: 28, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 6, top: margin, bottom: margin, containLabel: true },
     tooltip: {
       trigger: "axis",
       valueFormatter: (v) => (v === null || v === undefined ? "–" : format(v)),
@@ -119,18 +179,19 @@ function optionOf(chart, palette, font, width) {
     },
     xAxis: {
       type: "time",
-      splitNumber: Math.max(2, Math.floor(width / 120)),
       min: chart.start === null ? undefined : chart.start * 1000,
       max: chart.end === null ? undefined : chart.end * 1000,
-      axisLabel: text,
+      axisLabel: { show: false },
+      axisTick: { show: false },
       axisLine: { lineStyle: { color: palette.grid } },
       splitLine: { show: false },
     },
     yAxis: {
       type: "value",
-      min: chart.range?.min,
-      max: chart.range?.max,
-      axisLabel: { ...text, formatter: format },
+      min,
+      max,
+      interval: max - min,
+      axisLabel: { ...text, showMinLabel: true, showMaxLabel: true, formatter: (v) => (v === 0 ? "0" : axisText(v)) },
       splitLine: { lineStyle: { color: palette.grid } },
     },
     series: chart.series.map((series, i) => ({
@@ -148,8 +209,8 @@ function optionOf(chart, palette, font, width) {
               silent: true,
               symbol: "none",
               data: limits,
-              lineStyle: { color: palette.limit, type: "dashed" },
-              label: { formatter: "{b}", position: "insideStartTop", color: palette.limit, fontFamily: font.family, fontSize: font.size },
+              lineStyle: { color: palette.limit, type: "solid", width: 1.5 },
+              label: { formatter: "{b}", position: "insideEndTop", color: palette.limit, fontFamily: font.family, fontSize: font.size },
             },
           }
         : {}),
@@ -201,8 +262,7 @@ rocket("charts-chart", {
       if (instance !== null) {
         const style = getComputedStyle(host);
         const font = { family: style.fontFamily, size: parseFloat(style.fontSize) };
-        instance.setOption(optionOf(chart, palette, font, canvas.clientWidth),
-                           { replaceMerge: ["series"] });
+        instance.setOption(optionOf(chart, palette, font), { replaceMerge: ["series"] });
       }
     };
 

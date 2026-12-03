@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (charts) (charts-test) (metrics) (sampler) (buffers) (document) (views)
-        (layout) (layout-split) (keys) (options) (json) (timeseries) (machine) (echo-area) (minibuffer) (completion) (command-picker))
+        (layout) (layout-split) (keys) (options) (json) (haml) (timeseries) (machine) (echo-area) (minibuffer) (completion) (command-picker))
 
 (define loads
   (charts:chart
@@ -49,6 +49,12 @@
 (define (remove-duplicates items)
   (fold-right (lambda (x kept) (if (member x kept) kept (cons x kept))) '() items))
 
+(define (holds? text part)
+  (let ([n (string-length part)])
+    (let loop ([i 0])
+      (and (<= (+ i n) (string-length text))
+           (or (string=? part (substring text i (+ i n))) (loop (+ i 1)))))))
+
 (test "a drawn chart atom of every label set, alone in its buffer, wants its metric's source every charts:interval and fills"
   (let ([b (show-charts! "alone" loads '(""))])
     (check (wanted?))
@@ -57,7 +63,7 @@
     (test-user:settle)
     (let ([chart (chart-of (view))])
       (check-equal? "line" (field chart "kind"))
-      (check-equal? "Load" (field chart "title"))
+      (check-equal? #f (assoc "title" chart))
       (check-equal? "ratio" (field chart "unit"))
       (check-equal? '(("min" . 0.0) ("max" . 1.0)) (field chart "range"))
       (check-equal? 60.0 (- (field chart "end") (field chart "start")))
@@ -298,7 +304,6 @@
   (check (spare-wanted?))
   (test-runner:wait-until
     (lambda () (test-user:settle) (let ([c (chart-of (view))]) (and c (equal? '("x" "y") (series-names c))))))
-  (check-equal? "charts-test:spare" (field (chart-of (view)) "title"))
   (test-user:press! "q"))
 
 (test "once a labelled metric has series, show-metric offers every label set first, then each label set"
@@ -343,3 +348,13 @@
       (lambda ()
         (test-runner:collect-garbage)
         (bwp-object? (car shown))))))
+
+(test "a chart's series key names each series with its swatch and newest value, in the series' unit"
+  (metrics:record! charts-test:heat '() 40.0)
+  (let ([key (html->string (charts:series-key (charts:chart (title "Heat")
+                                                (series (lambda () (list (charts:series "heat" charts-test:heat '())))))))])
+    (check (string? key))
+    (check (holds? key "charts-swatch"))
+    (check (holds? key "data-series=\"0\""))
+    (check (holds? key "heat"))
+    (check (holds? key "40 °C"))))

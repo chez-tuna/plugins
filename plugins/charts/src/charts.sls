@@ -312,7 +312,6 @@
                 [(from) (and to (- to seconds))])
     (json->string
       (list (cons "kind" (symbol->string (%chart-kind chart)))
-            (cons "title" (or (%chart-title chart) 'null))
             (cons "unit" (if unit (symbol->string unit) 'null))
             (cons "range" (let ([r (%chart-range chart)])
                             (if r (list (cons "min" (inexact (car r))) (cons "max" (inexact (cdr r)))) 'null)))
@@ -321,6 +320,48 @@
             (cons "limits" (list->vector (map (lambda (l) (list (cons "label" (car l)) (cons "value" (inexact (cdr l)))))
                                               (%limits-of chart))))
             (cons "series" (list->vector (map (lambda (s) (%series-json s from to)) all)))))))
+
+;; As the page writes them, so a key and the chart's tooltip agree.
+(define (%plain-text v)
+  (cond
+    [(integer? v) (number->string (exact v))]
+    [(< (abs v) 10) (format "~,2f" v)]
+    [else (format "~,1f" v)]))
+
+(define (%bytes-text v)
+  (let loop ([x (abs v)] [prefixes '("B" "KiB" "MiB" "GiB" "TiB" "PiB" "EiB")])
+    (if (and (>= x 1024) (pair? (cdr prefixes)))
+        (loop (/ x 1024) (cdr prefixes))
+        (string-append (if (negative? v) "-" "")
+                       (if (string=? (car prefixes) "B") (%plain-text x) (format "~,1f" x)) " " (car prefixes)))))
+
+(define (%value-text unit v)
+  (case unit
+    [(ratio) (format "~,1f %" (* 100 v))]
+    [(bytes) (%bytes-text v)]
+    [(bytes-per-second) (string-append (%bytes-text v) "/s")]
+    [(hertz) (if (>= (abs v) 1e9) (format "~,2f GHz" (/ v 1e9)) (format "~a MHz" (exact (round (/ v 1e6)))))]
+    [(celsius) (string-append (%plain-text v) " °C")]
+    [(rpm) (format "~a rpm" (exact (round v)))]
+    [(watts) (string-append (%plain-text v) " W")]
+    [(volts) (string-append (%plain-text v) " V")]
+    [(amperes) (string-append (%plain-text v) " A")]
+    [(seconds) (string-append (%plain-text v) " s")]
+    [(#f) (%plain-text v)]
+    [else (format "~a ~a" (%plain-text v) unit)]))
+
+(define (series-key chart)
+  (unless (chart? chart) (assertion-violation 'charts:series-key "not a chart" chart))
+  (let* ([given (%series-of chart)] [unit (%unit-of given)] [all (%expanded given)])
+    (haml
+      (:span.charts-key
+        (map (lambda (s i)
+               (let ([p (metrics:latest (%series-metric s) (%series-labels s))])
+                 (haml (:span.charts-key-entry
+                         (:span.charts-swatch ([data-series (number->string (modulo i 8))] [aria-hidden "true"]))
+                         (%series-name s) " "
+                         (:span.charts-key-value (if p (%value-text unit (cdr p)) "–"))))))
+             all (iota (length all)))))))
 
 (define (%draw node view)
   (let* ([b (views:buffer view)]

@@ -33,6 +33,38 @@
     pointer-events: none;
   }
 
+  .charts-key {
+    display: inline-flex;
+    flex-wrap: wrap;
+    column-gap: var(--tuna-space-4);
+  }
+
+  .charts-key-entry {
+    white-space: nowrap;
+  }
+
+  .charts-key-value {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* As the page colours the series, from charts.js's hues. */
+  .charts-swatch {
+    display: inline-block;
+    inline-size: 0.7em;
+    block-size: 0.7em;
+    margin-inline-end: 0.3em;
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--charts-series-0-color, var(--tuna-blue-9));
+  }
+
+  .charts-swatch[data-series="1"] { background-color: var(--charts-series-1-color, var(--tuna-pink-9)); }
+  .charts-swatch[data-series="2"] { background-color: var(--charts-series-2-color, var(--tuna-green-9)); }
+  .charts-swatch[data-series="3"] { background-color: var(--charts-series-3-color, var(--tuna-violet-9)); }
+  .charts-swatch[data-series="4"] { background-color: var(--charts-series-4-color, var(--tuna-cyan-9)); }
+  .charts-swatch[data-series="5"] { background-color: var(--charts-series-5-color, var(--tuna-teal-9)); }
+  .charts-swatch[data-series="6"] { background-color: var(--charts-series-6-color, var(--tuna-indigo-9)); }
+  .charts-swatch[data-series="7"] { background-color: var(--charts-series-7-color, var(--tuna-purple-9)); }
+
   .charts-empty:not([hidden]) {
     position: absolute;
     inset: 0;
@@ -47,6 +79,11 @@
   @media (forced-colors: active) {
     .charts-atom {
       outline: none;
+    }
+
+    .charts-swatch {
+      forced-color-adjust: none;
+      background-color: CanvasText;
     }
   }
 }

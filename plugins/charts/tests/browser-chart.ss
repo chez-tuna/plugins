@@ -141,10 +141,42 @@
     (lambda (n)
       (check (instance-js n "(() => {
                const o = chart.getOption();
-               const colours = [...o.color, o.textStyle.color, o.title[0].textStyle.color, o.tooltip[0].backgroundColor,
+               const colours = [...o.color, o.textStyle.color, o.tooltip[0].backgroundColor,
                                 o.tooltip[0].borderColor, o.yAxis[0].splitLine.lineStyle.color, o.xAxis[0].axisLine.lineStyle.color];
                return colours.every((c) => typeof c === 'string' && echarts.color.parse(c)); })()")))
     '(0 1 2)))
+
+(define (texts n)
+  (instance-js n "chart.getZr().storage.getDisplayList(true)
+                    .filter((e) => (e.type === 'tspan' || e.type === 'text') && !e.ignore && !e.invisible && e.style.text)
+                    .map((e) => { const r = e.getBoundingRect().clone(); if (e.transform) r.applyTransform(e.transform);
+                                  return [e.style.text, r.height]; })"))
+
+(test "a chart draws no legend and no title in its canvas, and two value labels, the least and the most, each one line"
+  (for-each
+    (lambda (n)
+      (let ([drawn (remp (lambda (t) (equal? "crit" (vector-ref t 0))) (vector->list (texts n)))] [size (instance-js n "chart.getOption().textStyle.fontSize")])
+        (check (not (exists (lambda (t) (member (vector-ref t 0) '("Load" "Heat" "a" "b" "heat"))) drawn)))
+        (check-equal? 2 (length drawn))
+        (check (for-all (lambda (t) (<= (vector-ref t 1) (* 2 size))) drawn))
+        (check-equal? 0 (instance-js n "(chart.getOption().legend ?? []).length"))))
+    '(0 1 2)))
+
+(define (hue-distance-js colours)
+  (format "(() => {
+     const hue = (c) => { const m = c.match(/[\\d.]+/g).map(Number); const [r, g, b] = m.map((v) => v / 255);
+       const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+       if (d === 0) return null;
+       const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+       return (h * 60 + 360) % 360; };
+     const o = chart.getOption(); const limit = hue(o.series[0].markLine.lineStyle.color);
+     return Math.min(...~a.map((c) => { const h = hue(c); const d = Math.abs(h - limit); return Math.min(d, 360 - d); })); })()"
+          colours))
+
+(test "a limit is a solid line in the limit colour with its label above it, and its hue is far from every series' colour"
+  (check-equal? "solid" (instance-js 0 "chart.getOption().series[0].markLine.lineStyle.type"))
+  (check (exists (lambda (t) (equal? "crit" (vector-ref t 0))) (vector->list (instance-js 0 "chart.getZr().storage.getDisplayList(true).filter((e) => e.type === 'tspan' || e.type === 'text').map((e) => [e.style.text])"))))
+  (check (>= (instance-js 0 (hue-distance-js "o.color")) 30)))
 
 (define pressed '())
 
@@ -314,7 +346,7 @@
     (test-browser:wait-for-applied page)
     (test-runner:wait-until (lambda () (instance-js 0 "true")))
     (check-equal? "No data" (js "(() => { const e = document.querySelector('charts-chart .charts-empty'); return e.hidden ? null : e.textContent; })()"))
-    (check-equal? '#("nothing yet") (instance-js 0 "chart.getOption().legend[0].data"))))
+    (check-equal? '#("nothing yet") (instance-js 0 "chart.getOption().series.map((s) => s.name)"))))
 
 (test "under forced colours each series of a chart has its own dash"
   (charts:show-metric charts-test:load '("a"))
