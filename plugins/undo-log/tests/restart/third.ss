@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (undo) (buffers) (commands) (files) (undo-log-test session))
+(import (tuna) (test) (test-user) (undo) (buffers) (commands) (ending) (files) (undo-log-test session))
 
 (undo-log-test/session:wait-for-restart!)
 
@@ -8,4 +8,4 @@
   (check-equal? '("unsaved alpha\nbeta\ngamma\ndelta\n" #t) (list (undo-log-test/session:text) (buffers:modified? (undo-log-test/session:b)))))
 
 (test-user:settle)
-(commands:run files:save-buffers-kill-tuna)
+(commands:run ending:exit-tuna)

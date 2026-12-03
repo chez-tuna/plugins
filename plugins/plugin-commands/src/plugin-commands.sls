@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (commands) (ask) (files) (buffers) (document) (modes) (layout) (options) (tables) (hooks))
+(import (plugins) (commands) (ask) (ending) (buffers) (document) (modes) (layout) (options) (tables) (hooks))
 
 (tables:define-table keymap "Keys in the list of plugins.")
 
@@ -49,7 +49,7 @@
           (plugins:check! plan)
           (plugins:write-plan! plan)
           (when (ask:y-or-n? (format "Wrote ~{~a~^, ~}~{; ~a~}. Restart Tuna to run it? " changes left))
-            (files:restart-tuna))))))
+            (ending:restart-tuna))))))
 
 (commands:define-command (install [name (%read-available)])
   "Writes (use-plugin NAME) into init.ss and loads NAME at once, from the first source that holds it."
@@ -77,7 +77,7 @@
   "Comments out NAME's line in init.ss; NAME stops loading when Tuna restarts, unless a plugin still imports it, and its files stay until plugin-commands:remove-unused."
   (plugins:remove! name)
   (when (ask:y-or-n? (format "Commented out ~a's line. Restart Tuna to stop it? " name))
-    (files:restart-tuna)))
+    (ending:restart-tuna)))
 
 (commands:define-command (remove-unused)
   "Deletes the fetched plugins and libraries no line of this configuration reaches and no running Tuna uses, and the compiled code of configurations whose file is gone."

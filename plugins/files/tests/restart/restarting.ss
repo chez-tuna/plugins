@@ -1,4 +1,4 @@
-(import (tuna) (commands) (buffers) (files) (files-test session))
+(import (tuna) (commands) (ending) (buffers) (files) (files-test session))
 
 (define marker (files-test/session:home-path "restarted"))
 
@@ -9,4 +9,4 @@
     (begin
       (call-with-output-file marker (lambda (p) (void)))
       (buffers:replace! (files:visit (files-test/session:home-path "e.txt")) 1 1 "edit")
-      (commands:run files:restart-tuna)))
+      (commands:run ending:restart-tuna)))

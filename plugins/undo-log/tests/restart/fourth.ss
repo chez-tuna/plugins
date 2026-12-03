@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (buffers) (commands) (files) (undo-log-test session))
+(import (tuna) (test) (test-user) (buffers) (commands) (ending) (files) (undo-log-test session))
 
 (undo-log-test/session:wait-for-restart!)
 
@@ -8,4 +8,4 @@
 (do ([i 0 (+ i 1)]) ((= i 200))
   (buffers:replace! (undo-log-test/session:b) 1 1 "x")
   (test-user:settle))
-(commands:run files:save-buffers-kill-tuna)
+(commands:run ending:exit-tuna)

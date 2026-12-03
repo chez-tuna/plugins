@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (hooks) (options) (plugins) (commands) (ask) (prefix (processes running) running:)
+(import (buffers) (hooks) (options) (plugins) (commands) (ask) (ending) (prefix (processes running) running:)
         (only (plugins files) make-folders! runtime-folder string-prefix?)
         (rename (only (chezscheme) command-line) (command-line chez:command-line)))
 
@@ -11,6 +11,9 @@
 
 (options:define-option hold? #t boolean?
   "Whether a program started with the held option runs under a holder of its own, so that it outlives Tuna.")
+
+(options:define-option confirm-kill? #t boolean?
+  "When true, ending:exit-tuna and ending:restart-tuna ask before they end Tuna while a process whose processes:query-on-exit? is true runs, as Emacs's confirm-kill-processes.")
 
 (define-enumeration signal (hup int quit kill term cont stop tstp usr1 usr2) %signals)
 
@@ -578,6 +581,11 @@
   (running:process-query-on-exit?-set! process query?)
   (void))
 
+(define (%active-processes-question verb)
+  (and (confirm-kill?)
+       (exists (lambda (p) (and (query-on-exit? p) (not (status p)))) (all))
+       (format "Active processes exist; kill them and ~a anyway? " verb)))
+
 (define (process? v) (running:process? v))
 
 (define (%held-paths)
@@ -789,6 +797,10 @@
   (call-as-owner %self (lambda () (spawn-task (lambda (restore) (thunk))))))
 
 (hooks:add! buffers:killed %stop-buffer-processes)
+;; After files' question at -20, since a process may end while the user
+;; answers it, and below the default 0, since Emacs runs
+;; kill-emacs-query-functions after both.
+(hooks:add! ending:questions %active-processes-question -10)
 (advice-add! plugins:configuration-loaded %report-unclaimed)
 
 ;; Threads forked by the library act for no owner, so what they post goes

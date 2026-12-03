@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (ask) (commands) (document) (buffers) (files)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (ask) (commands) (ending) (document) (buffers) (files)
         (undo) (undo-log) (undo-log-test edits) (undo-log-test logs))
 
 (test "undo-log:keep-log? chooses the files whose buffers keep a log, and by default refuses those under /tmp/ and /dev/shm/"
@@ -29,13 +29,13 @@
 
 (buffers:with-buffer n (options:set-local! undo:limit 0))
 
-(test "files:save-buffers-kill-tuna asks only when a modified buffer keeps no log of its edits"
+(test "ending:exit-tuna asks only when a modified buffer keeps no log of its edits"
   (check (and (buffers:modified? r) (kept? r)))
   (buffers:replace! n 1 1 "x")
   (check (not (kept? n)))
   (let ([asked '()])
     (options:with ([ask:yes-or-no-reader (lambda (question) (set! asked (cons question asked)) #f)])
-      (commands:run files:save-buffers-kill-tuna))
+      (commands:run ending:exit-tuna))
     (check-equal? '("Modified buffers exist; exit anyway? ") asked)))
 
 (test "a command that kills a modified file buffer asks only about one that keeps no log"

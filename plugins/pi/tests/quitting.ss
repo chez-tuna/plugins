@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (ask) (commands) (processes) (files) (pi) (test-pi) (pi-test))
+(import (tuna) (test) (test-runner) (options) (ask) (commands) (processes) (ending) (pi) (test-pi) (pi-test))
 
 (define asked '())
 
@@ -8,10 +8,10 @@
 
 (define (questions-at-exit)
   (set! asked '())
-  (commands:run files:save-buffers-kill-tuna)
+  (commands:run ending:exit-tuna)
   (reverse asked))
 
-(options:set! files:confirm-exit? #t)
+(options:set! ending:confirm-exit? #t)
 (options:set! ask:yes-or-no-reader refusing)
 (options:set! ask:y-or-n-reader refusing)
 

@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (jobs) (commands) (keys) (ask) (processes) (files disk) (files paths) (hooks) (options) (tables)
+(import (buffers) (document) (jobs) (commands) (keys) (ask) (ending) (files disk) (files paths) (hooks) (options) (tables)
         (saved))
 
 (define %self (current-owner))
@@ -9,12 +9,6 @@
 
 (options:define-option trim-trailing-whitespace? #f boolean?
   "When true, saving a file buffer deletes the spaces and tabs ending each line and the empty lines ending the text, as edits, before files:require-final-newline adds a line break.")
-
-(options:define-option confirm-exit? #f boolean?
-  "When true, files:save-buffers-kill-tuna and files:restart-tuna ask before they end Tuna, unless they have asked about modified buffers or running processes.")
-
-(options:define-option confirm-kill-processes? #t boolean?
-  "When true, files:save-buffers-kill-tuna and files:restart-tuna ask before they end Tuna while a process whose processes:query-on-exit? is true runs.")
 
 (hooks:define-hook after-visit
   "Called with a buffer after it has visited a file, before files:visit returns.")
@@ -1258,29 +1252,9 @@
 (define (%unsaved-kept? buffer)
   (exists (lambda (entry) (entry buffer)) (hooks:entries unsaved-kept)))
 
-(define (%active-processes?)
-  (and (confirm-kill-processes?)
-       (exists (lambda (p) (and (processes:query-on-exit? p) (not (processes:status p)))) (processes:all))))
-
-(define (%may-end? verb)
-  (let ([modified? (not (for-all (lambda (b) (or (not (buffers:modified? b)) (%unsaved-kept? b)))
-                                 (visited-buffers)))])
-    (and (or (not modified?) (ask:yes-or-no? (format "Modified buffers exist; ~a anyway? " verb)))
-         (let ([active? (%active-processes?)])
-           (and (or (not active?) (ask:yes-or-no? (format "Active processes exist; kill them and ~a anyway? " verb)))
-                (or modified? active? (not (confirm-exit?)) (ask:y-or-n? (format "Really ~a Tuna? " verb))))))))
-
-(commands:define-command (save-buffers-kill-tuna)
-  "Exits Tuna, asking first when a modified file buffer's edits would be lost or a process would be ended, else when files:confirm-exit? is true."
-  (check-main-thread 'files:save-buffers-kill-tuna)
-  (when (%may-end? "exit")
-    (exit)))
-
-(commands:define-command (restart-tuna)
-  "Ends Tuna and starts it again with the same arguments, asking first as files:save-buffers-kill-tuna does."
-  (check-main-thread 'files:restart-tuna)
-  (when (%may-end? "restart")
-    (restart)))
+(define (%modified-buffers-question verb)
+  (and (exists (lambda (b) (and (buffers:modified? b) (not (%unsaved-kept? b)))) (visited-buffers))
+       (format "Modified buffers exist; ~a anyway? " verb)))
 
 (define (confirmation-needed-condition? v)
   (%confirmation-needed? v))
@@ -1429,6 +1403,9 @@
 (hooks:add! after-visit %record-recent!)
 (hooks:add! after-save %record-recent!)
 (hooks:add! buffers:kill-queries %confirm-kill)
+;; Below processes' -10 and the default 0, so the buffers are asked about
+;; first, as in Emacs.
+(hooks:add! ending:questions %modified-buffers-question -20)
 (options:set! buffers:revert-function revert-from-file)
 (hooks:add! directory-finders file-directory -10)
 (tables:set! commands:command-modes revert-from-file '())
@@ -1436,7 +1413,6 @@
 (keys:bind! keys:global "C-x C-s" save-buffer)
 (keys:bind! keys:global "C-x s" save-some-buffers)
 (keys:bind! keys:global "M-~" not-modified)
-(keys:bind! keys:global "C-x C-c" save-buffers-kill-tuna)
 (keys:bind! keys:global "C-x x g" buffers:revert-buffer)
 (on-exit save-visits!)
 (spawn-task (lambda (restore) (open-pending! %reopen)))

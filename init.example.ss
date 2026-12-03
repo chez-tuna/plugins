@@ -8,6 +8,7 @@
 (use-plugin buffers)
 (use-plugin web)
 (use-plugin keys)
+(use-plugin ending)
 (use-plugin faces)
 (use-plugin views)
 (use-plugin modes)

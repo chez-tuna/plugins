@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (buffers) (commands) (files) (undo-log-test session))
+(import (tuna) (test) (test-user) (buffers) (commands) (ending) (files) (undo-log-test session))
 
 (undo-log-test/session:wait-for-restart!)
 
@@ -9,4 +9,4 @@
   (test-user:press! "C-?")
   (check-equal? '("xalpha\nxbeta\nxgamma\n" (2 9 15)) (list (undo-log-test/session:text) (undo-log-test/session:points))))
 
-(commands:run files:save-buffers-kill-tuna)
+(commands:run ending:exit-tuna)

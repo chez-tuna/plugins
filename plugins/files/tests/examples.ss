@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (keys) (tables) (timers) (document) (buffers)
-        (files) (files-test))
+        (files) (ending) (files-test))
 
 (options:set! files:require-final-newline #t)
 
@@ -39,8 +39,8 @@
   (buffers:replace! notes 1 1 "* ")
   (buffers:with-buffer notes (commands:run files:save-buffer))
   (check-equal? "* Today: Buy milk.\nCall Bob.\n" (files-test:read-text "~/notes.txt"))
-  (check-equal? '(files:save-buffer files:not-modified files:save-buffers-kill-tuna)
-    (map (lambda (k) (commands:command-name (tables:ref keys:global k))) '("C-x C-s" "M-~" "C-x C-c"))))
+  (check-equal? '(files:save-buffer files:not-modified)
+    (map (lambda (k) (commands:command-name (tables:ref keys:global k))) '("C-x C-s" "M-~"))))
 
 (import (files-test autosave))
 
@@ -69,23 +69,26 @@
 
 (define (note-question reply) (lambda (question) (set! asked (cons question asked)) reply))
 
-(test "C-x C-c asks before it exits with a modified file buffer whose edits no entry of files:unsaved-kept keeps"
+(test "C-x C-c asks before it exits with a modified file buffer whose edits no entry of files:unsaved-kept keeps, and M-x ending:restart-tuna before it restarts"
   (buffers:replace! notes 1 1 "! ")
   (options:set! ask:yes-or-no-reader (note-question #f))
-  (commands:run files:save-buffers-kill-tuna)
-  (check-equal? '("Modified buffers exist; exit anyway? ") asked))
+  (commands:run ending:exit-tuna)
+  (commands:run ending:restart-tuna)
+  (check-equal? '("Modified buffers exist; restart anyway? " "Modified buffers exist; exit anyway? ") asked))
 
 (define (keep-notes buffer) (eq? buffer notes))
 
-(test "with no edits to lose, it asks whether to exit only when files:confirm-exit? is on, which is off by default"
-  (hooks:add! files:unsaved-kept keep-notes)
-  (check-equal? #f (files:confirm-exit?))
-  (set! asked '())
-  (options:set! files:confirm-exit? #t)
-  (options:set! ask:y-or-n-reader (note-question #f))
-  (commands:run files:save-buffers-kill-tuna)
-  (check-equal? '("Really exit Tuna? ") asked)
-  (hooks:remove! files:unsaved-kept keep-notes))
+(test "with no edits to lose, as with a modified buffer that visits no file, it asks only ending:confirm-exit?'s question"
+  (let ([unvisited (buffers:make (buffers:free-name "unvisited") "")])
+    (hooks:add! files:unsaved-kept keep-notes)
+    (buffers:replace! unvisited 1 1 "text")
+    (set! asked '())
+    (options:set! ending:confirm-exit? #t)
+    (options:set! ask:y-or-n-reader (note-question #f))
+    (commands:run ending:exit-tuna)
+    (check-equal? '("Really exit Tuna? ") asked)
+    (hooks:remove! files:unsaved-kept keep-notes)
+    (buffers:set-modified! unvisited #f)))
 
 (define (in-task thunk) (test-runner:join (spawn-task (lambda (restore) (thunk)))))
 

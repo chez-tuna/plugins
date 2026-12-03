@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (ask) (commands) (files) (processes) (jsonrpc) (acp) (acp-test) (acp-test fake))
+(import (tuna) (test) (test-runner) (options) (ask) (commands) (ending) (processes) (jsonrpc) (acp) (acp-test) (acp-test fake))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
@@ -22,10 +22,10 @@
 
 (define (questions-at-exit)
   (set! asked '())
-  (commands:run files:save-buffers-kill-tuna)
+  (commands:run ending:exit-tuna)
   (reverse asked))
 
-(options:set! files:confirm-exit? #t)
+(options:set! ending:confirm-exit? #t)
 (options:set! ask:yes-or-no-reader refusing)
 (options:set! ask:y-or-n-reader refusing)
 
