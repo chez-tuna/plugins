@@ -59,13 +59,23 @@ function seriesData(series) {
 
 // A custom property's computed value is the text it was given, not a
 // colour, so a probe element resolves each token as the page draws it.
+// The tokens compute to oklch(), which ECharts' colour parser does not
+// read, so a highlight it lifts from such a colour paints nothing; a
+// pixel filled with the colour gives it in sRGB, as rgb() or rgba().
 function tokenReader(host) {
   const probe = document.createElement("span");
   probe.hidden = true;
   host.append(probe);
+  const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  pixel.canvas.width = 1;
+  pixel.canvas.height = 1;
   return (name, fallback) => {
     probe.style.color = fallback === undefined ? `var(${name})` : `var(${name}, var(${fallback}))`;
-    return getComputedStyle(probe).color;
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = getComputedStyle(probe).color;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
   };
 }
 

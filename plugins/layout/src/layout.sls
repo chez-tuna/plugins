@@ -2151,6 +2151,12 @@
 ;; Weak, so a dropped view takes its record with it.
 (define %displays (make-weak-eq-hashtable))
 
+;; A record of a buffer since killed can no longer undo its display, as
+;; no view shows that buffer again, and it would keep the buffer alive.
+(define (%forget-displays-of b)
+  (let-values ([(vs ds) (hashtable-entries %displays)])
+    (vector-for-each (lambda (v d) (when (eq? (%display-buffer d) b) (eq-hashtable-delete! %displays v))) vs ds)))
+
 (define (%views-and-buffers)
   (map (lambda (a) (let ([v (view-of a)]) (cons v (views:buffer v))))
        (append (index-atoms) (index-atom-list (popups-index)))))
@@ -2945,6 +2951,7 @@
 (hooks:add! commands:before-command %history-before)
 (hooks:add! commands:after-command %history-after)
 (hooks:add! buffers:kill-queries %keep-layout)
+(hooks:add! buffers:killed %forget-displays-of)
 (tables:set! web:input-handlers "key" %handle-key)
 (tables:set! web:stylesheets 'layout "layout/layout.css")
 (tables:set! web:scripts 'layout "layout/layout.js")

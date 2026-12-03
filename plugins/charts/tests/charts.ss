@@ -216,6 +216,23 @@
       (check-equal? '#() (field (vector-ref (field chart "series") 0) "points")))
     (buffers:kill! b)))
 
+(define a-or-c
+  (charts:chart
+    (series (lambda () (list (charts:series "" charts-test:load (lambda (labels) (and (member labels '(("a") ("c"))) #t))))))))
+
+(test "a series whose labels are a predicate draws each label set it accepts, found again at each draw"
+  (let ([b (show-charts! "chosen" a-or-c '(""))])
+    (check (wanted?))
+    (charts-test:wait-for-readings 1)
+    (test-user:settle)
+    (check-equal? '("a") (series-names (chart-of (view))))
+    (charts-test:set-loads! '(("a" . 0.25) ("b" . 0.5) ("c" . 0.75)))
+    (charts-test:wait-for-readings 1)
+    (test-user:settle)
+    (check-equal? '("a" "c") (series-names (chart-of (view))))
+    (charts-test:set-loads! '(("a" . 0.25) ("b" . 0.5)))
+    (buffers:kill! b)))
+
 (define (breaks-of chart name)
   (vector-length (field (find (lambda (s) (equal? name (field s "name"))) (vector->list (field chart "series"))) "breaks")))
 
@@ -311,6 +328,7 @@
     (check-raises assertion-violation? (charts:set-chart! b (document:token (buffers:document b) 0) loads))
     (check-raises assertion-violation? (charts:set-chart! b 'node loads))
     (check-raises assertion-violation? (charts:series "x" 'load '()))
+    (check-raises assertion-violation? (charts:series "x" charts-test:load 'labels))
     (check-raises assertion-violation? (charts:chart (range 1 0) (series list)))
     (check (charts:chart? loads))
     (check (charts:series? (charts:series "a" charts-test:load '("a"))))

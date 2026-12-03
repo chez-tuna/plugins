@@ -10,6 +10,13 @@
     (series (lambda () (list (charts:series "" charts-test:load #f))))
     (limits (lambda () '(("crit" . 0.9))))))
 
+(define load-areas
+  (charts:chart
+    (title "Load")
+    (kind stacked-area)
+    (range 0 1)
+    (series (lambda () (list (charts:series "" charts-test:load #f))))))
+
 (define heats
   (charts:chart
     (title "Heat")
@@ -86,7 +93,7 @@
 (define (atom n) (document:token (buffers:document b) (list-ref (atom-positions) n)))
 
 (charts:set-chart! b (atom 0) loads)
-(charts:set-chart! b (atom 1) loads)
+(charts:set-chart! b (atom 1) load-areas)
 (charts:set-chart! b (atom 2) heats)
 
 (layout:switch-to-buffer b)
@@ -117,7 +124,27 @@
     (check-equal? "crosshair" (js "getComputedStyle(document.querySelector('charts-chart canvas')).cursor"))
     (check-equal? "none" (js "getComputedStyle(document.querySelector('charts-chart')).backgroundImage"))
     (check-equal? sent (inputs-sent))
+    (for-each
+      (lambda (n)
+        (check (instance-js n "(() => {
+                 const shapes = chart.getZr().storage.getDisplayList(true);
+                 const lines = shapes.filter((e) => e.type === 'ec-polyline');
+                 const areas = shapes.filter((e) => e.type === 'ec-polygon');
+                 return lines.length > 0 && lines.every((e) => e.style.stroke)
+                        && areas.every((e) => e.style.fill); })()")))
+      '(0 1))
+    (check (instance-js 1 "chart.getZr().storage.getDisplayList(true).some((e) => e.type === 'ec-polygon')"))
     (hover! (make-point 5 5))))
+
+(test "every colour ECharts is given is one its parser reads"
+  (for-each
+    (lambda (n)
+      (check (instance-js n "(() => {
+               const o = chart.getOption();
+               const colours = [...o.color, o.textStyle.color, o.title[0].textStyle.color, o.tooltip[0].backgroundColor,
+                                o.tooltip[0].borderColor, o.yAxis[0].splitLine.lineStyle.color, o.xAxis[0].axisLine.lineStyle.color];
+               return colours.every((c) => typeof c === 'string' && echarts.color.parse(c)); })()")))
+    '(0 1 2)))
 
 (define pressed '())
 
@@ -203,7 +230,10 @@
 (define (token-colour name)
   (js (format "(() => { const p = document.createElement('span'); p.style.color = 'var(~a)';
                        document.querySelector('charts-chart').append(p);
-                       const c = getComputedStyle(p).color; p.remove(); return c; })()" name)))
+                       const c = document.createElement('canvas').getContext('2d');
+                       c.fillStyle = getComputedStyle(p).color; p.remove(); c.fillRect(0, 0, 1, 1);
+                       const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+                       return `rgb(${r}, ${g}, ${b})`; })()" name)))
 
 (define (set-scheme! scheme)
   (test-browser:call

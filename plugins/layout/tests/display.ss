@@ -296,3 +296,14 @@
     (check (eq? (layout:display-buffer f) a))
     (check (eq? a (layout:zoomed-view)))
     (check-equal? (list (cons (views:id a) (name-of a))) (shown))))
+
+(test "a buffer display-buffer showed and that is killed before any quit is collected"
+  (let* ([first (car (start! "scratch"))] [shown (weak-cons (fresh-name "displayed") '())])
+    (layout:select! (layout:display-buffer (car shown)))
+    (test-user:settle)
+    (buffers:kill! (car shown))
+    (test-user:settle)
+    (test-runner:wait-until
+      (lambda ()
+        (test-runner:collect-garbage)
+        (bwp-object? (car shown))))))

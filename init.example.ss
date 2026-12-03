@@ -90,6 +90,7 @@
 (use-plugin server)
 (use-plugin proced)
 (use-plugin charts)
+(use-plugin monitor)
 
 ;;; Programming
 (use-plugin prog)
