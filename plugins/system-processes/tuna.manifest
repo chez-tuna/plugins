@@ -1,6 +1,6 @@
-(library chez-sysfs
-  (git "https://github.com/jaybonthius/chez-sysfs.git")
-  (commit "ae60a9ea46301761ac075838a226298ea9365ed7")
+(library chez-procfs
+  (git "https://github.com/jaybonthius/chez-procfs.git")
+  (commit "a5eef0d2956a6ca53b22a46a65cdb3d50046a3d8")
   (library-directories ("src" . "build/obj/src"))
   (build))
 (library chez-host
@@ -8,6 +8,11 @@
   (commit "0126bc6b95435799853787f7e97974c3ab2439b0")
   (library-directories ("src" . "build/obj/src"))
   (build))
+(library chez-process
+  (git "https://github.com/jaybonthius/chez-process.git")
+  (commit "86ce39b411a45d86f84780badf245cf673603f0b")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-timeseries
   (git "https://github.com/jaybonthius/chez-timeseries.git")
   (commit "1425d64f58c0662560958f281c1434b4bbe06132")

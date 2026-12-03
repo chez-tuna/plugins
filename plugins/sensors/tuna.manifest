@@ -1,11 +1,6 @@
-(library chez-procfs
-  (git "https://github.com/jaybonthius/chez-procfs.git")
-  (commit "bcc90fd996bc7c22e3c71d860e8a1b571e3cd998")
-  (library-directories ("src" . "build/obj/src"))
-  (build))
 (library chez-sysfs
   (git "https://github.com/jaybonthius/chez-sysfs.git")
-  (commit "ae60a9ea46301761ac075838a226298ea9365ed7")
+  (commit "0670335a91da1557ddd9911e9b62fca63eb256c5")
   (library-directories ("src" . "build/obj/src"))
   (build))
 (library chez-host

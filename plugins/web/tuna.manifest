@@ -17,6 +17,6 @@
   (build))
 (library chez-datastar
   (git "https://github.com/jaybonthius/chez-datastar.git")
-  (commit "af3efa3d6ce71f6a4bc21b348c8bf88e8f2982fa")
+  (commit "35361087e58e01cb959724cd22309eb765ad6e08")
   (library-directories ("src" . "build/obj/src"))
   (build))
