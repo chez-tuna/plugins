@@ -43,6 +43,21 @@
       (check-equal? time (car (metrics:latest machine:network-receive '("enp2s0"))))
       (check (not (eqv? time (car (metrics:latest machine:network-receive '("lo")))))))))
 
+(test "the disks are recorded but for loop devices, which machine:disk-filter leaves out by default"
+  (pair-of machine:disks (machine-test:fixture "proc-1") (machine-test:fixture "proc-2"))
+  (let ([disks (map car (metrics:label-sets machine:disk-read))])
+    (check (pair? disks))
+    (check (not (exists (lambda (name) (prefix? "loop" name)) disks)))
+    (check-equal? #f ((machine:disk-filter) "loop3"))
+    (check-equal? #t ((machine:disk-filter) "nvme0n1"))))
+
+(test "swap in use is the swap total less the free swap, at the same time"
+  (pair-of machine:memory (machine-test:fixture "proc-1") (machine-test:fixture "proc-1"))
+  (let ([used (metrics:latest machine:swap-used '())])
+    (check used)
+    (check-equal? (cdr used) (- (metrics-test/latest:latest-value machine:swap-total '())
+                                (metrics-test/latest:latest-value machine:swap-free '())))))
+
 (test "a kernel without pressure files records no pressure, and the source does not fail"
   (let ([old (sampler-test:variant! "proc-without-pressure" (machine-test:fixture "proc-1") "stat" (lambda (text) text))])
     (for-each (lambda (f) (delete-file (string-append old "/pressure/" f))) '("cpu" "memory" "io"))

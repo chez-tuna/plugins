@@ -11,8 +11,13 @@
 
 (options:define-option sys-root "/sys" string? "Where the kernel's device files are." %restart-sys-sources)
 
-(options:define-option disk-filter (lambda (name) #t) procedure?
-  "Takes a disk's name, such as \"nvme0n1\", and returns true to record it.")
+(define (%loop-device? name)
+  (and (>= (string-length name) 4) (string=? "loop" (substring name 0 4))))
+
+;; A loop device is a file mounted as a disk, such as each snap package,
+;; and a busy machine has dozens, each a series.
+(options:define-option disk-filter (lambda (name) (not (%loop-device? name))) procedure?
+  "Takes a disk's name, such as \"nvme0n1\", and returns true to record it. Loop devices are left out by default.")
 
 (options:define-option network-filter (lambda (name) #t) procedure?
   "Takes an interface's name, such as \"enp2s0\", and returns true to record it. Docker's veth and br- interfaces are most of the interfaces on a busy machine, and each is a series.")
@@ -42,7 +47,9 @@
   (%record! memory-buffers '() (memory-reading-buffers data) time)
   (%record! memory-used '() (memory-reading-used data) time)
   (%record! swap-total '() (memory-reading-swap-total data) time)
-  (%record! swap-free '() (memory-reading-swap-free data) time))
+  (%record! swap-free '() (memory-reading-swap-free data) time)
+  (let ([total (memory-reading-swap-total data)] [free (memory-reading-swap-free data)])
+    (%record! swap-used '() (and total free (- total free)) time)))
 
 (define (%record-load time data)
   (%record! load-average-1 '() (load-reading-one data) time)
@@ -164,6 +171,7 @@
 (metrics:define-metric memory-used (unit bytes) (source memory) (documentation "Total memory less available memory."))
 (metrics:define-metric swap-total (unit bytes) (source memory) (documentation "Swap space."))
 (metrics:define-metric swap-free (unit bytes) (source memory) (documentation "Swap space not in use."))
+(metrics:define-metric swap-used (unit bytes) (source memory) (documentation "Swap space in use: the total less the free."))
 (metrics:define-metric load-average-1 (unit count) (source load)
   (documentation "Tasks running or waiting to run, averaged over a minute."))
 (metrics:define-metric load-average-5 (unit count) (source load)
