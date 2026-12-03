@@ -1121,11 +1121,16 @@
   (define (current-settings) (list (port) (listen-also) (proxy-secret-file)))
 
   ;; An address that cannot be listened on, such as a proxy network not up
-  ;; yet, leaves Tuna on 127.0.0.1 rather than nowhere; it is reported
-  ;; only then, since a port in use fails both.
+  ;; yet, leaves Tuna on 127.0.0.1 rather than nowhere, and is reported.
+  ;; A failure on 127.0.0.1, as a port another Tuna holds, is raised, so
+  ;; listen-free tries the next port: that Tuna may free the port a moment
+  ;; later, and then 127.0.0.1 alone would be taken and the other address
+  ;; dropped.
   (define (listen-at p also)
+    (define (failed-on-also? e)
+      (and (irritants-condition? e) (pair? (condition-irritants e)) (equal? also (car (condition-irritants e)))))
     (if also
-        (guard (e [(not (cancelled? e))
+        (guard (e [(and (not (cancelled? e)) (failed-on-also? e))
                    (let ([s (listen p '("127.0.0.1"))])
                      (report e)
                      s)])

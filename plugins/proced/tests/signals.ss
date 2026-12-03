@@ -166,6 +166,7 @@
   (let* ([p (proced-test:start-sleep!)] [pid (processes:pid p)])
     (options:set! proced:filter (lambda (row) (= pid (system-processes:row-pid row))))
     (options:set! system-processes:proc-root (reused-tree pid))
+    (test-user:press! "g")
     (test-runner:wait-until (lambda () (equal? (list pid) (proced-test:pids))))
     (check-equal? 4281/100 (system-processes:row-boot-start (system-processes:row pid)))
     (goto-line! 1)

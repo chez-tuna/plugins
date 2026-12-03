@@ -179,7 +179,7 @@
   (test-user:press! "b")
   (test-runner:wait-until (lambda () (pair? held)))
   (check-equal? '("Still blaming, commit data not available yet")
-                (map condition-message (test-runner:reports-during (lambda () (test-user:press! "b") (test-user:settle) (test-user:settle)))))
+                (map condition-message (test-runner:reports-during (lambda () (test-user:press! "b")) 1)))
   (release!)
   (git-status-test:settle!)
   (quit!))

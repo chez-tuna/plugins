@@ -210,7 +210,9 @@
     (test-user:press! "$ k")
     (check-equal? -1 (ended command))
     (test-runner:wait-until (lambda () (not (minibuffer:current-prompt))))
-    (check-equal? '() (request-folders)))
+    ;; The stopped helper's folder goes as the helper ends, after the
+    ;; question has closed.
+    (test-runner:wait-until (lambda () (null? (request-folders)))))
   (use-test-readers!))
 
 (test "a commit that asks for a passphrase and its message gets both: the question, then the message buffer"

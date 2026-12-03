@@ -191,18 +191,22 @@
     (jobs:stop! j)
     j))
 
-(test "a job stopped as it starts, as a quit's guard stops it, ends before its body runs: the rename raises and nothing moves"
+;; A stop lands wherever the job's thread has got to: before the rename,
+;; after it, or after the job has ended, when it changes nothing.
+(test "a job stopped as it starts, as a quit's guard stops it, leaves the file and its buffer together: either the rename raises and nothing moves, or the file moves and its buffer follows"
   (files-test:write-text! "~/a.txt" "a\n")
   (let ([a (files:visit "~/a.txt")])
     (set! renamed '())
     (hooks:add! files:after-rename note-rename)
     (advice-add! jobs:start stop-at-start)
-    (check-raises (lambda (c) (and (message-condition? c) (equal? "the job was stopped" (condition-message c))))
-      (files:rename-file "~/a.txt" "~/b.txt"))
-    (advice-remove! jobs:start stop-at-start)
-    (hooks:remove! files:after-rename note-rename)
-    (check-equal? (list #t #f (files-test:expand "~/a.txt") '())
-      (list (files-test:exists? "~/a.txt") (files-test:exists? "~/b.txt") (files:path a) renamed))))
+    (let ([raised? (guard (c [(and (message-condition? c) (equal? "the job was stopped" (condition-message c))) #t])
+                     (files:rename-file "~/a.txt" "~/b.txt")
+                     #f)])
+      (advice-remove! jobs:start stop-at-start)
+      (hooks:remove! files:after-rename note-rename)
+      (let ([outcome (list (files-test:exists? "~/a.txt") (files-test:exists? "~/b.txt") (files:path a) renamed)])
+        (check (or (and raised? (equal? outcome (list #t #f (files-test:expand "~/a.txt") '())))
+                   (equal? outcome (list #f #t (files-test:expand "~/b.txt") '("a.txt" "b.txt")))))))))
 
 ;; The jobs a quitting call started that have not ended, so a check waits
 ;; for the file to be where the job leaves it.

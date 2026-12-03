@@ -26,12 +26,14 @@
 (define (drawn-runs b) (map (lambda (r) (treesit-test:runs b (car r) (cdr r))) (views:drawn-ranges v)))
 
 (define first-runs #f)
+(define first-ranges #f)
 (define watched #f)
 
 (advice-add! buffers:set-spans!
   (lambda (set layer start end spans . version)
     (let ([result (apply set layer start end spans version)])
       (when (and watched (not first-runs) (buffers:live? watched) (pair? (views:drawn-ranges v)))
+        (set! first-ranges (views:drawn-ranges v))
         (set! first-runs (drawn-runs watched)))
       result)))
 
@@ -40,10 +42,12 @@
   (set! first-runs #f)
   (treesit-test:sets b))
 
-(define (fresh-in-drawn b)
+;; The ranges drawn when the first answer came, since the page may report
+;; others after it.
+(define (fresh-in-first-ranges b)
   (let ([fresh (treesit-test:buffer "fresh.py" (treesit-test:text-of b) python:mode)])
     (treesit-test:runs-become fresh (fresh-runs b))
-    (let ([runs (map (lambda (r) (treesit-test:runs fresh (car r) (cdr r))) (views:drawn-ranges v))])
+    (let ([runs (map (lambda (r) (treesit-test:runs fresh (car r) (cdr r))) first-ranges)])
       (buffers:kill! fresh)
       runs)))
 
@@ -73,7 +77,7 @@
   (watch! b)
   (buffers:insert! b (treesit-test:line-start b 1300) "\"\"\"")
   (test-runner:wait-until (lambda () first-runs))
-  (check-equal? (fresh-in-drawn b) first-runs)
+  (check-equal? (fresh-in-first-ranges b) first-runs)
   (treesit-test:runs-become b (fresh-runs b))
   (views-test/page:report! desktop v 1290 0 #t)
   (views-test/page:report! desktop v 1310 0 #t)

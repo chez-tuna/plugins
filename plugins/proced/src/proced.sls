@@ -807,30 +807,39 @@
   (and (pair? rows) (not (exists system-processes:row-cpu-usage rows))))
 
 (define (%take-reading! rows)
-  (for-each
-    (lambda (b)
+  (fold-right
+    (lambda (b rewrites)
       (let ([l (%list-of b)] [drawn? (views:drawn? b)])
         (cond
           [(eq? (%list-take l) 'after-current)
            (%list-take-set! l 'next)
            (when (and drawn? (sampler:interval system-processes:source))
-             (sampler:read-now! system-processes:source))]
-          [(not drawn?) (void)]
-          [(and (%cold? rows) (> (vector-length (%list-entries l)) 0)) (void)]
+             (sampler:read-now! system-processes:source))
+           rewrites]
+          [(not drawn?) rewrites]
+          [(and (%cold? rows) (> (vector-length (%list-entries l)) 0)) rewrites]
           [(%list-take l)
            (%list-take-set! l #f)
            (%list-snapshot-set! l rows)
-           (%rewrite! l 'command)]
+           (cons (cons l 'command) rewrites)]
           [(buffers:with-buffer b (auto-update?))
            (%list-snapshot-set! l rows)
-           (%rewrite! l 'auto)])))
+           (cons (cons l 'auto) rewrites)]
+          [else rewrites])))
+    '()
     (%lists-live)))
 
 ;; The hook runs inside the reading's masked delivery, which is kept
-;; short, so the rewrites run in a task of their own.
+;; short, so the rewrites run in a task of their own. Which lists take
+;; the reading is settled here, as it arrives: a command run before that
+;; task would otherwise mark its list for the next reading and be given
+;; this one, read before the command.
 (define (%reading-arrived)
-  (let ([rows (system-processes:rows)])
-    (spawn-task (lambda (restore) (%take-reading! rows)))))
+  (let ([rewrites (%take-reading! (system-processes:rows))])
+    (unless (null? rewrites)
+      (spawn-task
+        (lambda (restore)
+          (for-each (lambda (r) (when (buffers:live? (%list-buffer (car r))) (%rewrite! (car r) (cdr r)))) rewrites))))))
 
 (define (%make-list!)
   (let ([b (buffers:make "*Proced*" "")])

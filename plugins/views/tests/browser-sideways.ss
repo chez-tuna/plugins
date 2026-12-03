@@ -42,13 +42,23 @@
   (let ([link (box (format "#view-~a .md-link" (views:id v)))])
     (/ (rectangle-width link) 10)))
 
-;; A hand's scroll is reported once it comes to rest, with the column.
+(define scroll-report (tables:ref web:input-handlers "scroll"))
+
+;; A hand's scroll is reported once it comes to rest, with the column,
+;; and only then becomes the view's place, which a buffer the view
+;; leaves keeps; so the wait is for that report, not the first that
+;; moves the column.
 (define (wheel! dx)
-  (let ([before (column)] [view (box (format "#view-~a" (views:id v)))])
+  (let ([before (column)] [view (box (format "#view-~a" (views:id v)))] [settled? #f])
+    (tables:set! web:input-handlers "scroll"
+      (lambda (c item)
+        (when (eq? #t (cdr (assoc "settled" item))) (set! settled? #t))
+        (scroll-report c item)))
     (test-browser:call
       (lambda ()
         (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 40)) dx 0)))
-    (test-runner:wait-until (lambda () (not (= before (column)))))
+    (test-runner:wait-until (lambda () (and settled? (not (= before (column))))))
+    (tables:set! web:input-handlers "scroll" scroll-report)
     (test-browser:wait-for-applied page)))
 
 (test "where lines do not wrap, the column at the left edge is 0 before any sideways scroll, though the first line is links"
@@ -93,15 +103,14 @@
     (check (shown? fox))
     (check (not (shown? 1)))
     (layout:switch-to-buffer b)
-    (test-browser:wait-for-applied page)))
+    (test-browser:wait-for-applied page)
+    (check-equal? 0 (column))))
 
 (define scroll-reports '())
 
 (define (scroll-report-count c item)
   (set! scroll-reports (cons item scroll-reports))
   (scroll-report c item))
-
-(define scroll-report (tables:ref web:input-handlers "scroll"))
 
 ;; Each report draws its client again, so a fling that reported each
 ;; step it took would draw at the speed of a round trip.

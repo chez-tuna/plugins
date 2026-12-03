@@ -113,6 +113,19 @@
       (test-runner:wait-until (lambda () (exists (lambda (t) (and t (> t under-way))) taken-times)))
       (check (not (memv under-way taken-times))))))
 
+(test "g run as a reading arrives, after its rows were read, is not given that reading: the list takes the one after"
+  (let ([delivered #f])
+    (define (refresh-at-delivery)
+      (hooks:remove! system-processes:updated refresh-at-delivery)
+      (set! delivered (sampler:last-time system-processes:source))
+      (views:with-view (proced-test:view) (proced:refresh)))
+    (test-runner:wait-until (lambda () (not (sampler:reading? system-processes:source))))
+    (set! taken-times '())
+    (hooks:add! system-processes:updated refresh-at-delivery 1)
+    (sampler:read-now! system-processes:source)
+    (test-runner:wait-until (lambda () (pair? taken-times)))
+    (check (> (car taken-times) delivered))))
+
 (test "a list hidden and shown again keeps its rates through the job's first reading, which has none, and takes the next"
   (test-user:press! "q")
   (test-runner:wait-until (lambda () (null? (sampler:wants system-processes:source))))

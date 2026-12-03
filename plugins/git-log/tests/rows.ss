@@ -74,8 +74,14 @@
   (check-equal? (list (h "develop~1")) (map (lambda (b) (field b 'target)) (field (car (car (reverse (git-log-test:graph-rows)))) 'below))))
 
 (test "a log refresh with the uncommitted row reads the status once and HEAD with it"
-  (let* ([counts (make-eq-hashtable)]
-         [counter (lambda (name) (lambda (next . arguments) (hashtable-update! counts name (lambda (n) (+ n 1)) 0) (apply next arguments)))]
+  ;; Only the refresh's own calls count: the refresh of the repository's
+  ;; buffers that git-mode starts once its commands end may run meanwhile
+  ;; in a task of its own.
+  (let* ([counts (make-eq-hashtable)] [me (current-task)]
+         [counter (lambda (name)
+                    (lambda (next . arguments)
+                      (when (eq? (current-task) me) (hashtable-update! counts name (lambda (n) (+ n 1)) 0))
+                      (apply next arguments)))]
          [status (counter 'status)] [resolve (counter 'resolve)])
     (back-to-status!)
     (git-status-test:press! "l l")

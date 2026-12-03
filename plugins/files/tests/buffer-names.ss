@@ -104,7 +104,11 @@
            [home-path (getenv "HOME")])
       (check-equal? (list (format "f.txt<~a>" home-path)
                           (format "f.txt<~a>" (substring home-path 1 (string-length home-path)))
-                          (format "f.txt<~a/d>" (substring home-path (+ 1 (string-length (path-parent (path-parent home-path)))) (string-length home-path))))
+                          ;; Each name has as many folders as the others, so this
+                          ;; one drops the home's first folder, however deep the
+                          ;; home is.
+                          (format "f.txt<~a/d>" (let ([second-slash (let next ([i 1]) (if (char=? #\/ (string-ref home-path i)) i (next (+ i 1))))])
+                                                  (substring home-path (+ second-slash 1) (string-length home-path)))))
         (map buffers:name buffers))
       (for-each buffers:kill! buffers))))
 

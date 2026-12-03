@@ -21,12 +21,17 @@
 
 (define (status-line? line) (and (member line (git-status-test:status)) #t))
 
+(define rebase-onto '("Rebase main onto" ("p" "pushRemote, setting that") ("u" "origin/main") ("e" "elsewhere")))
+
 (test "r shows the rebase menu, starting with --autostash"
   (git-status-test:press! "r")
+  ;; The menu reads the push remote and upstream in a task of its own,
+  ;; which no git command waits for.
+  (test-runner:wait-until (lambda () (equal? rebase-onto (caddr (transient-test:menu)))))
   (let ([m (transient-test:menu)])
     (check-equal? "Rebase" (car m))
     (check (member '("- A" "Autostash" "*--autostash") (cdr (cadr m))))
-    (check-equal? '("Rebase main onto" ("p" "pushRemote, setting that") ("u" "origin/main") ("e" "elsewhere")) (caddr m))
+    (check-equal? rebase-onto (caddr m))
     (check-equal? '("Rebase" ("i" "interactively") ("s" "a subset") ("m" "to modify a commit") ("w" "to reword a commit")
                     ("k" "to remove a commit") ("f" "to autosquash"))
                   (cadddr m)))
