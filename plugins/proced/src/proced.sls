@@ -1,6 +1,6 @@
 #!tuna
-(import (ui) (system-processes) (processes) (sampler) (header-line) (buffers) (document) (views) (layout) (editing)
-        (keys) (commands) (modes) (ask) (transient) (web) (haml) (hooks) (options) (tables))
+(import (ui) (system-processes) (processes) (sampler) (charts) (header-line) (buffers) (document) (views) (layout)
+        (editing) (keys) (commands) (modes) (ask) (transient) (web) (haml) (hooks) (options) (tables))
 ;; The options proced:filter and proced:format take these names, so
 ;; Chez's procedures go by others.
 (import (rename (only (chezscheme) filter format) (filter keep) (format formatted)))
@@ -143,8 +143,14 @@
 
 (define %tuna-pid (get-process-id))
 
+;; A held program's holder starts outside Tuna's tree and is the
+;; program's parent, so it stands for the program as Tuna's.
 (define (%started-pids)
-  (fold-left (lambda (acc p) (let ([pid (processes:pid p)]) (if pid (cons (cons pid p) acc) acc))) '() (processes:all)))
+  (fold-left (lambda (acc p)
+               (let ([pid (processes:pid p)] [holder (processes:holder-pid p)])
+                 (let ([acc (if pid (cons (cons pid p) acc) acc)])
+                   (if holder (cons (cons holder p) acc) acc))))
+             '() (processes:all)))
 
 (define (%ancestry row)
   (let loop ([row row] [acc '()] [seen '()])
@@ -171,6 +177,11 @@
 
 (define (%running? row) (member (system-processes:row-state row) '("R" "r")))
 
+;; A process a command or the user's configuration started names no
+;; plugin, so it is Tuna's.
+(define (%starter-name owner)
+  (if (or (not owner) (member owner '((init) (repl)))) "Tuna" (formatted "~{~a~^/~}" owner)))
+
 (define (%buffer-name row)
   (let ([started (%started-pids)])
     (let loop ([pids (%ancestry row)])
@@ -179,7 +190,7 @@
         [(assv (car pids) started)
          => (lambda (e)
               (let ([b (processes:buffer (cdr e))])
-                (if (and b (buffers:live? b)) (buffers:name b) (loop (cdr pids)))))]
+                (if (and b (buffers:live? b)) (buffers:name b) (%starter-name (processes:starter (cdr e))))))]
         [(= (car pids) %tuna-pid) "Tuna"]
         [else (loop (cdr pids))]))))
 
@@ -783,7 +794,7 @@
 
 (define (%rebuild! l) (%rewrite! l 'command))
 
-(define (%drawn-lists) (keep views:drawn? (%lists-live)))
+(define (%drawn-lists) (keep views:drawn? (append (%lists-live) (%process-buffers-live))))
 
 ;; The want is the plugin's whoever changes what is drawn, as an option's
 ;; change runs as the module that set it, so the last list hidden takes
@@ -799,17 +810,24 @@
           (sampler:want system-processes:source (interval))
           (for-each
             (lambda (b)
-              (let ([l (%list-of b)])
-                (when (%list-take l) (sampler:read-now! system-processes:source))))
+              (let ([l (%list-of b)] [p (%process-of b)])
+                (when (or (and l (%list-take l)) (and p (not (%process-read? p))))
+                  (sampler:read-now! system-processes:source))))
             drawn)))))
 
 (define (%drawn-ranges-changed view buffer)
-  (when (%list-of buffer) (%follow-drawing! #f)))
+  (when (or (%list-of buffer) (%process-of buffer)) (%follow-drawing! #f)))
 
 (define (%killed b)
   (when (%list-of b)
     (eq-hashtable-delete! %lists b)
-    (%follow-drawing! b)))
+    (%follow-drawing! b))
+  (let ([p (%process-of b)])
+    (when p
+      (let ([key (%process-key p)])
+        (when key (call-as-owner %self (lambda () (system-processes:unwatch (%process-row p))))))
+      (eq-hashtable-delete! %processes b)
+      (%follow-drawing! b))))
 
 ;; A reading under way when the mark is set started before what the
 ;; command did, so the mark waits for the reading after it.
@@ -845,7 +863,7 @@
 ;; short, so the rewrites run in a task of their own.
 (define (%reading-arrived)
   (let ([rows (system-processes:rows)])
-    (spawn-task (lambda (restore) (%take-reading! rows)))))
+    (spawn-task (lambda (restore) (%take-reading! rows) (%follow-processes! rows)))))
 
 (define (make-list name)
   (let ([b (buffers:make name "")])
@@ -888,10 +906,11 @@
   (void))
 
 (define (%read-pid)
-  (let ([view (views:current)])
-    (if (and view (views:buffer view) (%list-of (views:buffer view)))
-        (system-processes:row-pid (%row-at-point 'proced:show-process))
-        (ask:number "Show process: "))))
+  (let* ([view (views:current)] [b (and view (views:buffer view))])
+    (cond
+      [(and b (%list-of b)) (system-processes:row-pid (%row-at-point 'proced:show-process))]
+      [(and b (%process-of b)) (%process-pid (%process-of b))]
+      [else (ask:number "Show process: ")])))
 
 (commands:define-command (show-process [pid (%read-pid)])
   "Shows *Proced* as proced:show does, with point on PID's row, clearing the filter, refinements and omissions that hide it."
@@ -918,6 +937,12 @@
     (%entry-row (vector-ref (%list-entries l) i))))
 
 (define (marked-rows buffer)
+  (let ([p (%process-of buffer)])
+    (if p
+        (let ([row (%process-row p)]) (if row (list row) '()))
+        (%marked-list-rows buffer))))
+
+(define (%marked-list-rows buffer)
   (let* ([l (%check-list 'proced:marked-rows buffer)] [entries (vector->list (%list-entries l))]
          [marked (keep (lambda (e) (hashtable-ref (%list-marks l) (system-processes:row-pid (%entry-row e)) #f)) entries)])
     (map %entry-row
@@ -1251,32 +1276,39 @@
          [start (%row-start doc i)])
     (string-append "  " (buffers:text-between doc (+ start 2) (%line-end doc i)))))
 
-(define (%show-targets l rows thunk)
+(define (%show-targets header lines thunk)
   (let ([b (or (buffers:find " *Marked Processes*")
                (let ([b (buffers:make " *Marked Processes*" "")])
                  (buffers:set-read-only! b #t)
                  (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
-                 b))]
-        [lines (map (lambda (row) (%row-line l row)) rows)])
+                 b))])
     (buffers:with-read-only-inhibited b
       (buffers:replace! b 1 (- (document:length (buffers:document b)) 1)
         (fold-left (lambda (acc s) (string-append acc "\n" s)) (car lines) (cdr lines))))
-    (eq-hashtable-set! %marked-headers b (%list-header l))
+    (eq-hashtable-set! %marked-headers b header)
     (layout:show-while b thunk)))
 
+;; A process buffer has no list to copy its line from, so its line is
+;; formatted as a list of one would show it.
 (define (%targets who)
-  (let* ([l (%current-list who)] [rows (marked-rows (%list-buffer l))])
-    (when (null? rows)
-      (error who "No process at point"))
-    (values l rows)))
+  (let* ([view (views:current)] [b (and view (views:buffer view))] [p (and b (%process-of b))])
+    (if p
+        (let ([rows (marked-rows b)])
+          (when (null? rows) (error who "No process at point"))
+          (buffers:with-buffer b
+            (let* ([entries (map (lambda (r) (make-%entry r 0 0)) rows)] [columns (%layout (%format-shown) entries)])
+              (values (%header-text columns) (map (lambda (e) (%line-text columns e #f)) entries) rows))))
+        (let* ([l (%current-list who)] [rows (marked-rows (%list-buffer l))])
+          (when (null? rows) (error who "No process at point"))
+          (values (%list-header l) (map (lambda (row) (%row-line l row)) rows) rows)))))
 
 (define (%signal-of answer)
   (let ([n (string->number answer)])
     (if (and n (fixnum? n) (> n 0)) n (string->symbol (string-downcase answer)))))
 
 (define (%read-signal)
-  (let-values ([(l rows) (%targets 'proced:send-signal)])
-    (let ([answer (%show-targets l rows
+  (let-values ([(header lines rows) (%targets 'proced:send-signal)])
+    (let ([answer (%show-targets header lines
                     (lambda ()
                       (ask:line-with-candidates
                         (formatted "Send signal [~a] (default TERM): " (%count-text (length rows)))
@@ -1330,8 +1362,8 @@
   (%after-signal!))
 
 (define (%read-nice)
-  (let-values ([(l rows) (%targets 'proced:renice)])
-    (values (%show-targets l rows (lambda () (ask:number "New priority: "))) rows)))
+  (let-values ([(header lines rows) (%targets 'proced:renice)])
+    (values (%show-targets header lines (lambda () (ask:number "New priority: "))) rows)))
 
 ;; As setpriority clamps a nice value to the range it takes.
 (define (%clamped-nice n)
@@ -1363,6 +1395,272 @@
   (let ([l (%current-list 'proced:toggle-auto-update)])
     (buffers:with-buffer (%list-buffer l) (options:set-local! auto-update? (and on? #t)))
     (ask:message (formatted "Proced auto update ~a" (if on? "enabled" "disabled")))))
+
+;; One process: who it is, its figures now and charts of its history.
+;; Its figures and charts are drawn from the newest row and from metrics
+;; at each screen, so a reading edits nothing; only the identity block is
+;; text, written again when its text changes.
+
+(hooks:define-hook process-mode-hook "Called in each buffer that turns on proced:process-mode.")
+
+(tables:define-table process-keymap "Keys in process buffers.")
+
+(modes:define-major-mode process-mode (parent modes:special) (lighter "Process") (keymap process-keymap)
+  (hook process-mode-hook) (plugin-only #t))
+
+(define %process-group "process")
+
+(define-record-type %process
+  (sealed #t)
+  (fields buffer pid (mutable row) (mutable ended) (mutable identity) (mutable read?)))
+
+(define (%process-key p)
+  (let ([row (%process-row p)])
+    (and row (cons (system-processes:row-pid row) (system-processes:row-boot-start row)))))
+
+;; A process buffer holds its buffer, which a weak table's value would
+;; keep alive.
+(define %processes (make-ephemeron-eq-hashtable))
+
+(define (%process-of b) (and (buffers:buffer? b) (eq-hashtable-ref %processes b #f)))
+
+(define (%process-buffers-live) (keep %process-of (buffers:all)))
+
+(define (%process-name pid) (formatted "*Process: ~a*" pid))
+
+(define (%draw-process-root node view)
+  (haml (:article.proced-process (views:draw-children view node))))
+
+(define (%draw-identity node view)
+  (haml (:div.proced-process-identity (views:draw-children view node))))
+
+(define (%entry-html label . contents)
+  (haml (:div.proced-process-entry (:dt.proced-process-label label) (:dd.proced-process-value contents))))
+
+(define (%rate-text rate) (string-append (%memory-text rate) "/s"))
+
+(define (%disk-text total rate)
+  (if rate (formatted "~a, ~a" (%memory-text total) (%rate-text rate)) (%memory-text total)))
+
+(define (%figures-html p)
+  (let ([row (%process-row p)])
+    (cond
+      [row
+       (haml
+         (:dl.proced-process-figures
+           (%entry-html "State" (or (%process-ended p) (system-processes:row-state row)))
+           (%entry-html "Running" (%time-text (system-processes:row-etime row)))
+           (%entry-html "CPU" (let ([u (system-processes:row-cpu-usage row)]) (if u (string-append (%percent-text u) "%") "–"))
+                        " of a core, " (%time-text (system-processes:row-time row)) " in all")
+           (%entry-html "Threads" (number->string (system-processes:row-thcount row)))
+           (%entry-html "Nice" (formatted "~a, priority ~a" (system-processes:row-nice row) (system-processes:row-pri row)))
+           (%entry-html "Memory" (formatted "~a resident, ~a virtual, ~a%" (%memory-text (system-processes:row-rss row))
+                                            (%memory-text (system-processes:row-vsize row))
+                                            (%percent-text (or (system-processes:row-memory-share row) 0))))
+           (%entry-html "Disk"
+             (if (system-processes:row-io-read row)
+                 (formatted "read ~a, written ~a" (%disk-text (system-processes:row-io-read row) (system-processes:row-io-read-rate row))
+                            (%disk-text (system-processes:row-io-write row) (system-processes:row-io-write-rate row)))
+                 "the kernel refuses its counters"))))]
+      [(%process-read? p) (haml (:p.proced-process-waiting "No such process"))]
+      [else (haml (:p.proced-process-waiting "Waiting for a reading"))])))
+
+(define (%draw-figures node view)
+  (let ([p (%process-of (views:buffer view))])
+    (if p (%figures-html p) (haml (:dl.proced-process-figures)))))
+
+(define (%draw-chart-panel node view)
+  (haml (:section.proced-process-chart
+          (:h2.proced-process-chart-title (document:node-attribute node 'title ""))
+          (views:draw-children view node))))
+
+;; A process whose storage counters the kernel refuses can never fill
+;; its disk chart, so the chart is not drawn.
+(define (%process-shown node view)
+  (let* ([p (%process-of (views:buffer view))] [row (and p (%process-row p))]
+         [refused? (and row (not (system-processes:row-io-read row)))] [acc '()])
+    (document:for-each-child node (+ 1 (document:node-start node)) (- (document:node-end node) 1)
+      (lambda (child at)
+        (when (and (document:node? child) (not (and refused? (equal? "Disk" (document:node-attribute child 'title #f)))))
+          (set! acc (cons child acc)))))
+    (reverse acc)))
+
+(buffers:define-kind %process-root (content nodes) (shown %process-shown) (draw %draw-process-root))
+
+(buffers:define-kind %identity (content text) (draw %draw-identity))
+
+(buffers:define-kind %figures (content atom) (draw %draw-figures))
+
+(buffers:define-kind %chart-panel (content nodes) (stops children) (draw %draw-chart-panel))
+
+(commands:define-command (describe-linked [button (ui:pushed-button)])
+  "Describes the process the link at point or clicked names."
+  (describe-process (document:node-attribute button 'pid #f)))
+
+(ui:define-link %process-link describe-linked)
+
+(commands:define-command (show-starter [button (ui:pushed-button)])
+  "Shows the buffer the link at point or clicked names."
+  (let ([b (buffers:find (document:node-attribute button 'buffer ""))])
+    (when b (layout:select! (layout:display-buffer b)))))
+
+(ui:define-link %buffer-link show-starter)
+
+(define (%row-label-of pid)
+  (let ([row (system-processes:row pid)])
+    (if row (%process-link (list (cons 'pid pid)) (formatted "~a ~a" pid (system-processes:row-comm row))) (number->string pid))))
+
+(define (%process-of-pid pid)
+  (find (lambda (p) (or (eqv? pid (processes:pid p)) (eqv? pid (processes:holder-pid p)))) (processes:all)))
+
+(define (%starter-datums row)
+  (let ([started (%started-pids)])
+    (let loop ([pids (%ancestry row)])
+      (cond
+        [(null? pids) '()]
+        [(assv (car pids) started)
+         => (lambda (e)
+              (let ([b (processes:buffer (cdr e))])
+                (list "Started by "
+                      (if (and b (buffers:live? b))
+                          (%buffer-link (list (cons 'buffer (buffers:name b))) (buffers:name b))
+                          (%starter-name (processes:starter (cdr e))))
+                      "\n")))]
+        [(= (car pids) %tuna-pid) (list "Started by Tuna\n")]
+        [else (loop (cdr pids))]))))
+
+(define (%holder-datums row)
+  (let* ([pid (system-processes:row-pid row)] [p (%process-of-pid pid)])
+    (cond
+      [(and p (eqv? pid (processes:holder-pid p)) (processes:pid p))
+       (list "Holds " (%row-label-of (processes:pid p)) "\n")]
+      [(and p (processes:holder-pid p))
+       (list "Holder " (%row-label-of (processes:holder-pid p)) "\n")]
+      [else '()])))
+
+(define (%identity-datum row)
+  (apply %identity '()
+    (append
+      (list (%args-text (%row-args row)) "\n"
+            (formatted "User ~a  Group ~a\n" (or (system-processes:row-user row) (system-processes:row-euid row))
+                       (or (system-processes:row-group row) (system-processes:row-egid row)))
+            (formatted "Started ~a  Parent " (%start-text (system-processes:row-start row))))
+      (let ([ppid (system-processes:row-ppid row)]) (if (> ppid 0) (list (%row-label-of ppid)) (list "none")))
+      (list "\n" (formatted "TTY ~a  Cgroup ~a\n" (let ([t (system-processes:row-ttname row)]) (if t (%tty-text t) "none"))
+                            (or (system-processes:row-cgroup row) "none")))
+      (%starter-datums row)
+      (%holder-datums row))))
+
+(define (%chart-panels)
+  (map (lambda (title) (%chart-panel (list (cons 'title title)) (charts:atom (list (cons 'group %process-group)))))
+       '("CPU" "Memory" "Disk")))
+
+(define (%process-charts labels)
+  (list (charts:chart (kind area) (series (lambda () (list (charts:series "CPU" system-processes:cpu-usage labels)))))
+        (charts:chart (kind area) (series (lambda () (list (charts:series "resident" system-processes:rss labels)))))
+        (charts:chart (series (lambda () (list (charts:series "read" system-processes:io-read-rate labels)
+                                               (charts:series "written" system-processes:io-write-rate labels)))))))
+
+(define (%chart-atoms b)
+  (let ([doc (buffers:document b)])
+    (keep (lambda (p) (let ([t (document:token doc p)])
+                        (and (document:node? t) (eq? (document:node-kind t) (buffers:kind-name (buffers:constructor-kind charts:atom))))))
+          (iota (document:length doc)))))
+
+;; The identity block is written again only when its text changes, and
+;; the charts are set again on their atoms, which a rewrite replaces.
+(define (%write-process! p)
+  (let* ([b (%process-buffer p)] [row (%process-row p)] [identity (if row (%identity-datum row) (%identity '()))])
+    (unless (equal? identity (%process-identity p))
+      (%process-identity-set! p identity)
+      (buffers:with-read-only-inhibited b
+        (buffers:splice! b 0 (document:length (buffers:document b))
+          (document:from-datum (apply %process-root '() identity (%figures '()) (%chart-panels)))))
+      (when row
+        (let ([labels (list (system-processes:row-pid row) (system-processes:row-boot-start row))] [doc (buffers:document b)])
+          (for-each (lambda (position chart) (charts:set-chart! b (document:token doc position) chart))
+                    (%chart-atoms b) (%process-charts labels)))))
+    (let ([name (cond
+                  [(not row) (formatted "Process: ~a" (%process-pid p))]
+                  [(%process-ended p) (formatted "Process: ~a (ended)" (system-processes:row-comm row))]
+                  [else (formatted "Process: ~a" (system-processes:row-comm row))])])
+      (buffers:with-buffer b (options:set-local! modes:mode-name name)))))
+
+(define (%clock-text)
+  (let ([d (current-date)])
+    (formatted "~a:~a:~a" (%two-digits (date-hour d)) (%two-digits (date-minute d)) (%two-digits (date-second d)))))
+
+;; A buffer takes its process at the first reading that has its pid, and
+;; keeps the last row once a reading has it no more. A reading's first
+;; after a start has no rates, so a buffer that has a row keeps it.
+(define (%follow-process! p rows)
+  (let* ([pid (%process-pid p)] [key (%process-key p)] [row (system-processes:row pid)]
+         [same? (and row key (equal? (system-processes:row-boot-start row) (cdr key)))])
+    (%process-read?-set! p #t)
+    (cond
+      [(and row (not key))
+       (call-as-owner %self (lambda () (system-processes:watch row)))
+       (%process-row-set! p row)]
+      [same? (unless (and (%cold? rows) (system-processes:row-cpu-usage (%process-row p))) (%process-row-set! p row))]
+      [(and key (not (%process-ended p))) (%process-ended-set! p (formatted "Ended ~a" (%clock-text)))])
+    (%write-process! p)))
+
+(define (%follow-processes! rows)
+  (for-each (lambda (b) (%follow-process! (%process-of b) rows)) (%process-buffers-live)))
+
+(define (%make-process-buffer! pid)
+  (let ([b (buffers:make (%process-name pid) (%process-root '() (%identity '()) (%figures '())))])
+    (buffers:set-silent! b #t)
+    (modes:set-major-mode process-mode b)
+    (buffers:set-read-only! b #t)
+    (let ([p (make-%process b pid #f #f #f #f)])
+      (eq-hashtable-set! %processes b p)
+      (when (sampler:interval system-processes:source)
+        (%follow-process! p (system-processes:rows))))
+    b))
+
+;; A pid reused by another process names it now, so a buffer bound to the
+;; one before lets it go and takes the new one.
+(define (%process-buffer! pid)
+  (let* ([b (buffers:find (%process-name pid))] [p (and b (%process-of b))])
+    (cond
+      [(not p) (%make-process-buffer! pid)]
+      [(let ([row (system-processes:row pid)] [key (%process-key p)])
+         (and row key (not (equal? (system-processes:row-boot-start row) (cdr key)))))
+       (call-as-owner %self (lambda () (system-processes:unwatch (%process-row p))))
+       (%process-row-set! p #f)
+       (%process-ended-set! p #f)
+       (%process-identity-set! p #f)
+       (%follow-process! p (system-processes:rows))
+       b]
+      [else b])))
+
+(define (%read-describe-pid)
+  (let* ([view (views:current)] [b (and view (views:buffer view))])
+    (if (and b (%list-of b))
+        (system-processes:row-pid (%row-at-point 'proced:describe-process))
+        (ask:number "Describe process: "))))
+
+;; While the rows are read, a pid none has is no process; before, the
+;; buffer waits for a reading to tell.
+(commands:define-command (describe-process [pid (%read-describe-pid)])
+  "Shows *Process: PID*, who the process is, its figures now and charts of its history, and selects its view."
+  (unless (and (fixnum? pid) (> pid 0))
+    (assertion-violation 'proced:describe-process "not a process id" pid))
+  (when (and (sampler:interval system-processes:source) (not (system-processes:row pid)))
+    (errorf 'proced:describe-process "No process ~a" pid))
+  (call-as-owner %self
+    (lambda ()
+      (let ([b (%process-buffer! pid)])
+        (layout:select! (layout:display-buffer b))
+        (%follow-drawing! #f)))))
+
+(commands:define-command (refresh-process)
+  "Takes the next reading at once."
+  (when (sampler:interval system-processes:source) (sampler:read-now! system-processes:source)))
+
+(define (%set-up-process)
+  (options:set-local! buffers:revert-function refresh-process))
 
 (define (%header-title a)
   (let ([descending? (if (and (pair? (sort)) (eq? (car (sort)) a)) (descending?) (%attribute-descending? a))])
@@ -1405,6 +1703,7 @@
   (list (cons "class" "proced-bar") (cons "style" (formatted "--proced-share: ~a" share))))
 
 (hooks:add! mode-hook %set-up-list)
+(hooks:add! process-mode-hook %set-up-process)
 (hooks:add! views:drawn-ranges-changed %drawn-ranges-changed)
 (hooks:add! buffers:killed %killed)
 (hooks:add! system-processes:updated %reading-arrived)
@@ -1444,6 +1743,7 @@
   (transient:command "r" "Renice" renice))
 
 (transient:add! menu "Detail"
+  (transient:command "i" "Describe process" describe-process)
   (transient:command "g" "Refresh" refresh))
 
 (transient:add! menu "Format"
@@ -1481,6 +1781,15 @@
 (keys:bind! keymap "k" send-signal)
 (keys:bind! keymap "x" send-signal)
 (keys:bind! keymap "r" renice)
+(keys:bind! keymap "i" describe-process)
+(keys:bind! keymap "<double-mouse-1>" describe-process)
+(keys:bind! process-keymap "k" send-signal)
+(keys:bind! process-keymap "x" send-signal)
+(keys:bind! process-keymap "r" renice)
+(keys:bind! process-keymap "^" show-process)
+(keys:bind! process-keymap "+" charts:zoom-in)
+(keys:bind! process-keymap "-" charts:zoom-out)
+(keys:bind! process-keymap "=" charts:reset-window)
 (keys:bind! keymap "?" show-menu)
 (keys:bind! keymap "h" show-menu)
 (keys:bind! keymap "<f1>" show-menu)

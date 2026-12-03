@@ -40,6 +40,48 @@
     font-weight: var(--tuna-font-weight-bold);
   }
 
+  /* The view keeps white space for text; the figures and charts are
+     laid out as boxes in the words' font. */
+  .proced-process-figures,
+  .proced-process-chart,
+  .proced-process-waiting {
+    white-space: normal;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .proced-process-figures {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--tuna-space-1) var(--tuna-space-4);
+    margin: 0;
+    padding-block: var(--tuna-space-3);
+  }
+
+  .proced-process-entry {
+    display: contents;
+  }
+
+  .proced-process-label {
+    color: var(--tuna-text-muted);
+  }
+
+  .proced-process-value {
+    margin: 0;
+    min-inline-size: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .proced-process-waiting {
+    color: var(--tuna-text-muted);
+  }
+
+  .proced-process-chart-title {
+    margin: 0;
+    font-size: inherit;
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
   .proced-bar {
     background-image: linear-gradient(to right,
       var(--proced-bar-color, var(--tuna-selected)) calc(var(--proced-share, 0) * 100%),
