@@ -286,3 +286,11 @@
     (processes:stop! job-shell)
     (check-equal? #f (processes:foreground-group job-shell))
     (check-equal? '(exit -1) (car (reverse (processes-test/recorder:wait-for-exit r))))))
+
+(test "a process's starter is the owner processes:start ran as, and a process that is not held has no holder"
+  (let ([p (call-as-owner '(lsp) (lambda () (processes:start "sleep" '("600") ignore-output)))])
+    (check-equal? '(lsp) (processes:starter p))
+    (check-equal? #f (processes:holder-pid p))
+    (processes:stop! p))
+  (check-raises assertion-violation? (processes:starter 'p))
+  (check-raises assertion-violation? (processes:holder-pid 'p)))

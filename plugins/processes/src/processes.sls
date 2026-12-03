@@ -232,7 +232,7 @@
           (if place
               (running:start-held! program arguments options (call-back) (current-owner) (running:options-held options)
                 place (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output)))
-              (running:start! program arguments options (call-back)
+              (running:start! program arguments options (call-back) (current-owner)
                 (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))))
 
   (define (call-back)
@@ -258,7 +258,7 @@
               (without-cancels
                 (lambda ()
                   (set! process
-                    (running:start-run! program arguments bytes options (call-back) resume))))))))))
+                    (running:start-run! program arguments bytes options (call-back) (current-owner) resume))))))))))
 
   (define (first-line bytes)
     (let ([text (utf8->string bytes)])
@@ -712,6 +712,14 @@
                   (let ([c (running:connect-held path)])
                     (when (pair? c) (running:close-connection! c))
                     c)))))))
+
+(define (starter process)
+  (check-process 'processes:starter process)
+  (running:process-starter process))
+
+(define (holder-pid process)
+  (check-process 'processes:holder-pid process)
+  (running:process-holder-pid process))
 
 (define (held? process)
   (check-process 'processes:held? process)

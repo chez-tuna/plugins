@@ -53,6 +53,13 @@
     (processes:stop! p)
     (check-equal? -1 (processes-test/holding:wait-for-exit r))))
 
+(test "a held program's holder is its parent, and its starter is the module that started it"
+  (let ([p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait)])
+    (test-runner:wait-until (lambda () (processes:holder-pid p)))
+    (check-equal? (processes-test/holding:parent (processes:pid p)) (processes:holder-pid p))
+    (check-equal? '(processes-test holding) (processes:starter p))
+    (processes:stop! p)))
+
 (test "a second Tuna of the data folder finds a program attached to the first and starts no duplicate"
   (let ([p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait)])
     (test-runner:wait-until (lambda () (processes:pid p)))

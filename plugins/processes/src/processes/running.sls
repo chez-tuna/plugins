@@ -6,7 +6,7 @@
 (library (processes running)
   (export make-options options? options-directory options-environment options-terminal options-separate-stderr
    options-query-on-exit options-held options-with-separate-stderr
-   process? process-id process-pid process-command-line
+   process? process-id process-pid process-command-line process-starter process-holder-pid
    process-status process-terminal process-buffer process-buffer-set! process-input-ended?
    process-query-on-exit? process-query-on-exit?-set! process-held? process-held-seen
    output-end error-output foreground-group on-main-thread?
@@ -24,7 +24,7 @@
                 foreign-procedure foreign-ref foreign-set! foreign-sizeof fork-thread format fprintf ftype-ref
                 ftype-sizeof fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
                 library-extensions make-condition make-ftype-pointer make-mutex make-time mutex-acquire
-                mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-second time>=? void
+                mutex-release get-process-id path-parent record-writer rename-file set-car! set-cdr! sleep time-second time>=? void
                 with-interrupts-disabled with-mutex)
           (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing?))
 
@@ -167,7 +167,7 @@
   ;; seen is the output offset Tuna has processed.
   (define-record-type process
     (sealed #t)
-    (fields id number command-line run? call-back terminal on-output on-exit on-errors
+    (fields id number command-line run? call-back starter terminal on-output on-exit on-errors
             mutex room input-ready output errors link
             (mutable native) (mutable pid) (mutable pty) (mutable size) (mutable signals)
             (mutable status) (mutable readers) (mutable eof?) (mutable failure)
@@ -180,9 +180,9 @@
             (mutable seen) (mutable dropping?))
     (protocol
       (lambda (new)
-        (lambda (id number command-line run? call-back terminal separate-stderr query-on-exit? on-output on-exit on-errors
-                 link from errors-from)
-          (new id number command-line run? call-back terminal on-output on-exit on-errors
+        (lambda (id number command-line run? call-back starter terminal separate-stderr query-on-exit? on-output on-exit
+                 on-errors link from errors-from)
+          (new id number command-line run? call-back starter terminal on-output on-exit on-errors
                (make-mutex) (make-condition) (make-condition) (make-byte-log from)
                (and separate-stderr (make-byte-log errors-from)) link
                #f #f #f terminal '()
@@ -201,13 +201,16 @@
     (sealed #t)
     (fields starter mode
             (mutable socket) (mutable frames) (mutable ready?) (mutable writing?) (mutable finishing?)
-            (mutable closed?) (mutable waiters) (mutable seen-sent) (mutable held-seen))
+            (mutable closed?) (mutable waiters) (mutable seen-sent) (mutable held-seen) (mutable holder-pid))
     (protocol
       (lambda (new)
         (lambda (starter mode)
-          (new starter mode #f '() #f #f #f #f '() #f #f)))))
+          (new starter mode #f '() #f #f #f #f '() #f #f #f)))))
 
   (define (process-held? p) (and (process-link p) #t))
+
+  (define (process-holder-pid p)
+    (let ([link (process-link p)]) (and link (link-holder-pid link))))
 
   (define (process-held-seen p)
     (let ([link (process-link p)]) (and link (link-held-seen link))))
@@ -439,20 +442,20 @@
     (set! count (+ count 1))
     count)
 
-  (define (start! program arguments options call-back on-output on-exit on-errors)
+  (define (start! program arguments options call-back starter on-output on-exit on-errors)
     (start-with-environment! program arguments options (resolve-environment (options-environment options))
-      call-back on-output on-exit on-errors))
+      call-back starter on-output on-exit on-errors))
 
-  (define (start-with-environment! program arguments options environment call-back on-output on-exit on-errors)
-    (let ([p (make-process (new-id) (next-number!) (cons program arguments) #f call-back
+  (define (start-with-environment! program arguments options environment call-back starter on-output on-exit on-errors)
+    (let ([p (make-process (new-id) (next-number!) (cons program arguments) #f call-back starter
                (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
                on-output on-exit on-errors #f 0 0)])
       (set! registry (cons p registry))
       (fork-thread (lambda () (run-child! p program arguments (options-directory options) environment)))
       p))
 
-  (define (start-run! program arguments input options call-back resume)
-    (let* ([p (make-process (new-id) (next-number!) (cons program arguments) #t call-back #f #f #f #f #f #f #f 0 0)]
+  (define (start-run! program arguments input options call-back starter resume)
+    (let* ([p (make-process (new-id) (next-number!) (cons program arguments) #t call-back starter #f #f #f #f #f #f #f 0 0)]
            [directory (options-directory options)]
            [environment (resolve-environment (options-environment options))])
       (set! registry (cons p registry))
@@ -1187,6 +1190,7 @@
         (link-socket-set! link s)
         (link-held-seen-set! link (let ([seen (holder-info-seen info)]) (and (pair? seen) (car seen))))
         (process-pid-set! p (holder-info-pid info))
+        (link-holder-pid-set! link (info-field info 'holder))
         (link-frames-set! link
           (append (link-frames link) (list (frame frame-attach (datum->bytes (list from errors-from))))))
         (link-ready?-set! link #t)
@@ -1204,7 +1208,7 @@
   (define (start-held! program arguments options call-back starter mode place on-output on-exit on-errors)
     (let* ([id (new-id)]
            [link (make-link starter mode)]
-           [p (make-process id (next-number!) (cons program arguments) #f call-back
+           [p (make-process id (next-number!) (cons program arguments) #f call-back starter
                 (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
                 on-output on-exit on-errors link 0 0)]
            [environment (or (resolve-environment (options-environment options)) (native-environment-variables))])
@@ -1298,7 +1302,7 @@
            [errors-from (if (pair? seen) (cdr seen) 0)]
            [link (make-link (holder-info-starter info) #f)]
            [command (holder-info-command-line info)]
-           [p (make-process (holder-info-id info) (next-number!) command #f call-back
+           [p (make-process (holder-info-id info) (next-number!) command #f call-back (holder-info-starter info)
                 (let ([size (info-field info 'size)]) (and (pair? size) size))
                 (info-field info 'separate-stderr) #t on-output on-exit on-errors link from errors-from)])
       (set! registry (cons p registry))
@@ -1343,7 +1347,7 @@
       (let* ([p (start-with-environment! (spec-ref spec 'program) (spec-ref spec 'arguments)
                   (make-options (spec-ref spec 'directory) #f (spec-ref spec 'terminal) (spec-ref spec 'separate-stderr) #t #f)
                   (spec-ref spec 'environment)
-                  (lambda (thunk) (thunk)) void void (and (spec-ref spec 'separate-stderr) void))]
+                  (lambda (thunk) (thunk)) #f void void (and (spec-ref spec 'separate-stderr) void))]
              ;; A Tuna learns the program's process id from the first hello,
              ;; so the socket is made once the program has one. It takes its
              ;; name once it listens, so a socket that refuses a connection
@@ -1362,7 +1366,7 @@
           (with-mutex (process-mutex p)
             (let ([output (process-output p)] [errors (process-errors p)])
               (list 'tuna-held protocol-version
-                'pid (process-pid p) 'command (process-command-line p) 'directory (spec-ref spec 'directory)
+                'pid (process-pid p) 'holder (get-process-id) 'command (process-command-line p) 'directory (spec-ref spec 'directory)
                 'starter (spec-ref spec 'starter) 'instance (spec-ref spec 'instance) 'started (spec-ref spec 'started)
                 'size (process-size p) 'separate-stderr (and errors #t) 'mode mode
                 'kept (cons (byte-log-start output) (byte-log-end output))
