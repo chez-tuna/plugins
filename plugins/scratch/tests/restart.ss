@@ -15,12 +15,11 @@
     (passes "restart/first.ss" home)
     (passes "restart/second.ss" home)))
 
-;; timeout ends itself by the signal that ended its child, which the
-;; runner takes for its own kill, and the shell that waits for it says so.
+;; The shell that waits for the Tuna says how it ended.
 (test "after a crash a scratch buffer comes back as the last batch written left it"
   (let ([home (made-home "crashed" "restart/init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/crash-first.ss" home)])
-      (check-equal? 'timed-out status)
+      (check-equal? 137 status)
       (check-equal? "Killed\n" errors))
     (passes "restart/crash-second.ss" home)))
 
@@ -29,7 +28,7 @@
 (test "after a crash that landed the log but not the saved data's modified flag, the buffer still comes back modified"
   (let ([home (made-home "crashed-early" "restart/init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/crash-first.ss" home)])
-      (check-equal? 'timed-out status))
+      (check-equal? 137 status))
     (let* ([file (saved-index-file home)] [index (call-with-input-file file read)])
       (call-with-output-file file
         (lambda (p) (write (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) #f #f)) index) p))

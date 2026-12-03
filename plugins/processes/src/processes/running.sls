@@ -26,7 +26,7 @@
                 library-extensions make-condition make-ftype-pointer make-mutex make-time mutex-acquire
                 mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-second time>=? void
                 with-interrupts-disabled with-mutex)
-          (prefix (process) native-) (unix-socket) (only (plugins files) owner-and-mode missing-path?))
+          (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing?))
 
   (define poster #f)
 
@@ -976,7 +976,7 @@
         (eof-object)))
 
   (define (safe-folder? path)
-    (let ([found (owner-and-mode path)])
+    (let ([found (host-path-owner-and-mode path)])
       (and found
            (fx= (car found) (user-id))
            (fx= (fxlogand (cdr found) #o170777) #o40700))))
@@ -1490,7 +1490,7 @@
         (define (watch-instance)
           (sleep (make-time 'time-duration 0 10))
           (cond
-            [(missing-path? data)
+            [(host-path-missing? data)
              (with-mutex (process-mutex p) (set! ending? #t))
              (stop-program!)]
             [else (watch-instance)]))

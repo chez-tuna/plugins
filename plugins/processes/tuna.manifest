@@ -1,3 +1,4 @@
+(system linux)
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
   (commit "86ce39b411a45d86f84780badf245cf673603f0b")
@@ -8,3 +9,8 @@
   (commit "96f54b8ba82747d1cb0a601a589ff8b66328c9ac")
   (library-directories ("src" . "build/obj/src"))
   (build))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "7029fe9f3244a88ac0193495796f2cfde68e5243")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

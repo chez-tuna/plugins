@@ -17,25 +17,8 @@
   (define c-lstat
     (begin
       (load-shared-object #f)
-      (foreign-procedure __collect_safe __errno "lstat" (uptr uptr) int)))
+      (foreign-procedure __collect_safe __errno lstat-entry (uptr uptr) int)))
   (define c-readlink (foreign-procedure __collect_safe __errno "readlink" (uptr uptr size_t) ssize_t))
-
-  ;; Offsets in x86-64 Linux's struct stat, the only layout Tuna is built
-  ;; for.
-  (define stat-size 144)
-  (define nlink-offset 16)
-  (define mode-offset 24)
-  (define uid-offset 28)
-  (define gid-offset 32)
-  (define size-offset 48)
-  (define blocks-offset 64)
-  (define mtime-offset 88)
-  (define mtime-nanoseconds-offset 96)
-
-  (define type-mask #o170000)
-  (define link-bits #o120000)
-  (define folder-bits #o040000)
-  (define file-bits #o100000)
 
   ;; A lookup can read the whole user database, so a caller reading many
   ;; files looks each owner and group up once. The names are the caller's,
@@ -68,11 +51,11 @@
           (loop (fx* size 2)))))
 
   (define (type-of mode)
-    (let ([bits (fxand mode type-mask)])
+    (let ([bits (fxand mode s-ifmt)])
       (cond
-        [(fx= bits file-bits) (file-type file)]
-        [(fx= bits folder-bits) (file-type folder)]
-        [(fx= bits link-bits) (file-type link)]
+        [(fx= bits s-ifreg) (file-type file)]
+        [(fx= bits s-ifdir) (file-type folder)]
+        [(fx= bits s-iflnk) (file-type link)]
         [else (file-type other)])))
 
   (define read-file-attributes
@@ -88,27 +71,28 @@
       (assertion-violation 'read-file-attributes "not a string" path))
     (call-with-c-string path
       (lambda (p)
-        (call-with-buffer stat-size
+        (call-with-buffer (ftype-sizeof stat)
           (lambda (buffer)
             (let-values ([(result errno) (c-lstat p buffer)])
               (unless (fx= result 0)
                 (raise-system-failure 'read-file-attributes path errno)))
-            (let* ([mode (foreign-ref 'unsigned-32 buffer mode-offset)]
+            (let* ([s (make-ftype-pointer stat buffer)]
+                   [mode (ftype-ref stat (mode) s)]
                    [type (type-of mode)]
-                   [uid (foreign-ref 'unsigned-32 buffer uid-offset)]
-                   [gid (foreign-ref 'unsigned-32 buffer gid-offset)])
+                   [uid (ftype-ref stat (uid) s)]
+                   [gid (ftype-ref stat (gid) s)])
               (vector->immutable-vector
                 (vector tag type
-                        (foreign-ref 'integer-64 buffer size-offset)
-                        (foreign-ref 'integer-64 buffer blocks-offset)
-                        (foreign-ref 'integer-64 buffer mtime-offset)
+                        (ftype-ref stat (size) s)
+                        (ftype-ref stat (blocks) s)
+                        (ftype-ref stat (modified) s)
                         (fxand mode #o7777)
-                        (foreign-ref 'unsigned-64 buffer nlink-offset)
+                        (ftype-ref stat (links) s)
                         uid gid
                         (if names (cached (owner-names-users names) host-user-name uid) (host-user-name uid))
                         (if names (cached (owner-names-groups names) host-group-name gid) (host-group-name gid))
                         (and (eq? type (file-type link)) (read-link 'read-file-attributes path p))
-                        (foreign-ref 'integer-64 buffer mtime-nanoseconds-offset)))))))))
+                        (ftype-ref stat (modified-nanoseconds) s)))))))))
 
   (define (file-attributes? v)
     (and (vector? v) (fx= (vector-length v) 13) (eq? (vector-ref v 0) tag)))

@@ -1,3 +1,4 @@
+(system linux)
 (library chez-treesitter
   (git "https://github.com/jaybonthius/chez-treesitter.git")
   (commit "dcd45a9d2b43e0120c891ee672d910a2468943ea")

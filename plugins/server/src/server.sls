@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (plugins conditions) (only (plugins files) make-folders! owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
+(import (plugins) (plugins conditions) (only (plugins files) make-folders!) (only (host) host-path-owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
         (unix-socket) (server client)
         (only (tuna version) tuna-version))
 
@@ -22,7 +22,7 @@
 ;; the user, so it must be the user's alone, as Emacs's
 ;; server-ensure-safe-dir asks.
 (define (%unsafe-folder folder)
-  (let ([found (owner-and-mode folder)])
+  (let ([found (host-path-owner-and-mode folder)])
     (cond
       [(not found) "it is missing"]
       [(not (fx= (fxand (cdr found) #o170000) #o040000)) "it is not a folder"]

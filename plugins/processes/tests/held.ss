@@ -24,12 +24,11 @@
       (check (processes-test/holding:running? pid)))
     (passes "held/second.ss" home)))
 
-;; timeout ends itself by the signal that ended its child, which the
-;; runner takes for its own kill, and the shell that waits for it says so.
+;; The shell that waits for the Tuna says how it ended.
 (test "a held program outlives a SIGKILL of its Tuna, and the next Tuna reattaches it as after an exit"
   (let ([home (new-home "killed")])
     (let-values ([(status errors) (test-runner:run-file "held/killed.ss" home)])
-      (check-equal? 'timed-out status)
+      (check-equal? 137 status)
       (check-equal? "Killed\n" errors))
     (passes "held/second.ss" home)))
 

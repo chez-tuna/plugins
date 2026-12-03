@@ -1,3 +1,4 @@
+(system linux)
 ;; Chez looks for the build/config.ss that (ghostty ffi) includes in the
 ;; library's own folder, src/ghostty, and the library's make writes it at
 ;; the root, so the build copies it there.

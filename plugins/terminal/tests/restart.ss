@@ -21,12 +21,11 @@
         (check-equal? '(#o600 #o600)
                       (map (lambda (file) (fxlogand #o777 (get-mode (string-append folder "/" file)))) files))))))
 
-;; timeout ends itself by the signal that ended its child, which the
-;; runner takes for its own kill, and the shell that waits for it says so.
+;; The shell that waits for the Tuna says how it ended.
 (test "a shell's terminal outlasts a SIGKILL of Tuna, as an uninterrupted run would show it"
   (let ([home (made-home "killed" "restart/killed-init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/killed-first.ss" home)])
-      (check-equal? 'timed-out status)
+      (check-equal? 137 status)
       (check-equal? "Killed\n" errors))
     (passes "restart/killed-second.ss" home)))
 
@@ -76,7 +75,7 @@
 (test "a terminal replays from the oldest output its holder kept when the screen saved is older"
   (let ([home (made-home "gap" "restart/gap-init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/gap-first.ss" home)])
-      (check-equal? 'timed-out status)
+      (check-equal? 137 status)
       (check-equal? "Killed\n" errors))
     (passes "restart/gap-second.ss" home)))
 

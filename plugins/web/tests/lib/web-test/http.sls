@@ -1,5 +1,8 @@
 #!tuna
-(import (json) (haml))
+(import (json) (haml)
+        (only (host) af-inet sock-stream sol-socket so-reuseaddr so-nosigpipe msg-nosignal shut-rdwr eintr
+              sockaddr-in-size sockaddr-in-length sockaddr-in-family sockaddr-in-family-size sockaddr-in-port
+              sockaddr-in-addr))
 
 ;; The client's threads are its own, not those of the code that calls it,
 ;; so exit stops them after its exit action has shut its connections down.
@@ -16,11 +19,10 @@
          flood auto-confirm open-raw-stream raw-stream-encoding raw-stream-next raw-stream-close!
          shut-down-connections! attribute children tagged)
 
-  (define libc (load-shared-object "libc.so.6"))
-  (define c-socket (foreign-procedure "socket" (int int int) int))
+  (define c-socket (begin (load-shared-object #f) (foreign-procedure "socket" (int int int) int)))
   (define c-connect (foreign-procedure __collect_safe "connect" (int u8* int) int))
-  (define c-send (foreign-procedure __collect_safe "send" (int u8* size_t int) ssize_t))
-  (define c-recv (foreign-procedure __collect_safe "recv" (int u8* size_t int) ssize_t))
+  (define c-send (foreign-procedure __collect_safe __errno "send" (int u8* size_t int) ssize_t))
+  (define c-recv (foreign-procedure __collect_safe __errno "recv" (int u8* size_t int) ssize_t))
   (define c-shutdown (foreign-procedure "shutdown" (int int) int))
   (define c-close (foreign-procedure "close" (int) int))
 
@@ -41,10 +43,13 @@
     (case-lambda
       [(port) (address-of "127.0.0.1" port)]
       [(host port)
-       (let ([address (make-immobile-bytevector 16 0)])
-         (bytevector-u16-native-set! address 0 2)
-         (bytevector-u16-set! address 2 port (endianness big))
-         (for-each (lambda (i part) (bytevector-u8-set! address (fx+ 4 i) (string->number part)))
+       (let ([address (make-immobile-bytevector sockaddr-in-size 0)])
+         (when sockaddr-in-length (bytevector-u8-set! address sockaddr-in-length sockaddr-in-size))
+         (if (fx= sockaddr-in-family-size 1)
+             (bytevector-u8-set! address sockaddr-in-family af-inet)
+             (bytevector-u16-native-set! address sockaddr-in-family af-inet))
+         (bytevector-u16-set! address sockaddr-in-port port (endianness big))
+         (for-each (lambda (i part) (bytevector-u8-set! address (fx+ sockaddr-in-addr i) (string->number part)))
                    '(0 1 2 3) (split host #\.))
          address)]))
 
@@ -57,16 +62,26 @@
 
   (define c-setsockopt (foreign-procedure "setsockopt" (int int int u8* int) int))
 
-  (define (reuse-address! fd)
+  (define (set-option! fd option)
     (let ([one (make-bytevector 4 0)])
       (bytevector-s32-native-set! one 0 1)
-      (c-setsockopt fd 1 2 one 4)))
+      (c-setsockopt fd sol-socket option one 4)))
+
+  (define (reuse-address! fd) (set-option! fd so-reuseaddr))
+
+  ;; A send to a peer that has gone raises SIGPIPE, which would end the
+  ;; test's Tuna, unless the send or, where sends cannot say so, the
+  ;; socket says not to.
+  (define (new-socket)
+    (let ([fd (c-socket af-inet sock-stream 0)])
+      (when so-nosigpipe (set-option! fd so-nosigpipe))
+      fd))
 
   ;; Without SO_REUSEADDR the bind fails on a port that unused-port holds.
   (define (occupy-port! port)
-    (let ([fd (c-socket 2 1 0)])
+    (let ([fd (new-socket)])
       (reuse-address! fd)
-      (unless (and (fx= 0 (c-bind fd (address-of port) 16)) (fx= 0 (c-listen fd 1)))
+      (unless (and (fx= 0 (c-bind fd (address-of port) sockaddr-in-size)) (fx= 0 (c-listen fd 1)))
         (error 'http "cannot listen" port))
       fd))
 
@@ -78,14 +93,14 @@
   ;; Tuna's listener also sets, lets the two share it while this one does
   ;; not listen.
   (define (unused-port)
-    (let ([fd (c-socket 2 1 0)] [address (address-of "0.0.0.0" 0)] [size (make-bytevector 4)])
-      (bytevector-u32-native-set! size 0 16)
+    (let ([fd (new-socket)] [address (address-of "0.0.0.0" 0)] [size (make-bytevector 4)])
+      (bytevector-u32-native-set! size 0 sockaddr-in-size)
       (reuse-address! fd)
-      (let ([found? (and (fx= 0 (c-bind fd address 16)) (fx= 0 (c-getsockname fd address size)))])
+      (let ([found? (and (fx= 0 (c-bind fd address sockaddr-in-size)) (fx= 0 (c-getsockname fd address size)))])
         (unless found?
           (c-close fd)
           (error 'http "cannot find an unused port"))
-        (bytevector-u16-ref address 2 (endianness big)))))
+        (bytevector-u16-ref address sockaddr-in-port (endianness big)))))
 
   ;; Read on the calling thread, since a thread starts without its
   ;; creator's parameter bindings.
@@ -99,15 +114,15 @@
     (case-lambda
       [(port) (connect port "127.0.0.1" #f)]
       [(port to from)
-       (let ([fd (c-socket 2 1 0)])
-         (unless (or (not from) (fx= 0 (c-bind fd (address-of from 0) 16)))
+       (let ([fd (new-socket)])
+         (unless (or (not from) (fx= 0 (c-bind fd (address-of from 0) sockaddr-in-size)))
            (c-close fd)
            (error 'http "cannot bind" from))
          (connect-socket fd port to))]))
 
   (define (connect-socket fd port to)
     (let ([address (address-of to port)])
-      (unless (fx= 0 (c-connect fd address 16))
+      (unless (fx= 0 (c-connect fd address sockaddr-in-size))
         (c-close fd)
         (error 'http "cannot connect" port))
       (let ([c (make-connection fd (make-immobile-bytevector 65536) 0 0)])
@@ -128,7 +143,7 @@
   ;; its thread; a shutdown ends the wait.
   (define (shut-down-connections!)
     (with-mutex open-connections-mutex
-      (vector-for-each (lambda (c) (c-shutdown (connection-fd c) 2)) (hashtable-keys open-connections))))
+      (vector-for-each (lambda (c) (c-shutdown (connection-fd c) shut-rdwr)) (hashtable-keys open-connections))))
 
   ;; The bytes are copied to where the collector does not move them, since
   ;; send runs while collections go on.
@@ -137,21 +152,17 @@
       (when (fx< at (bytevector-length bytes))
         (let ([chunk (make-immobile-bytevector (fx- (bytevector-length bytes) at))])
           (bytevector-copy! bytes at chunk 0 (bytevector-length chunk))
-          (let ([n (c-send (connection-fd c) chunk (bytevector-length chunk) #x4000)])
+          (let-values ([(n errno) (c-send (connection-fd c) chunk (bytevector-length chunk) msg-nosignal)])
             (cond
               [(fx> n 0) (loop (fx+ at n))]
-              [(interrupted?) (loop at)]
+              [(fx= errno eintr) (loop at)]
               [else (error 'http "cannot send")]))))))
-
-  (define errno-location (foreign-procedure "__errno_location" () uptr))
-
-  (define (interrupted?) (fx= (foreign-ref 'int (errno-location) 0) 4))
 
   ;; A signal to the process can end a wait in recv early.
   (define (fill! c)
     (let ([n (let retry ()
-               (let ([n (c-recv (connection-fd c) (connection-buffer c) (bytevector-length (connection-buffer c)) 0)])
-                 (if (and (fx< n 0) (interrupted?)) (retry) n)))])
+               (let-values ([(n errno) (c-recv (connection-fd c) (connection-buffer c) (bytevector-length (connection-buffer c)) 0)])
+                 (if (and (fx< n 0) (fx= errno eintr)) (retry) n)))])
       (connection-start-set! c 0)
       (connection-end-set! c (fxmax n 0))
       (fx> n 0)))
@@ -407,7 +418,7 @@
             total)))))
 
   (define (raw-stream-close! s)
-    (c-shutdown (connection-fd (raw-stream-connection s)) 2)
+    (c-shutdown (connection-fd (raw-stream-connection s)) shut-rdwr)
     (void))
 
   (define (page-connect! page)
@@ -453,7 +464,7 @@
                  (page-closed?-set! page #t)
                  c))])
       (when c
-        (c-shutdown (connection-fd c) 2)
+        (c-shutdown (connection-fd c) shut-rdwr)
         (void))))
 
   (define (heartbeats-seen page)

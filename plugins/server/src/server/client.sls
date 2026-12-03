@@ -1,6 +1,6 @@
 #!tuna
 (import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version)
-        (only (plugins files) owner-and-mode runtime-folder))
+        (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode))
 
 (define (%variable name)
   (let ([value (getenv name)])
@@ -112,7 +112,7 @@
 ;; answer theirs to forge, so the folder and whoever answers must be the
 ;; user's, as emacsclient refuses a folder not the user's.
 (define (%connect path)
-  (let ([folder (owner-and-mode (path-parent path))])
+  (let ([folder (host-path-owner-and-mode (path-parent path))])
     (when (and folder (not (= (car folder) (%uid))))
       (raise (condition (%make-not-own)
                (make-message-condition (format "~a is not this user's Tuna: its folder belongs to user ~a" path (car folder))))))

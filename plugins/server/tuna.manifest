@@ -1,3 +1,4 @@
+(system linux)
 (library chez-unix-socket
   (git "https://github.com/jaybonthius/chez-unix-socket.git")
   (commit "96f54b8ba82747d1cb0a601a589ff8b66328c9ac")
@@ -13,3 +14,8 @@
   (commit "542c745ae1dcbe914b033df7cb8483ec4d9c26f3")
   (library-directories ("src" . "build/obj/src"))
   (build))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "7029fe9f3244a88ac0193495796f2cfde68e5243")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

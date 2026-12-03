@@ -67,7 +67,7 @@
   (filter values
     (map (lambda (file)
            (find (lambda (pair) (file-regular? (string-append (car pair) "/" file))) (library-directories)))
-         '("processes/running.sls" "plugins/files.sls" "process.sls" "unix-socket.sls"))))
+         '("processes/running.sls" "host.sls" "process.sls" "unix-socket.sls"))))
 
 ;; A configuration may change the PATH that programs are found on, which
 ;; must not keep the holder from starting.
