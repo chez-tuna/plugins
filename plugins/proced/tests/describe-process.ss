@@ -115,8 +115,8 @@
   (check (eq? proced:describe-process (keys:lookup-in (list proced:keymap) "<double-mouse-1>")))
   (check (eq? proced:describe-process (keys:lookup-in (list proced:keymap) "i"))))
 
-(test "the keys of a process buffer: k x signal, r renice, ^ the list, + - = zoom its charts"
-  (check-equal? (list proced:send-signal proced:send-signal proced:renice proced:show-process charts:zoom-in charts:zoom-out
+(test "the keys of a process buffer: k x signal, r renice, ^ up, + - = zoom its charts"
+  (check-equal? (list proced:send-signal proced:send-signal proced:renice proced:up charts:zoom-in charts:zoom-out
                       charts:reset-window)
     (map (lambda (k) (keys:lookup-in (list proced:process-keymap) k)) '("k" "x" "r" "^" "+" "-" "="))))
 

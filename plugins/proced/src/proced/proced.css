@@ -82,6 +82,78 @@
     font-weight: var(--tuna-font-weight-bold);
   }
 
+  /* Above its list, a process is a strip of boxes as the dashboard's
+     panels are: three charts and its facts, eight lines high. */
+  .proced-strip {
+    --proced-line: 1lh;
+    white-space: normal;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--tuna-space-3);
+    padding-block: calc(0.25 * var(--proced-line));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .proced-strip[data-facts] {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr);
+  }
+
+  .proced-strip .proced-process-chart,
+  .proced-strip-facts {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    block-size: calc(7.5 * var(--proced-line));
+    min-inline-size: 0;
+    overflow: hidden;
+    padding: calc(0.25 * var(--proced-line)) var(--tuna-space-4);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-panel-radius);
+    background-color: var(--proced-strip-background, var(--tuna-surface));
+  }
+
+  /* A strip's chart is five of its lines; this beats the height charts
+     gives every chart. */
+  .proced-strip .charts-atom {
+    flex: none;
+    block-size: calc(5 * var(--proced-line));
+  }
+
+  .proced-strip-key,
+  .proced-strip .proced-process-chart-title {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--tuna-space-4);
+    flex: none;
+    max-block-size: var(--proced-line);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .proced-strip-key {
+    color: var(--tuna-text-muted);
+  }
+
+  .proced-strip-key .charts-key {
+    display: contents;
+  }
+
+  .proced-strip-key .charts-key-value {
+    color: var(--tuna-text);
+  }
+
+  .proced-strip-muted {
+    font-weight: normal;
+    color: var(--tuna-text-muted);
+  }
+
+  .proced-strip-line {
+    margin: 0;
+    white-space: nowrap;
+    color: var(--tuna-text-muted);
+  }
+
   .proced-bar {
     background-image: linear-gradient(to right,
       var(--proced-bar-color, var(--tuna-selected)) calc(var(--proced-share, 0) * 100%),

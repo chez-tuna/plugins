@@ -1,6 +1,6 @@
 #!tuna
 (import (ui) (system-processes) (processes) (sampler) (charts) (header-line) (buffers) (document) (views) (layout)
-        (editing) (keys) (commands) (modes) (ask) (transient) (web) (haml) (hooks) (options) (tables))
+        (layout-split) (editing) (keys) (commands) (modes) (ask) (transient) (web) (haml) (hooks) (options) (tables))
 ;; The options proced:filter and proced:format take these names, so
 ;; Chez's procedures go by others.
 (import (rename (only (chezscheme) filter format) (filter keep) (format formatted)))
@@ -348,6 +348,9 @@
 
 (options:define-option goal-attribute args (lambda (v) (or (not v) (attribute? v)))
   "The attribute whose cell point goes to after moving and marking, and on a new list, or #f for none.")
+
+(options:define-option detail-strip? #f boolean?
+  "Whether proced:describe-process in this list shows the process in a strip above the list, which keeps the selection, rather than in a buffer of its own. Set locally.")
 
 (options:define-option auto-update? #t boolean?
   "Whether a drawn proced buffer takes every reading; off, the list holds still while readings go on.")
@@ -1413,7 +1416,7 @@
 
 (define-record-type %process
   (sealed #t)
-  (fields buffer pid (mutable row) (mutable ended) (mutable identity) (mutable read?)))
+  (fields buffer pid (mutable row) (mutable ended) (mutable identity) (mutable read?) (mutable charts-at)))
 
 (define (%process-key p)
   (let ([row (%process-row p)])
@@ -1429,8 +1432,25 @@
 
 (define (%process-name pid) (formatted "*Process: ~a*" pid))
 
+;; Where a process is shown above its list, as btop's box, its charts sit
+;; side by side, each named with its series, and its facts beside them
+;; when the strip is wide enough for them.
+(options:define-option process-strip? #f boolean?
+  "Whether a view draws its process buffer as a strip: the charts side by side with their keys, and the facts beside them. Set in a view.")
+
+(define %facts-columns 84)
+
+(define (%strip? view) (views:with-view view (process-strip?)))
+
+(define (%strip-columns view)
+  (let ([c (views:leading-client view)])
+    (if c (let-values ([(columns rows) (views:body-size view c)]) (or columns %facts-columns)) %facts-columns)))
+
 (define (%draw-process-root node view)
-  (haml (:article.proced-process (views:draw-children view node))))
+  (if (%strip? view)
+      (haml (:article.proced-process.proced-strip ([data-body-cells] [data-facts (>= (%strip-columns view) %facts-columns)])
+              (views:draw-children view node)))
+      (haml (:article.proced-process (views:draw-children view node)))))
 
 (define (%draw-identity node view)
   (haml (:div.proced-process-identity (views:draw-children view node))))
@@ -1466,23 +1486,61 @@
       [(%process-read? p) (haml (:p.proced-process-waiting "No such process"))]
       [else (haml (:p.proced-process-waiting "Waiting for a reading"))])))
 
+(define (%cut text cells)
+  (if (<= (string-length text) cells) text (string-append (substring text 0 (max 0 (- cells 1))) "…")))
+
+;; The facts take 1.2 of the strip's 4.2 shares, less their padding; a
+;; line is cut to them in its text, so no glyph is cut through.
+(define (%facts-cells view) (- (exact (floor (* (%strip-columns view) 12/42))) 3))
+
+(define (%strip-facts-html p cells)
+  (let ([row (%process-row p)])
+    (if row
+        (haml
+          (:section.proced-strip-facts
+            (:h2.proced-process-chart-title (system-processes:row-comm row) " "
+              (:span.proced-strip-muted (number->string (system-processes:row-pid row))))
+            (:p.proced-strip-line
+              (%cut (formatted "~a · up ~a · ~a" (or (%process-ended p) (system-processes:row-state row))
+                               (%time-text (system-processes:row-etime row)) (or (system-processes:row-user row) "")) cells))
+            (:p.proced-strip-line
+              (%cut (formatted "Parent ~a · threads ~a · nice ~a" (system-processes:row-ppid row)
+                               (system-processes:row-thcount row) (system-processes:row-nice row)) cells))
+            (:p.proced-strip-line (%cut (%args-text (%row-args row)) cells))))
+        (%figures-html p))))
+
 (define (%draw-figures node view)
   (let ([p (%process-of (views:buffer view))])
-    (if p (%figures-html p) (haml (:dl.proced-process-figures)))))
+    (cond
+      [(not p) (haml (:dl.proced-process-figures))]
+      [(%strip? view) (%strip-facts-html p (%facts-cells view))]
+      [else (%figures-html p)])))
+
+(define (%panel-chart b node)
+  (let ([e (assv (document:node-start node) (let ([p (%process-of b)]) (if p (%process-charts-at p) '())))])
+    (and e (cdr e))))
 
 (define (%draw-chart-panel node view)
-  (haml (:section.proced-process-chart
-          (:h2.proced-process-chart-title (document:node-attribute node 'title ""))
-          (views:draw-children view node))))
+  (let ([chart (and (%strip? view) (%panel-chart (views:buffer view) node))])
+    (haml (:section.proced-process-chart
+            (:h2.proced-process-chart-title (document:node-attribute node 'title ""))
+            (when chart (haml (:div.proced-strip-key (charts:series-key chart))))
+            (views:draw-children view node)))))
 
 ;; A process whose storage counters the kernel refuses can never fill
 ;; its disk chart, so the chart is not drawn.
 (define (%process-shown node view)
   (let* ([p (%process-of (views:buffer view))] [row (and p (%process-row p))]
-         [refused? (and row (not (system-processes:row-io-read row)))] [acc '()])
+         [refused? (and row (not (system-processes:row-io-read row)))]
+         [strip? (%strip? view)] [facts? (or (not strip?) (>= (%strip-columns view) %facts-columns))]
+         [identity-kind (buffers:kind-name (buffers:constructor-kind %identity))]
+         [figures-kind (buffers:kind-name (buffers:constructor-kind %figures))] [acc '()])
     (document:for-each-child node (+ 1 (document:node-start node)) (- (document:node-end node) 1)
       (lambda (child at)
-        (when (and (document:node? child) (not (and refused? (equal? "Disk" (document:node-attribute child 'title #f)))))
+        (when (and (document:node? child)
+                   (not (and refused? (equal? "Disk" (document:node-attribute child 'title #f))))
+                   (not (and strip? (eq? (document:node-kind child) identity-kind)))
+                   (not (and (not facts?) (eq? (document:node-kind child) figures-kind))))
           (set! acc (cons child acc)))))
     (reverse acc)))
 
@@ -1580,7 +1638,10 @@
       (when row
         (let ([labels (list (system-processes:row-pid row) (system-processes:row-boot-start row))] [doc (buffers:document b)])
           (for-each (lambda (position chart) (charts:set-chart! b (document:token doc position) chart))
-                    (%chart-atoms b) (%process-charts labels)))))
+                    (%chart-atoms b) (%process-charts labels))
+          (%process-charts-at-set! p
+            (map (lambda (position chart) (cons (document:node-start (document:enclosing doc position)) chart))
+                 (%chart-atoms b) (%process-charts labels))))))
     (let ([name (cond
                   [(not row) (formatted "Process: ~a" (%process-pid p))]
                   [(%process-ended p) (formatted "Process: ~a (ended)" (system-processes:row-comm row))]
@@ -1614,7 +1675,7 @@
     (buffers:set-silent! b #t)
     (modes:set-major-mode process-mode b)
     (buffers:set-read-only! b #t)
-    (let ([p (make-%process b pid #f #f #f #f)])
+    (let ([p (make-%process b pid #f #f #f #f '())])
       (eq-hashtable-set! %processes b p)
       (when (sampler:interval system-processes:source)
         (%follow-process! p (system-processes:rows))))
@@ -1652,9 +1713,89 @@
     (errorf 'proced:describe-process "No process ~a" pid))
   (call-as-owner %self
     (lambda ()
-      (let ([b (%process-buffer! pid)])
-        (layout:select! (layout:display-buffer b))
+      (let* ([b (%process-buffer! pid)] [view (views:current)] [list (and view (views:buffer view))])
+        (cond
+          [(and list (%list-of list) (buffers:with-buffer list (detail-strip?)) (layout:view-node view))
+           (%show-in-strip! view b)]
+          [else (layout:select! (layout:display-buffer b))])
         (%follow-drawing! #f)))))
+
+;; The list's view and the strip above it, while one is open.
+(define %strips (make-weak-eq-hashtable))
+
+(define (%strip-of list-view)
+  (let ([v (eq-hashtable-ref %strips list-view #f)])
+    (and v (layout:view-node v) v)))
+
+;; The strip is eight lines of its font and its status line, about nine
+;; of the list's, which must keep six rows of its own; a shorter list
+;; shows the process in its own view, as a phone does.
+(define %strip-lines 9)
+(define %fewest-rows 6)
+
+(define (%room-for-strip? list-view)
+  (let ([c (views:leading-client list-view)])
+    (or (not c)
+        (let-values ([(columns rows) (views:body-size list-view c)])
+          (or (not rows) (>= (- rows %strip-lines) %fewest-rows))))))
+
+(define (%close-strip! list-view)
+  (let ([strip (%strip-of list-view)])
+    (eq-hashtable-delete! %strips list-view)
+    (when strip (layout:delete-part! (layout:view-node strip)))))
+
+(define (%show-in-strip! list-view b)
+  (let ([strip (%strip-of list-view)])
+    (cond
+      [(and strip (eq? (views:buffer strip) b)) (%close-strip! list-view)]
+      [strip (views:set-buffer! strip b)]
+      [(%room-for-strip? list-view)
+       (let ([new (views:make b)])
+         (views:set-option! new process-strip? #t)
+         (layout:add-beside! list-view
+                             (vector 'views:view (list (cons 'view (views:id new)) (cons 'buffer (buffers:name b)) (cons 'size 'content)))
+                             (layout:direction up)
+                             (lambda (parts) (apply layout-split:container (list (cons 'direction 'column)) parts)))
+         (eq-hashtable-set! %strips list-view new))]
+      [else (views:set-buffer! list-view b)])))
+
+(define (close-strip! list-buffer)
+  (unless (%list-of list-buffer) (assertion-violation 'proced:close-strip! "not a proced buffer" list-buffer))
+  (for-each %close-strip! (views:showing list-buffer)))
+
+(define (%list-view-of-strip strip)
+  (let-values ([(lists strips) (hashtable-entries %strips)])
+    (let loop ([i 0])
+      (cond
+        [(= i (vector-length lists)) #f]
+        [(eq? (vector-ref strips i) strip) (vector-ref lists i)]
+        [else (loop (+ i 1))]))))
+
+(commands:define-command (quit-process)
+  "Closes the strip, in a strip; elsewhere quits the view, as q does."
+  (let* ([view (views:current)] [list-view (and view (%list-view-of-strip view))])
+    (if list-view
+        (begin (%close-strip! list-view) (layout:select! list-view))
+        (layout:quit-view))))
+
+(commands:define-command (up)
+  "In a strip, describes there the process's parent; in a process buffer, shows the process in *Proced*; in a list with a strip, puts point on the strip's process."
+  (let* ([view (views:current)] [b (and view (views:buffer view))] [p (and b (%process-of b))])
+    (cond
+      [(and p (%list-view-of-strip view))
+       => (lambda (list-view)
+            (let ([row (%process-row p)])
+              (unless row (error 'proced:up "No process"))
+              (views:set-buffer! view (call-as-owner %self (lambda () (%process-buffer! (system-processes:row-ppid row)))))
+              (%follow-drawing! #f)))]
+      [p (show-process (%process-pid p))]
+      [(and b (%list-of b) (%strip-of view))
+       => (lambda (strip)
+            (let ([sp (%process-of (views:buffer strip))] [l (%list-of b)])
+              (when sp
+                (%list-pending-pid-set! l (%process-pid sp))
+                (%rebuild! l))))]
+      [else (error 'proced:up "No strip")])))
 
 (commands:define-command (refresh-process)
   "Takes the next reading at once."
@@ -1787,7 +1928,9 @@
 (keys:bind! process-keymap "k" send-signal)
 (keys:bind! process-keymap "x" send-signal)
 (keys:bind! process-keymap "r" renice)
-(keys:bind! process-keymap "^" show-process)
+(keys:bind! process-keymap "^" up)
+(keys:bind! process-keymap "q" quit-process)
+(keys:bind! keymap "^" up)
 (keys:bind! process-keymap "+" charts:zoom-in)
 (keys:bind! process-keymap "-" charts:zoom-out)
 (keys:bind! process-keymap "=" charts:reset-window)

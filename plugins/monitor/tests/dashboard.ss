@@ -48,7 +48,7 @@
 
 (test "in the list, monitor:processes-mode binds the panel digits, Z to proced's auto update, q and <f10> to end the arrangement, and leaves i to proced"
   (let ([v (car (list-views))])
-    (check (views:with-view v (lambda () (modes:on? monitor:processes-mode v))))
+    (check (views:with-view v (modes:on? monitor:processes-mode v)))
     (check-equal? (append (map (lambda (i) monitor:toggle-panel) (iota 8)) (list proced:toggle-auto-update monitor:quit monitor:quit #f))
       (map (lambda (k) (keys:lookup-in (list monitor:processes-keymap) k)) '("1" "2" "3" "4" "5" "6" "7" "8" "Z" "q" "<f10>" "i")))))
 

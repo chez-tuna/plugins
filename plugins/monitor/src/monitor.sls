@@ -867,7 +867,10 @@
         (list proced:pid proced:cpu proced:rss proced:args)
         (list proced:pid proced:user proced:thcount proced:cpu proced:memory proced:rss proced:args))))
 
-(define (%make-list!) (proced:make-list %list-name))
+(define (%make-list!)
+  (let ([b (proced:make-list %list-name)])
+    (buffers:with-buffer b (options:set-local! proced:detail-strip? #t))
+    b))
 
 (define (%layout-view-of b) (find (lambda (v) (and (layout:view-node v) (eq? (views:buffer v) b))) (layout:views)))
 
@@ -909,6 +912,7 @@
 (define (%end-list!)
   (let ([b (%list-buffer)])
     (when b
+      (proced:close-strip! b)
       (for-each %delete-view! (filter (lambda (v) (layout:view-node v)) (views:showing b)))
       (buffers:move-to-back! b))))
 
