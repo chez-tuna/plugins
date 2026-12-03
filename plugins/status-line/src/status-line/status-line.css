@@ -13,7 +13,7 @@
     color: var(--status-line-inactive-color, var(--tuna-on-bar-inactive));
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui);
-    line-height: var(--tuna-line-height-1);
+    line-height: var(--tuna-line-height-2);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;

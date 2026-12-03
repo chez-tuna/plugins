@@ -79,6 +79,7 @@
   .proced-process-chart-title {
     margin: 0;
     font-size: inherit;
+    line-height: inherit;
     font-weight: var(--tuna-font-weight-bold);
   }
 

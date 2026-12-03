@@ -99,3 +99,19 @@
     (proced-test:wait-for-rewrite)
     (check-equal? (processes:pid busy) (car (last-pair (proced-test:pids))))
     (check-equal? (processes:pid busy) (car order))))
+
+(test "with proced:cut-to-view?, each row is cut to the width of the view showing the list, its last column ending in …"
+  (let ([long (processes:start "sh" (list "-c" "sleep 600; true" (make-string 300 #\x)) proced-test:ignore-output)])
+    (test-runner:wait-until (lambda () (processes:pid long)))
+    (proced-test:set-local! proced:filter
+      (lambda (row) (and (memv (system-processes:row-pid row) (cons (processes:pid long) (proced-test:ours))) #t)))
+    (proced-test:set-local! proced:cut-to-view? #t)
+    ;; The list is cut to the view on the page that leads it, the one whose
+    ;; input moved point last.
+    (test-browser:press! page "n")
+    (proced-test:press-and-wait! "g")
+    (proced-test:wait-for-rewrite)
+    (let-values ([(columns rows) (views:body-size (proced-test:view) (test-browser:client page))])
+      (check (for-all (lambda (line) (<= (string-length line) columns)) (proced-test:lines)))
+      (check (exists (lambda (line) (char=? #\… (string-ref line (- (string-length line) 1)))) (proced-test:lines))))
+    (processes:stop! long)))

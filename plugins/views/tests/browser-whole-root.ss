@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (buffers) (layout) (layout-split) (haml)
-        (ask) (keys) (commands) (transient) (echo-area))
+        (ask) (keys) (commands) (transient) (echo-area) (design-tokens) (modus))
 
 (define page (test-browser:open (page-options [width 900] [height 600] [color-scheme (color-scheme light)])))
 
@@ -18,7 +18,7 @@
 
 ;; The grid fills its lines' element, as a dashboard does.
 (define (draw-grid node view)
-  (haml (:div.views-test-fill ([style "block-size: 100%; box-sizing: border-box; overflow: hidden"])
+  (haml (:div.views-test-fill ([data-body-cells] [style "block-size: 100%; box-sizing: border-box; overflow: hidden"])
           (views:draw-children view node))))
 
 (buffers:define-kind grid (content nodes) (whole) (draw draw-grid))
@@ -31,6 +31,14 @@
     (check-equal? (js (string-append view ".clientHeight"))
                   (js (string-append "Math.round(" view ".querySelector('.view-lines').getBoundingClientRect().height)")))
     (check-equal? (js (string-append view ".clientHeight")) (js (string-append view ".scrollHeight")))))
+
+(test "a scaled view's text makes a drawing with cells of its own report its cells anew, with no resize"
+  (let* ([v (layout:selected-view)] [size (lambda () (call-with-values (lambda () (views:body-size v (test-browser:client page))) list))])
+    (test-runner:wait-until (lambda () (car (size))))
+    (let ([before (size)])
+      (test-browser:press! page "C-x C-=")
+      (test-runner:wait-until (lambda () (test-browser:wait-for-applied page) (and (car (size)) (< (car (size)) (car before)))))
+      (test-browser:press! page "C-x C-0"))))
 
 (test "the echo area keeps its content's height"
   (ask:message "a message")

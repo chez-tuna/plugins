@@ -867,9 +867,18 @@
         (list proced:pid proced:cpu proced:rss proced:args)
         (list proced:pid proced:user proced:thcount proced:cpu proced:memory proced:rss proced:args))))
 
+;; The list's columns follow its view's width, from the next reading.
+(define (%list-updated b)
+  (when (%monitor-list? b)
+    (let ([view (find layout:view-node (views:showing b))])
+      (when view
+        (let ([chosen (%compact-format view)])
+          (unless (equal? chosen (buffers:with-buffer b (proced:format)))
+            (call-as-owner %self (lambda () (buffers:with-buffer b (options:set-local! proced:format chosen))))))))))
+
 (define (%make-list!)
   (let ([b (proced:make-list %list-name)])
-    (buffers:with-buffer b (options:set-local! proced:detail-strip? #t))
+    (call-as-owner %self (lambda () (buffers:with-buffer b (options:set-local! proced:detail-strip? #t proced:cut-to-view? #t))))
     b))
 
 (define (%layout-view-of b) (find (lambda (v) (and (layout:view-node v) (eq? (views:buffer v) b))) (layout:views)))
@@ -880,7 +889,7 @@
   (let* ([b (or (%list-buffer) (%make-list!))] [list-view (layout-split:split-view! dashboard-view (layout-split:direction row) b)])
     (layout:set-part-attribute! (layout:view-node dashboard-view) 'weight 9/20)
     (layout:set-part-attribute! (layout:view-node list-view) 'weight 11/20)
-    (buffers:with-buffer b (options:set-local! proced:format (%compact-format list-view)))
+    (call-as-owner %self (lambda () (buffers:with-buffer b (options:set-local! proced:format (%compact-format list-view)))))
     list-view))
 
 (define (%cells view)
@@ -898,7 +907,9 @@
     (unless (and existing (%list-buffer) (%layout-view-of (%list-buffer)))
       (let-values ([(columns rows) (%cells view)])
         (if (and columns (< columns %narrowest-pair))
-            (eq-hashtable-set! %phones view #t)
+            (begin
+              (eq-hashtable-set! %phones view #t)
+              (unless (%list-buffer) (%make-list!)))
             (begin
               (eq-hashtable-delete! %phones view)
               (%show-list! view)))))
@@ -1062,6 +1073,7 @@
 (hooks:add! mode-hook %set-up)
 (hooks:add! views:drawn-ranges-changed %drawn-ranges-changed)
 (hooks:add! buffers:killed %killed)
+(hooks:add! proced:updated %list-updated)
 (tables:set! web:stylesheets 'monitor "monitor/monitor.css")
 (tables:set! status-line:segments window (status-line:right 45))
 (apply transient:add! menu "Panels" (append (%panel-entries) (list (transient:staying-command "P" "Next preset" next-preset 1))))

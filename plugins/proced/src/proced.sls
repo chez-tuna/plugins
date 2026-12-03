@@ -349,6 +349,9 @@
 (options:define-option goal-attribute args (lambda (v) (or (not v) (attribute? v)))
   "The attribute whose cell point goes to after moving and marking, and on a new list, or #f for none.")
 
+(options:define-option cut-to-view? #f boolean?
+  "Whether each row is cut, its last column ending in …, to the width of the view showing the list, so no row runs past the view's edge. Set locally.")
+
 (options:define-option detail-strip? #f boolean?
   "Whether proced:describe-process in this list shows the process in a strip above the list, which keeps the selection, rather than in a buffer of its own. Set locally.")
 
@@ -622,11 +625,11 @@
 
 (define (%row-start doc i) (if (= i 0) 1 (document:line-start doc (+ i 1))))
 
-(define (%cell-spans columns entries start-of)
+(define (%cell-spans columns entries start-of end-of)
   (let loop ([i 0] [es entries] [acc '()])
     (if (null? es)
         (reverse acc)
-        (let ([e (car es)] [line (start-of i)])
+        (let ([e (car es)] [line (start-of i)] [line-end (end-of i)])
           (loop (+ i 1) (cdr es)
                 (fold-left
                   (lambda (acc c)
@@ -636,9 +639,9 @@
                                        (max 0 (- (%column-width c) n)) 0)]
                            [from (+ line (%column-start c) offset)])
                       ;; As Emacs, an unknown value's ? carries no attribute.
-                      (if (or (= n 0) (and (not (eq? a tree)) (not (%value a row))))
+                      (if (or (= n 0) (>= from line-end) (and (not (eq? a tree)) (not (%value a row))))
                           acc
-                          (cons (list from (+ from n)
+                          (cons (list from (min line-end (+ from n))
                                       (append (list (cons 'proced-attribute (%attribute-name a))
                                                     (cons 'proced-pid (system-processes:row-pid row)))
                                               (let ([t (%refine-title a)]) (if t (list (cons 'title t)) '()))
@@ -759,6 +762,7 @@
          [saved (%save-places l b)])
     (buffers:with-buffer b
       (let* ([columns (%layout (%format-shown) entries)]
+             [width (and (cut-to-view?) (%view-width b))]
              [marks (%list-marks l)]
              [shown (make-eqv-hashtable)])
         (for-each (lambda (e) (hashtable-set! shown (system-processes:row-pid (%entry-row e)) #t)) entries)
@@ -766,7 +770,8 @@
           (vector-for-each (lambda (pid flag) (unless (hashtable-ref shown pid #f) (hashtable-delete! marks pid))) pids flags))
         (let ([text (apply string-append
                       (map (lambda (e)
-                             (string-append (%line-text columns e (hashtable-ref marks (system-processes:row-pid (%entry-row e)) #f))
+                             (string-append (%cut-line (%line-text columns e (hashtable-ref marks (system-processes:row-pid (%entry-row e)) #f))
+                                                       width)
                                             "\n"))
                            entries))])
           (buffers:with-read-only-inhibited b
@@ -775,7 +780,7 @@
         (%list-columns-set! l columns)
         (%list-header-set! l (%header-text columns))
         (let* ([doc (buffers:document b)] [n (document:length doc)] [start-of (lambda (i) (%row-start doc i))])
-          (buffers:set-spans! (buffers:layer b cells) 0 n (%cell-spans columns entries start-of))
+          (buffers:set-spans! (buffers:layer b cells) 0 n (%cell-spans columns entries start-of (lambda (i) (%line-end doc i))))
           (buffers:set-spans! (buffers:layer b %faces) 0 n (%face-spans l entries start-of)))
         (let ([name (%mode-name)])
           (call-as-owner %self (lambda () (options:set-local! modes:mode-name name))))))
@@ -797,6 +802,18 @@
     (updated b)))
 
 (define (%rebuild! l) (%rewrite! l 'command))
+
+(define (%view-width b)
+  (exists (lambda (view)
+            (let ([c (views:leading-client view)])
+              (and c (layout:view-node view)
+                   (let-values ([(columns rows) (views:body-size view c)]) columns))))
+          (views:showing b)))
+
+(define (%cut-line text width)
+  (if (and width (> (string-length text) width))
+      (string-append (substring text 0 (max 0 (- width 1))) "…")
+      text))
 
 (define (%drawn-lists) (keep views:drawn? (append (%lists-live) (%process-buffers-live))))
 

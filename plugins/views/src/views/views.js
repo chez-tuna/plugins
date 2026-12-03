@@ -15,7 +15,7 @@ function newState() {
     placed: null, hand: false, moving: false, scrolling: false, drag: null, handMoved: 0,
     held: null, wasAtEnd: false, edge: "top", edgeReported: null, pointShown: false,
     sent: null, owed: false, last: null, ask: null, named: null, showing: null,
-    reportedCells: null, reportedLeft: 0, reportedTop: 0, currentCells: null, map: null, lines: null, input: "mouse",
+    reportedCells: null, reportedLeft: 0, reportedTop: 0, currentCells: null, cellsKey: null, map: null, lines: null, input: "mouse",
   };
 }
 
@@ -1043,13 +1043,29 @@ window.addEventListener("datastar-fetch", (event) => {
   });
 }, { capture: true });
 
+// A screen that scales a view's text, or that brings or takes away an
+// element with cells of its own, changes the view's cells while its box
+// keeps its size, which the resize observer would not see.
+function cellsKey(view) {
+  return `${view.style.getPropertyValue("--views-text-scale")} ${view.querySelector("[data-body-cells]") !== null}`;
+}
+
 document.addEventListener("datastar-fetch", (event) => {
   if (event.detail.type !== "datastar-patch-elements") return;
   screens++;
   forgetCells();
   eachView((view) => {
     const st = states.get(view);
-    if (st === undefined) stateOf(view); else afterChange(view, st, false);
+    if (st === undefined) {
+      stateOf(view);
+      return;
+    }
+    const key = cellsKey(view);
+    if (key !== st.cellsKey) {
+      st.cellsKey = key;
+      st.currentCells = null;
+    }
+    afterChange(view, st, false);
   });
 });
 
