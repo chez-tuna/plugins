@@ -3,10 +3,10 @@
   (import (chezscheme) (procfs) (host) (timeseries) (system-processes rows))
 
   ;; A process's CPU time and storage counters are kept with its start,
-  ;; so a reused pid is not taken for the same process; account names are kept, since a lookup
-  ;; may ask a network directory. Nothing else is kept per process, so a
-  ;; process that changes its user, arguments or cgroup shows the change
-  ;; at the next reading.
+  ;; so a reused pid is not taken for the same process; account names
+  ;; are kept, since a lookup may ask a network directory. Nothing else is
+  ;; kept per process, so a process that changes its user, arguments or
+  ;; cgroup shows the change at the next reading.
   (define-record-type kept
     (sealed #t)
     (fields monotonic times users groups))

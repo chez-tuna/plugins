@@ -149,9 +149,13 @@
     color: var(--tuna-text-muted);
   }
 
+  /* A fact longer than the strip's column is cut with an ellipsis, as
+     btop cuts a command in its box. */
   .proced-strip-line {
     margin: 0;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--tuna-text-muted);
   }
 

@@ -1417,10 +1417,9 @@
     (buffers:with-buffer (%list-buffer l) (options:set-local! auto-update? (and on? #t)))
     (ask:message (formatted "Proced auto update ~a" (if on? "enabled" "disabled")))))
 
-;; One process: who it is, its figures now and charts of its history.
-;; Its figures and charts are drawn from the newest row and from metrics
-;; at each screen, so a reading edits nothing; only the identity block is
-;; text, written again when its text changes.
+;; A process buffer's figures and charts are drawn from the newest row
+;; and from metrics at each screen, so a reading edits nothing; only the
+;; identity block is text, so search and the region see it.
 
 (hooks:define-hook process-mode-hook "Called in each buffer that turns on proced:process-mode.")
 
@@ -1449,9 +1448,6 @@
 
 (define (%process-name pid) (formatted "*Process: ~a*" pid))
 
-;; Where a process is shown above its list, as btop's box, its charts sit
-;; side by side, each named with its series, and its facts beside them
-;; when the strip is wide enough for them.
 (options:define-option process-strip? #f boolean?
   "Whether a view draws its process buffer as a strip: the charts side by side with their keys, and the facts beside them. Set in a view.")
 
@@ -1503,14 +1499,7 @@
       [(%process-read? p) (haml (:p.proced-process-waiting "No such process"))]
       [else (haml (:p.proced-process-waiting "Waiting for a reading"))])))
 
-(define (%cut text cells)
-  (if (<= (string-length text) cells) text (string-append (substring text 0 (max 0 (- cells 1))) "…")))
-
-;; The facts take 1.2 of the strip's 4.2 shares, less their padding; a
-;; line is cut to them in its text, so no glyph is cut through.
-(define (%facts-cells view) (- (exact (floor (* (%strip-columns view) 12/42))) 3))
-
-(define (%strip-facts-html p cells)
+(define (%strip-facts-html p)
   (let ([row (%process-row p)])
     (if row
         (haml
@@ -1518,19 +1507,19 @@
             (:h2.proced-process-chart-title (system-processes:row-comm row) " "
               (:span.proced-strip-muted (number->string (system-processes:row-pid row))))
             (:p.proced-strip-line
-              (%cut (formatted "~a · up ~a · ~a" (or (%process-ended p) (system-processes:row-state row))
-                               (%time-text (system-processes:row-etime row)) (or (system-processes:row-user row) "")) cells))
+              (formatted "~a · up ~a · ~a" (or (%process-ended p) (system-processes:row-state row))
+                         (%time-text (system-processes:row-etime row)) (or (system-processes:row-user row) "")))
             (:p.proced-strip-line
-              (%cut (formatted "Parent ~a · threads ~a · nice ~a" (system-processes:row-ppid row)
-                               (system-processes:row-thcount row) (system-processes:row-nice row)) cells))
-            (:p.proced-strip-line (%cut (%args-text (%row-args row)) cells))))
+              (formatted "Parent ~a · threads ~a · nice ~a" (system-processes:row-ppid row)
+                         (system-processes:row-thcount row) (system-processes:row-nice row)))
+            (:p.proced-strip-line (%args-text (%row-args row)))))
         (%figures-html p))))
 
 (define (%draw-figures node view)
   (let ([p (%process-of (views:buffer view))])
     (cond
       [(not p) (haml (:dl.proced-process-figures))]
-      [(%strip? view) (%strip-facts-html p (%facts-cells view))]
+      [(%strip? view) (%strip-facts-html p)]
       [else (%figures-html p)])))
 
 (define (%panel-chart b node)
@@ -1737,7 +1726,6 @@
           [else (layout:select! (layout:display-buffer b))])
         (%follow-drawing! #f)))))
 
-;; The list's view and the strip above it, while one is open.
 (define %strips (make-weak-eq-hashtable))
 
 (define (%strip-of list-view)
@@ -1827,15 +1815,17 @@
             (if descending? "descending" "ascending"))))
 
 (define (%header-html l)
-  (let ([columns (%list-columns l)] [sorted (and (pair? (sort)) (car (sort)))] [mark (views:keymap-mark header-keymap)])
+  (let ([columns (%list-columns l)] [sorted (and (pair? (sort)) (car (sort)))] [mark (views:keymap-mark header-keymap)]
+        [width (and (cut-to-view?) (%view-width (%list-buffer l)))])
     (haml
       (:span.proced-header
         "  "
         (map (lambda (c)
                (let* ([a (%column-attribute c)]
-                      [name (if (%last-unpadded? columns c)
-                                (%attribute-header a)
-                                (%pad (%attribute-header a) (%column-width c) (%attribute-align a)))])
+                      [name (cond
+                              [(not (%last-unpadded? columns c)) (%pad (%attribute-header a) (%column-width c) (%attribute-align a))]
+                              [width (%cut-line (%attribute-header a) (max 0 (- width (%column-start c))))]
+                              [else (%attribute-header a)])])
                  (list
                    (haml (:button ([type "button"] [tabindex "-1"]
                                    [class (if (eq? a sorted) "proced-header-name proced-sorted" "proced-header-name")]

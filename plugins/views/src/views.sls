@@ -2680,8 +2680,6 @@
            (let ([a (fxmax from (line-gap-at (car gaps)))] [z (fxmin e (line-gap-to (car gaps)))])
              (loop (cdr gaps) z (append acc (drawn-items-of ctx node from a) (list (make-gap-mark a z)))))]))))
 
-  ;; A kind's shown clause names the children a view draws; the others'
-  ;; ranges are noted for the view's stops and drawn ranges.
   (define hidden-found (make-thread-parameter #f))
 
   (define shown-failed (make-weak-eq-hashtable))

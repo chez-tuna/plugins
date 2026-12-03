@@ -425,8 +425,6 @@
 
 (define (%sensor-name labels) (format "~a ~a" (car labels) (caddr labels)))
 
-;; A sensor's warning point is its max where that is below its critical
-;; point, else its critical point.
 (define (%limit-of labels)
   (let ([high (%latest sensors:temperature-max labels)] [critical (%latest sensors:temperature-crit labels)])
     (cond
@@ -583,8 +581,6 @@
                     (assertion-violation 'monitor:panel "a key row returned what is neither (haml) nor #f" row))
                   row))))
 
-;; Per view: whether it shows the dashboard alone, as on a phone, and
-;; whether it is paused.
 (define %phones (make-weak-eq-hashtable))
 (define %paused (make-weak-eq-hashtable))
 
@@ -727,8 +723,6 @@
 
 (define (%chart-atom) (charts:atom (list (cons 'group %group))))
 
-;; Each detail chart is named by a key of its series under it, as a
-;; legend would.
 (define (%draw-detail-chart node view)
   (let* ([b (views:buffer view)] [panel (%node-panel view (%enclosing view (%enclosing view node)))]
          [i (document:node-attribute node 'chart 0)]
@@ -845,8 +839,6 @@
     (%build! b)
     b))
 
-;;; The arrangement: the dashboard, and beside it the monitor's own list.
-
 (define %list-name "*Monitor processes*")
 
 (define (%list-buffer) (let ([b (buffers:find %list-name)]) (and b (buffers:live? b) b)))
@@ -858,7 +850,6 @@
   (state () (%monitor-list? (buffers:current)))
   (keymap processes-keymap))
 
-;; A list at least this wide shows the user and memory columns too.
 (define %wide-list 70)
 
 (define (%compact-format view)
@@ -867,7 +858,6 @@
         (list proced:pid proced:cpu proced:rss proced:args)
         (list proced:pid proced:user proced:thcount proced:cpu proced:memory proced:rss proced:args))))
 
-;; The list's columns follow its view's width, from the next reading.
 (define (%list-updated b)
   (when (%monitor-list? b)
     (let ([view (find layout:view-node (views:showing b))])
@@ -939,8 +929,6 @@
 (define (%dashboard-or-raise who)
   (or (%dashboard-buffer) (assertion-violation who "no *Monitor*")))
 
-(define (%title-of p) (%panel-title p))
-
 (define (%pressed-digit)
   (let ([e (keys:command-event)])
     (or (and (string? e) (string->number e)) (commands:prefix-number))))
@@ -954,13 +942,13 @@
            (begin (%end-list!) (ask:message "Panel Processes hidden"))
            (let ([v (%layout-view-of b)])
              (when v (%show-list! v) (ask:message "Panel Processes shown"))))]
-      [(not p) (error 'monitor:toggle-panel "No panel ~a" n)]
+      [(not p) (errorf 'monitor:toggle-panel "No panel ~a" n)]
       [(memq p (%state-hidden d))
        (%state-hidden-set! d (remq p (%state-hidden d)))
-       (ask:message (format "Panel ~a shown" (%title-of p)))]
+       (ask:message (format "Panel ~a shown" (%panel-title p)))]
       [else
        (%state-hidden-set! d (cons p (%state-hidden d)))
-       (ask:message (format "Panel ~a hidden" (%title-of p)))])
+       (ask:message (format "Panel ~a hidden" (%panel-title p)))])
     (%follow-drawing!)))
 
 (commands:define-command (next-preset [n (commands:prefix-number)])
@@ -969,7 +957,7 @@
          [i (modulo (+ (%state-preset d) n) (length all))] [chosen (list-ref all i)])
     (%state-preset-set! d i)
     (%state-hidden-set! d (filter (lambda (p) (not (memq p chosen))) (vector->list (%state-panels d))))
-    (ask:message (format "Preset ~a: ~{~a~^, ~}" (+ i 1) (map %title-of chosen)))
+    (ask:message (format "Preset ~a: ~{~a~^, ~}" (+ i 1) (map %panel-title chosen)))
     (%follow-drawing!)))
 
 (define (%clicked-or-point who)
