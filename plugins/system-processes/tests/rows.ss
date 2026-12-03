@@ -152,6 +152,35 @@
         (check-equal? 4242425 (system-processes:row-euid second))
         (check-equal? "/second.slice" (system-processes:row-cgroup second))))))
 
+(test "a row has its process's storage reads and writes; their rates are #f in its first reading, then bytes a second"
+  (sampler-test:point! link (fixture "proc-a"))
+  (sampler-test:wanting system-processes:source 3600
+    (lambda ()
+      (let ([first (row-of 4242)])
+        (check-equal? '(1048576 2097152 #f #f)
+          (list (system-processes:row-io-read first) (system-processes:row-io-write first)
+                (system-processes:row-io-read-rate first) (system-processes:row-io-write-rate first))))
+      (sampler-test:point! link (fixture "proc-b"))
+      (sampler-test:reading! system-processes:source)
+      (let ([second (row-of 4242)])
+        (check-equal? 6291456 (system-processes:row-io-write second))
+        (check-equal? 0.0 (system-processes:row-io-read-rate second))
+        (check (> (system-processes:row-io-write-rate second) 0))
+        (check-equal? #f (system-processes:row-io-read (row-of 1483)))))))
+
+(test "where the kernel refuses a process's io, its I/O is #f and the rest of its row is read"
+  (let ([tree (sampler-test:scratch "proc-refused")])
+    (sampler-test:copy-tree! (fixture "proc-a") tree)
+    (chmod (string-append tree "/4242/io") #o000)
+    (sampler-test:point! link tree)
+    (sampler-test:wanting system-processes:source 3600
+      (lambda ()
+        (let ([r (row-of 4242)])
+          (check-equal? '(#f #f #f #f)
+            (list (system-processes:row-io-read r) (system-processes:row-io-write r)
+                  (system-processes:row-io-read-rate r) (system-processes:row-io-write-rate r)))
+          (check-equal? '("worker" "--first") (system-processes:row-args r)))))))
+
 (test "a process that has run for no time has no lifetime CPU share, and the reading goes on"
   (sampler-test:point! link (fixture "proc-zero"))
   (sampler-test:wanting system-processes:source 3600

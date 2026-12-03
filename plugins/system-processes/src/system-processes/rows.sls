@@ -5,7 +5,7 @@
           cminflt-field cmajflt-field utime-field stime-field time-field cutime-field cstime-field ctime-field
           pri-field nice-field thcount-field start-field etime-field vsize-field rss-field cpu-usage-field
           cpu-average-field memory-share-field flags-field processor-field rtprio-field policy-field blkio-field
-          gtime-field cgroup-field boot-start-field)
+          gtime-field cgroup-field boot-start-field io-read-field io-write-field io-read-rate-field io-write-rate-field)
   (import (chezscheme))
 
   ;; A row crosses from the worker that reads it as plain data, an
@@ -23,7 +23,8 @@
   (define rss-field 32) (define cpu-usage-field 33) (define cpu-average-field 34) (define memory-share-field 35)
   (define flags-field 36) (define processor-field 37) (define rtprio-field 38) (define policy-field 39)
   (define blkio-field 40) (define gtime-field 41) (define cgroup-field 42) (define boot-start-field 43)
-  (define row-size 44)
+  (define io-read-field 44) (define io-write-field 45) (define io-read-rate-field 46) (define io-write-rate-field 47)
+  (define row-size 48)
 
   (define (row? v)
     (and (vector? v) (fx= (vector-length v) row-size) (eq? (vector-ref v 0) row-tag)))

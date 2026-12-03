@@ -2,8 +2,8 @@
   (export processes-reading)
   (import (chezscheme) (procfs) (host) (timeseries) (system-processes rows))
 
-  ;; A process's CPU time is kept with its start, so a reused pid is not
-  ;; taken for the same process; account names are kept, since a lookup
+  ;; A process's CPU time and storage counters are kept with its start,
+  ;; so a reused pid is not taken for the same process; account names are kept, since a lookup
   ;; may ask a network directory. Nothing else is kept per process, so a
   ;; process that changes its user, arguments or cgroup shows the change
   ;; at the next reading.
@@ -56,9 +56,15 @@
                   [etime (- (uptime-up uptime) start)]
                   [time (+ (proc-stat-user-time stat) (proc-stat-system-time stat))]
                   [ctime (+ (proc-stat-children-user-time stat) (proc-stat-children-system-time stat))]
-                  [earlier (hashtable-ref before-times pid #f)]
+                  [io (guard (c [(i/o-file-protection-error? c) #f]) (procfs-process-io fs pid))]
+                  [io-read (and io (proc-io-bytes-read io))]
+                  [io-write (and io (proc-io-bytes-written io))]
+                  [earlier (let ([e (hashtable-ref before-times pid #f)]) (and e (= (vector-ref e 0) start) e))]
+                  [rate (lambda (now i)
+                          (and now seconds earlier (positive? seconds) (vector-ref earlier i)
+                               (inexact (/ (- now (vector-ref earlier i)) seconds))))]
                   [v (make-vector row-size #f)])
-             (hashtable-set! times pid (cons start time))
+             (hashtable-set! times pid (vector start time io-read io-write))
              (vector-set! v 0 row-tag)
              (vector-set! v pid-field pid)
              (vector-set! v ppid-field (proc-stat-parent stat))
@@ -92,9 +98,11 @@
              (vector-set! v etime-field etime)
              (vector-set! v vsize-field (proc-stat-virtual stat))
              (vector-set! v rss-field (proc-stat-resident stat))
-             (vector-set! v cpu-usage-field
-               (and seconds earlier (= (car earlier) start) (positive? seconds)
-                    (inexact (/ (- time (cdr earlier)) seconds))))
+             (vector-set! v cpu-usage-field (rate time 1))
+             (vector-set! v io-read-field io-read)
+             (vector-set! v io-write-field io-write)
+             (vector-set! v io-read-rate-field (rate io-read 2))
+             (vector-set! v io-write-rate-field (rate io-write 3))
              (vector-set! v cpu-average-field (and (positive? etime) (inexact (/ time etime))))
              (vector-set! v memory-share-field
                (and memory (positive? memory) (inexact (min 1 (/ (proc-stat-resident stat) memory)))))

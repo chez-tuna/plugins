@@ -1,5 +1,6 @@
 #!tuna
-(import (sampler) (jobs) (hooks) (options) (only (procfs) make-procfs procfs-process-stat proc-stat-start-time)
+(import (sampler) (metrics) (owned) (jobs) (hooks) (options)
+        (only (procfs) make-procfs procfs-process-stat proc-stat-start-time)
         (only (process) pid-signal! pid-set-priority!) (rename (system-processes rows) (row? %row?)))
 
 (define (%restart-source root) (sampler:restart! source))
@@ -29,13 +30,57 @@
   (set! %rows rows)
   (set! %by-pid (make-eqv-hashtable))
   (for-each (lambda (r) (hashtable-set! %by-pid (row-field r pid-field) r)) rows)
+  (%record-watched! time)
   (updated))
+
+;; A watch is keyed by the process's pid and boot start, so a reused pid
+;; is another process; each owner keeps one entry a process.
+(define %watches (owned:make 'system-processes:watches))
+
+(define (%process-key r) (cons (row-field r pid-field) (row-field r boot-start-field)))
+
+(define (%watched-keys)
+  (fold-left (lambda (keys e) (let ([k (owned:entry-key e)]) (if (member k keys) keys (cons k keys))))
+             '() (owned:entries %watches)))
+
+(define (%record-watched! time)
+  (for-each
+    (lambda (key)
+      (let ([r (hashtable-ref %by-pid (car key) #f)])
+        (when (and r (equal? (row-field r boot-start-field) (cdr key)))
+          (let ([labels (list (car key) (cdr key))])
+            (for-each
+              (lambda (m i)
+                (let ([value (row-field r i)])
+                  (when value (metrics:record! m labels value time))))
+              (list cpu-usage rss io-read-rate io-write-rate)
+              (list cpu-usage-field rss-field io-read-rate-field io-write-rate-field))))))
+    (%watched-keys)))
+
+(define (watch r)
+  (%check-main-thread 'system-processes:watch)
+  (%check-row 'system-processes:watch r)
+  (owned:add! %watches (%process-key r) #t))
+
+(define (unwatch r)
+  (%check-main-thread 'system-processes:unwatch)
+  (%check-row 'system-processes:unwatch r)
+  (owned:withdraw! %watches (%process-key r)))
 
 (jobs:define-worker (%reader root emit receive)
   (import (sampler reading) (system-processes reading))
   (reading-loop processes-reading root emit receive))
 
 (sampler:define-source source %reader proc-root %record-rows)
+
+(metrics:define-metric cpu-usage (unit ratio) (labels pid boot-start) (source source)
+  (documentation "Cores a watched process used since the previous reading: 2.5 is 250 %."))
+(metrics:define-metric rss (unit bytes) (labels pid boot-start) (source source)
+  (documentation "A watched process's resident memory."))
+(metrics:define-metric io-read-rate (unit bytes-per-second) (labels pid boot-start) (source source)
+  (documentation "Storage bytes read for a watched process, per second."))
+(metrics:define-metric io-write-rate (unit bytes-per-second) (labels pid boot-start) (source source)
+  (documentation "Storage bytes written for a watched process, per second."))
 
 (define (rows)
   (%check-main-thread 'system-processes:rows)
@@ -111,3 +156,7 @@
 (define (row-gtime r) (%field 'system-processes:row-gtime r gtime-field))
 (define (row-cgroup r) (%field 'system-processes:row-cgroup r cgroup-field))
 (define (row-boot-start r) (%field 'system-processes:row-boot-start r boot-start-field))
+(define (row-io-read r) (%field 'system-processes:row-io-read r io-read-field))
+(define (row-io-write r) (%field 'system-processes:row-io-write r io-write-field))
+(define (row-io-read-rate r) (%field 'system-processes:row-io-read-rate r io-read-rate-field))
+(define (row-io-write-rate r) (%field 'system-processes:row-io-write-rate r io-write-rate-field))
