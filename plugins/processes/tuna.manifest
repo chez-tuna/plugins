@@ -5,11 +5,11 @@
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-unix-socket
   (git "https://github.com/jaybonthius/chez-unix-socket.git")
-  (commit "279d95095c6a369233588c0c0d8655612e66b3c8")
+  (commit "b7c52ef0efa4b48e221a8525ded3bbc76d3bfe8b")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/unix-socket/layout.ss"))
 (library chez-host
   (git "https://github.com/jaybonthius/chez-host.git")
-  (commit "d65e41db91288b58e4e6b01bfa31611e293d0744")
+  (commit "846befe76bfd30a834fd2dd68bd56c7f1bf6832e")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

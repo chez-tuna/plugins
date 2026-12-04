@@ -1,5 +1,5 @@
 #!tuna
-(import (processes))
+(import (processes) (plugins))
 
 (define (%run! program . arguments)
   (let-values ([(status output errors) (processes:run program arguments)])
@@ -25,6 +25,6 @@
       (%run! "git" "-C" checkout "archive" "-o" archive commit "src")
       (%run! "tar" "-x" "-f" archive "-C" scratch)
       (%make-folders! file)
-      (apply %run! "cc" "-O2" "-std=c11" "-fPIC" "-shared" (string-append "-I" scratch "/src") "-o" file
+      (apply %run! (plugins:c-compiler) "-O2" "-std=c11" "-fPIC" "-shared" (string-append "-I" scratch "/src") "-o" file
              (string-append scratch "/src/parser.c")
              (if (file-exists? scanner) (list scanner) '())))))

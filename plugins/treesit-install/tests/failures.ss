@@ -31,17 +31,17 @@
 
 (define path (getenv "PATH"))
 (define no-git (treesit-install-test:path-of! "no-git" '("cc")))
-(define no-cc (treesit-install-test:path-of! "no-cc" '("git")))
 (define no-cxx (treesit-install-test:path-of! "no-cxx" '("git" "cc" "rm" "mkdir")))
 
-(test "git and a C compiler are checked first, and their lack told; nothing is built"
+(test "git and the C compiler are checked first, and their lack told; nothing is built"
   (putenv "PATH" no-git)
   (treesit-install:grammar "pyish")
-  (putenv "PATH" no-cc)
-  (treesit-install:grammar "pyish")
   (putenv "PATH" path)
+  (putenv "CC" "no-such-cc")
+  (treesit-install:grammar "pyish")
+  (putenv "CC" "")
   (check-equal? '("Installing the tree-sitter grammar for python needs git, which is not on the PATH"
-                  "Installing the tree-sitter grammar for python needs a C compiler: cc, gcc or c99")
+                  "Installing the tree-sitter grammar for python needs the C compiler no-such-cc, which is not found")
                 (treesit-install-test:take-told!))
   (check-equal? '(#f #f) (list (file-exists? (treesit:grammar-file python)) (buffers:find "*treesit-install python*"))))
 

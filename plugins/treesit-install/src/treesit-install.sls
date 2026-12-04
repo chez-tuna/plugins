@@ -1,6 +1,6 @@
 #!tuna
 (import (languages) (treesit) (syntax-highlighting) (buffers) (modes) (commands) (ask) (runs) (processes) (hooks)
-        (options) (tables))
+        (options) (tables) (plugins))
 
 (define %self (current-owner))
 
@@ -9,7 +9,7 @@
 (options:define-option when-missing (missing ask) (lambda (v) (and (symbol? v) (enum-set-member? v (enum-set-universe (%missings)))))
   "What a buffer whose grammar built from source has no file does: ask whether to install it, always install it, or never.")
 
-(module %internals (handled? handle! grammars-folder other-files scratch-folder c-compiler cxx-compiler build-script
+(module %internals (handled? handle! grammars-folder other-files scratch-folder cxx-compiler build-script
                     builds)
 
   ;; By the grammar's file, its name and commit, so a new pin asks again.
@@ -38,8 +38,6 @@
 
   (define (scratch-folder grammar)
     (home-path (string-append "/.cache/tuna/grammars/" (languages:grammar-name grammar))))
-
-  (define (c-compiler) (exists processes:program-path '("cc" "gcc" "c99")))
 
   (define (cxx-compiler) (exists processes:program-path '("c++" "g++")))
 
@@ -87,10 +85,10 @@ rm -rf \"$3\"")
 
 (define (%build! grammar)
   (handle! grammar)
-  (let ([git (processes:program-path "git")] [cc (c-compiler)])
+  (let* ([git (processes:program-path "git")] [compiler (plugins:c-compiler)] [cc (processes:program-path compiler)])
     (cond
       [(not git) (%tell-cannot grammar "git, which is not on the PATH")]
-      [(not cc) (%tell-cannot grammar "a C compiler: cc, gcc or c99")]
+      [(not cc) (%tell-cannot grammar (format "the C compiler ~a, which is not found" compiler))]
       [else
        (ask:message (format "Installing the tree-sitter grammar for ~a…" (languages:grammar-name grammar)))
        (let ([b (call-as-owner %self
