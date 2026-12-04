@@ -85,7 +85,7 @@
     (set! %inputs '())
     found))
 
-(define (inputs-become expected) (test-runner:wait-until (lambda () (equal? expected (reverse %inputs)))))
+(define (inputs-become expected) (test-runner:wait-for-value expected (lambda () (reverse %inputs))))
 
 (define (%input buffer data)
   (set! %inputs (cons (list (buffers:name buffer) data (length (views:showing buffer))) %inputs))
@@ -124,9 +124,9 @@
 
 ;; Highlighting runs in a job, so a check waits until the spans are the
 ;; ones it expects.
-(define (faces-become b expected) (test-runner:wait-until (lambda () (equal? expected (faces b)))))
+(define (faces-become b expected) (test-runner:wait-for-value expected (lambda () (faces b))))
 
-(define (parens-become b expected) (test-runner:wait-until (lambda () (equal? expected (paren-texts b)))))
+(define (parens-become b expected) (test-runner:wait-for-value expected (lambda () (paren-texts b))))
 
 (tables:set! syntax-highlighting:highlighters "marks"
   (syntax-highlighting:make-highlighter %marks (list syntax-highlighting:faces parens) %input))

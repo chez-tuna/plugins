@@ -15,7 +15,7 @@
 
 (define (new-home name)
   (let ([home (string-append (getenv "HOME") "/" name)])
-    (test-runner:make-home! home)
+    (test-runner:make-home! home "held/init.ss")
     home))
 
 (define (in-home home file) (string-append home "/" file))

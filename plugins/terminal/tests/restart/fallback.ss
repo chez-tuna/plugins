@@ -1,9 +1,7 @@
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test))
 
 (test "a shell whose holder is gone, as after a reboot, comes back as its screen and scrollback, a line saying the shell ended, and a new shell in its last folder; the command does not run again"
-  (test-runner:wait-until (lambda () (buffers:find "*terminal*")))
-  (let ([t (buffers:find "*terminal*")])
-    (check (terminal:terminal? t))
+  (let ([t (terminal-test:running "*terminal*")])
     (terminal-test:wait-for t "$ ")
     (terminal:send! t "pwd\r")
     (terminal-test:wait-for t "\n/tmp\n$ ")

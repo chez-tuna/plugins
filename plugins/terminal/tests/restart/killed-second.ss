@@ -2,8 +2,7 @@
 
 (test "after a SIGKILL with no screen saved, the terminal replays the shell's kept output: its screen is as an uninterrupted run's, and each title change, bell and reply happens once"
   (check-equal? '(("one") 1) (call-with-input-file "seen" read))
-  (test-runner:wait-until (lambda () (buffers:find "*terminal*")))
-  (let ([t (buffers:find "*terminal*")] [asker (buffers:find "*sh*")])
+  (let ([t (terminal-test:running "*terminal*")] [asker (terminal-test:running "*sh*")])
     (terminal-test:wait-for t "\nlate\n$ ")
     (check-equal? '("$ printf '\\033]0;one\\007\\007'; cd /tmp; seq 1 3" "1" "2" "3"
                     "$ sleep 1; printf '\\033]0;two\\007\\007'; echo late" "late" "$ ")

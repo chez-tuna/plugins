@@ -67,11 +67,8 @@
                  [else (loop (cdr spans) (cons (list start end face) acc))])))))]))
 
 ;; Highlighting runs in a job, so a check waits until the colours are the
-;; ones it expects, and names the colours there when they never are.
-(define (runs-become b expected)
-  (guard (c [(and (who-condition? c) (eq? (condition-who c) 'test-runner:wait-until))
-             (errorf 'treesit-test:runs-become "~s has ~s, not ~s" (buffers:name b) (runs b) expected)])
-    (test-runner:wait-until (lambda () (equal? expected (runs b))))))
+;; ones it expects.
+(define (runs-become b expected) (test-runner:wait-for-value expected (lambda () (runs b))))
 
 (define (line-start b line) (document:line-start (buffers:document b) line))
 

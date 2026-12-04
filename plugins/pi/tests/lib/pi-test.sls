@@ -24,7 +24,7 @@
 
 (define (saved-items chat) (filter pi:item-entry-id (pi:chat-transcript chat)))
 
-(define (idle chat) (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'idle))))
+(define (idle chat) (test-runner:wait-for-value 'idle (lambda () (pi:chat-activity chat))))
 
 ;; A chat asks Pi four things as it starts, and a test speaks for Pi only
 ;; once their answers are taken in.
@@ -63,7 +63,7 @@
     (advice-add! report keep)
     (guard (c [#t (advice-remove! report keep) (raise c)])
       (thunk)
-      (test-runner:wait-until (lambda () (>= (length reported) count))))
+      (test-runner:wait-until (lambda () (>= (length reported) count)) (lambda () (map message-of reported))))
     (advice-remove! report keep)
     (map message-of (reverse reported))))
 
@@ -82,12 +82,12 @@
   (set! %barriers (+ %barriers 1))
   (let ([text (format "barrier ~a" %barriers)])
     (test-pi:say! f (test-pi:ui-request text "set_editor_text" (cons "text" text)))
-    (test-runner:wait-until (lambda () (member text %editor-texts)))))
+    (test-runner:wait-until (lambda () (member text %editor-texts)) (lambda () %editor-texts))))
 
 ;; Pi's answers reach a chat in order with what it says, so a test that
 ;; speaks for Pi waits until the answers to what it was asked are taken in.
 (define (answered f count)
-  (test-runner:wait-until (lambda () (>= (length (test-pi:requests f)) count)))
+  (test-runner:wait-until (lambda () (>= (length (test-pi:requests f)) count)) (lambda () (test-pi:requests f)))
   (barrier f))
 
 (define (editor-texts) (remp (lambda (t) (and (> (string-length t) 8) (string=? "barrier " (substring t 0 8)))) (reverse %editor-texts)))

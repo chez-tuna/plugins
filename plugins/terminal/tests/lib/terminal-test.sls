@@ -29,6 +29,14 @@
 
 (define (screen-has? t part) (and (index-of (terminal:screen-text t) part) #t))
 
+;; A terminal restored at start is a buffer before its program is
+;; reattached or started again, and refuses input until then.
+(define (running name)
+  (test-runner:wait-until
+    (lambda () (let ([b (buffers:find name)]) (and b (terminal:terminal? b) (terminal:process b))))
+    (lambda () (map buffers:name (buffers:all))))
+  (buffers:find name))
+
 ;; A program's output reaches the screen on the main thread as processes
 ;; delivers it, so a check waits for the text it expects.
 (define (wait-for t part)

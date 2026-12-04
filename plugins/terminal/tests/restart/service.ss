@@ -4,8 +4,7 @@
 
 (cond
   [(file-exists? "service-notes")
-   (test-runner:wait-until (lambda () (buffers:find "*terminal*")))
-   (let ([t (buffers:find "*terminal*")])
+   (let ([t (terminal-test:running "*terminal*")])
      (terminal:send! t "echo again\r")
      (terminal-test:wait-for t "\nagain\n$ ")
      (note! (list 'reattached (processes:pid (terminal:process t)))))]

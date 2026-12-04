@@ -12,9 +12,9 @@
 
 ;; A fixed pause below stands only where the claim is that nothing shows
 ;; for a time longer than echo-keystrokes.
-(define (shows text) (test-runner:wait-until (lambda () (equal? text (echo)))))
+(define (shows text) (test-runner:wait-for-value text echo))
 
-(define (shows-for client text) (test-runner:wait-until (lambda () (equal? text (echo client)))))
+(define (shows-for client text) (test-runner:wait-for-value text (lambda () (echo client))))
 
 (define (undefined-during thunk)
   (map condition-message (echo-area-test:reports-during thunk)))

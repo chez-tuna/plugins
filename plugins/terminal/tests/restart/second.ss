@@ -1,9 +1,8 @@
 (import (tuna) (test) (test-runner) (buffers) (processes) (terminal) (terminal-test))
 
 (test "after a restart the shell's terminal comes back with its screen and scrollback and the same shell, which goes on in its folder; what it wrote meanwhile appears once"
-  (test-runner:wait-until (lambda () (buffers:find "*terminal*")))
-  (let ([t (buffers:find "*terminal*")])
-    (check (terminal:terminal? t))
+  (let ([t (terminal-test:running "*terminal*")])
+    (terminal-test:running "*sleep*")
     (terminal-test:wait-for t "\n33\n$ ")
     (check-equal? (call-with-input-file "shell-pid" read) (processes:pid (terminal:process t)))
     (terminal:send! t "pwd\r")
