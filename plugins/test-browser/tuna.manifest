@@ -1,3 +1,6 @@
+;; chez-cdp finds Chromium by a Linux name, and Chrome on macOS ends with
+;; SIGTRAP under its flags.
+(system linux)
 (library chez-cdp
   (git "https://github.com/jaybonthius/chez-cdp.git")
   (commit "07affd4b4a5da5e731584ecc30edd8f0e0dd3d49")
@@ -10,6 +13,6 @@
   (build))
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "86ce39b411a45d86f84780badf245cf673603f0b")
+  (commit "5736ae0823d837eedfe009a53926b5b494b84b28")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))

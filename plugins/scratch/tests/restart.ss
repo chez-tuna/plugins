@@ -1,5 +1,12 @@
 (import (saved) (tuna) (test) (test-runner) (processes))
 
+;; The shell that waits for the Tuna says how it ended: dash "Killed",
+;; macOS's sh "Killed: 9" with the command.
+(define (said-killed? errors)
+  (let ([n (string-length errors)])
+    (let loop ([i 0])
+      (and (<= (+ i 6) n) (or (string=? "Killed" (substring errors i (+ i 6))) (loop (+ i 1)))))))
+
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
     (check-equal? 0 status)
@@ -15,12 +22,11 @@
     (passes "restart/first.ss" home)
     (passes "restart/second.ss" home)))
 
-;; The shell that waits for the Tuna says how it ended.
 (test "after a crash a scratch buffer comes back as the last batch written left it"
   (let ([home (made-home "crashed" "restart/init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/crash-first.ss" home)])
       (check-equal? 137 status)
-      (check-equal? "Killed\n" errors))
+      (check (said-killed? errors)))
     (passes "restart/crash-second.ss" home)))
 
 (define (saved-index-file home) (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(scratch) '%scratches)))

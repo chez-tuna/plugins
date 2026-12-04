@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (plain-data))
+(import (plugins) (plain-data) (only (host) host-sync-file!))
 
 ;; stored is value as it was when set, and initial-copy initial as it was
 ;; when defined, in copies no other code holds, so the writer can print
@@ -261,13 +261,6 @@
                 (%replace-file! file (%request-value r)))))
         (loop)))))
 
-;; Without fsync a rename can reach the disk before the data it names, so
-;; a crash could leave an empty or partial file in place of the old one.
-(define %fsync
-  (begin
-    (load-shared-object #f)
-    (foreign-procedure __collect_safe "fsync" (int) int)))
-
 ;; The printer's parameters are whatever the thread's code set; the stored
 ;; text must read back as the same value in a later process. Plain data may
 ;; share structure, which printed without labels can grow exponentially.
@@ -298,7 +291,10 @@
           (lambda ()
             (%write-saved-value v p)
             (flush-output-port p)
-            (unless (fx= (%fsync (port-file-descriptor p)) 0)
+            ;; Unflushed, a rename can reach the disk before the data it
+            ;; names, so a crash could leave an empty or partial file in
+            ;; place of the old one.
+            (unless (fx= (host-sync-file! (port-file-descriptor p)) 0)
               (errorf 'saved:set! "cannot write ~a to disk" temporary)))
           (lambda () (close-port p))))
       (rename-file temporary file))))

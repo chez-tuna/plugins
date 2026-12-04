@@ -20,13 +20,12 @@
   (import (rnrs)
           (only (chezscheme) add-duration bytevector chmod clear-output-port condition-broadcast condition-signal
                 condition-wait console-error-port current-directory current-time default-library-search-handler
-                define-ftype delete-directory display-condition file-regular? foreign-alloc foreign-free
-                foreign-procedure foreign-ref foreign-set! foreign-sizeof fork-thread format fprintf ftype-ref
-                ftype-sizeof fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
-                library-extensions make-condition make-ftype-pointer make-mutex make-time mutex-acquire
+                delete-directory display-condition file-regular? foreign-procedure fork-thread format fprintf
+                fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
+                library-extensions make-condition make-mutex make-time mutex-acquire
                 mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-second time>=? void
                 with-interrupts-disabled with-mutex)
-          (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing?))
+          (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
 
   (define poster #f)
 
@@ -381,42 +380,7 @@
         (map (lambda (b) (let ([s (string-downcase (number->string b 16))]) (if (fx< b 16) (string-append "0" s) s)))
              (bytevector->u8-list bytes)))))
 
-  (define-ftype passwd
-    (struct [name uptr] [password uptr] [uid unsigned-32] [gid unsigned-32] [gecos uptr] [home uptr] [shell uptr]))
-
-  (define (c-string address)
-    (let ([n (let loop ([i 0]) (if (fx= (foreign-ref 'unsigned-8 address i) 0) i (loop (fx+ i 1))))])
-      (let ([bytes (make-bytevector n)])
-        (do ([i 0 (fx+ i 1)]) ((fx= i n) (utf8->string bytes))
-          (bytevector-u8-set! bytes i (foreign-ref 'unsigned-8 address i))))))
-
-  (define (foreign-string s)
-    (let* ([bytes (string->utf8 s)] [n (bytevector-length bytes)] [address (foreign-alloc (fx+ n 1))])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) (foreign-set! 'unsigned-8 address n 0) address)
-        (foreign-set! 'unsigned-8 address i (bytevector-u8-ref bytes i)))))
-
-  ;; The lookup can wait on a network directory, so it runs on a spawning
-  ;; thread with collection allowed; getpwnam and getpwuid return one
-  ;; static entry that two spawning threads would share.
-  (define user-entry (foreign-procedure __collect_safe "getpwnam_r" (uptr uptr uptr size_t uptr) int))
-  (define own-entry (foreign-procedure __collect_safe "getpwuid_r" (unsigned-32 uptr uptr size_t uptr) int))
   (define user-id (foreign-procedure "getuid" () unsigned-32))
-  (define erange 34)
-
-  (define (passwd-home lookup)
-    (let ([entry (foreign-alloc (ftype-sizeof passwd))] [found (foreign-alloc (foreign-sizeof 'uptr))])
-      (let retry ([size 1024])
-        (let* ([buffer (foreign-alloc size)]
-               [error (lookup entry buffer size found)]
-               [home (and (fx= error 0) (not (fx= (foreign-ref 'uptr found 0) 0))
-                          (c-string (ftype-ref passwd (home) (make-ftype-pointer passwd entry))))])
-          (foreign-free buffer)
-          (cond
-            [(fx= error erange) (retry (fx* size 2))]
-            [else
-             (foreign-free entry)
-             (foreign-free found)
-             home])))))
 
   ;; Chez expands a leading ~ or ~user in every file name it opens, so
   ;; Tuna's paths keep the ~ as typed; the system does not expand a
@@ -426,12 +390,8 @@
         (let* ([n (string-length directory)]
                [end (let loop ([i 1]) (if (or (fx= i n) (char=? (string-ref directory i) #\/)) i (loop (fx+ i 1))))]
                [home (if (fx= end 1)
-                         (or (getenv "HOME")
-                             (passwd-home (lambda (entry buffer size found) (own-entry (user-id) entry buffer size found))))
-                         (let* ([name (foreign-string (substring directory 1 end))]
-                                [home (passwd-home (lambda (entry buffer size found) (user-entry name entry buffer size found)))])
-                           (foreign-free name)
-                           home))])
+                         (or (getenv "HOME") (host-user-home))
+                         (host-user-home (substring directory 1 end)))])
           (if home (string-append home (substring directory end n)) directory))
         directory))
 
@@ -908,8 +868,7 @@
   ;; however much its log holds, so a longer frame is a broken peer's.
   (define frame-limit (* 16 1024 1024))
 
-  ;; Linux's limit for a socket's path, which chez-unix-socket checks.
-  (define path-limit 107)
+  (define path-limit (unix-socket-path-limit))
 
   (define (datum->bytes d)
     (string->utf8 (call-with-string-output-port (lambda (port) (write d port)))))
@@ -1217,7 +1176,7 @@
 
   (define-record-type place
     (sealed #t)
-    (fields socket-folder instance-key data-folder log-folder setsid tuna script directories systemd-run))
+    (fields socket-folder instance-key data-folder log-folder tuna script directories systemd-run))
 
   (define (launch-holder! p program arguments options environment starter mode place)
     (let* ([id (process-id p)]
@@ -1265,9 +1224,13 @@
 
   ;; A unit's stop ends every process in its control group, so a holder
   ;; started in Tuna's own unit would end with it; a scope of its own
-  ;; keeps it apart.
+  ;; keeps it apart. The shell, in a session of its own, starts the holder
+  ;; in the background and ends, so the holder is no child of this Tuna,
+  ;; which a restart replaces in place, and is adopted by the system. It is
+  ;; named by its path, since a configuration may change the PATH.
   (define (spawn-holder! place id spec log)
-    (let ([holder (list (place-setsid place) "-f" (place-tuna place) "--script" (place-script place) (place-directories place) spec)]
+    (let ([holder (list "/bin/sh" "-c" "\"$@\" &" "sh" (place-tuna place) "--script" (place-script place)
+                        (place-directories place) spec)]
           [systemd-run (place-systemd-run place)])
       (unless (and systemd-run
                    (eqv? 0 (run-quietly systemd-run
@@ -1278,7 +1241,7 @@
           (set! warned-unit? #t)
           (warn! "systemd-run failed, so held programs end when Tuna's unit stops"))
         (unless (eqv? 0 (run-quietly (car holder) (cdr holder) log))
-          (error 'processes "cannot run setsid")))))
+          (error 'processes "cannot start a holder")))))
 
   (define (run-quietly program arguments log)
     (guard (c [(native-system-error? c) #f])

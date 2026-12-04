@@ -14,7 +14,11 @@
 
 (test "a query takes no optional lock: git status does not refresh the index for a file whose time changed"
   (let ([before (index-bytes)])
-    (git-test/repositories:run! "lk" "touch" "-d" (format "@~a" (+ (time-second (current-time)) 10)) "f1.txt")
+    (git-test/repositories:run! "lk" "touch" "-t"
+      (let ([d (time-utc->date (make-time 'time-utc 0 (+ (time-second (current-time)) 10)))])
+        (format "~4,'0d~2,'0d~2,'0d~2,'0d~2,'0d.~2,'0d" (date-year d) (date-month d) (date-day d) (date-hour d)
+          (date-minute d) (date-second d)))
+      "f1.txt")
     (check-equal? '() (git:status-entries (git:status repo)))
     (check-equal? before (index-bytes))))
 

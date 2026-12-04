@@ -6,12 +6,12 @@
   (build))
 (library chez-host
   (git "https://github.com/jaybonthius/chez-host.git")
-  (commit "9a670db6322266770a398acbac7d3a277a3ca401")
+  (commit "d65e41db91288b58e4e6b01bfa31611e293d0744")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "86ce39b411a45d86f84780badf245cf673603f0b")
+  (commit "5736ae0823d837eedfe009a53926b5b494b84b28")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-timeseries

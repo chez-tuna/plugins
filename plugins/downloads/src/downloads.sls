@@ -72,7 +72,7 @@
 
 (define-syntax artifact
   (lambda (x)
-    (define platforms '(linux-x86_64 linux-aarch64 any))
+    (define platforms '(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 any))
     (syntax-case x ()
       [(_ title version [name value] ...)
        (for-all identifier? #'(name ...))
@@ -131,6 +131,8 @@
   (case (machine-type)
     [(ta6le) 'linux-x86_64]
     [(tarm64le) 'linux-aarch64]
+    [(ta6osx) 'macos-x86_64]
+    [(tarm64osx) 'macos-aarch64]
     [else (machine-type)]))
 
 (define (%entry-of a)
@@ -273,8 +275,12 @@
     (let-values ([(status output)
                   (%run log "curl" (list "--fail" "--silent" "--show-error" "--location" "--continue-at" "-" "--output" part address) #f)])
       (unless (eqv? status 0) (fail-with output)))
-    (let-values ([(status output) (%run log "sha256sum" '("--check") (format "~a  ~a\n" (%entry-sha256 entry) part))])
-      (unless (eqv? status 0)
+    ;; macOS's sha256sum fails a --check list read from its input, so the
+    ;; hash it prints is compared here.
+    (let*-values ([(status output) (%run log "sha256sum" (list part) #f)]
+                  [(printed) (utf8->string output)])
+      (unless (and (eqv? status 0) (fx>= (string-length printed) 64)
+                   (string-ci=? (%entry-sha256 entry) (substring printed 0 64)))
         (delete-file part #f)
         (%not-fetched (reason wrong-hash) (format "The download of ~a has the wrong SHA-256; see ~a" title (%shown log)))))
     (make-folders! folder)

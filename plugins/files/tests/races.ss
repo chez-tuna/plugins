@@ -174,17 +174,20 @@
         (apply start worker input (lambda (v) (when (eq? t renamer) (cancel-task t 'quit)) (on-result v)) on-end)
         (apply start worker input on-result on-end))))
 
-(test "across file systems a rename copies then deletes; a quit once the copy is whole finds the buffer on the copy"
-  (let ([other (format "/dev/shm/tuna-races-~a" (get-process-id))])
-    (files:make-folder other)
-    (advice-add! jobs:start quit-at-first-value)
-    (check-equal? 'quit (quitting-call (lambda () (files:rename-file "~/after.txt" (string-append other "/after.txt")))))
-    (set! renamer #f)
-    (advice-remove! jobs:start quit-at-first-value)
-    (check-equal? (list (string-append other "/after.txt") '("after.txt" "after.txt") "before\n")
-      (list (files:path moving) renamed (files-test:read-text (string-append other "/after.txt"))))
-    (files:delete-file other)
-    (hooks:remove! files:after-rename note-rename)))
+;; /dev/shm is a second file system where it exists.
+(if (file-directory? "/dev/shm")
+  (test "across file systems a rename copies then deletes; a quit once the copy is whole finds the buffer on the copy"
+    (let ([other (format "/dev/shm/tuna-races-~a" (get-process-id))])
+      (files:make-folder other)
+      (advice-add! jobs:start quit-at-first-value)
+      (check-equal? 'quit (quitting-call (lambda () (files:rename-file "~/after.txt" (string-append other "/after.txt")))))
+      (set! renamer #f)
+      (advice-remove! jobs:start quit-at-first-value)
+      (check-equal? (list (string-append other "/after.txt") '("after.txt" "after.txt") "before\n")
+        (list (files:path moving) renamed (files-test:read-text (string-append other "/after.txt"))))
+      (files:delete-file other)
+      (hooks:remove! files:after-rename note-rename)))
+  (test-runner:skip-test "a quit after a copy across file systems" "no /dev/shm, a second file system"))
 
 (define (stop-at-start start worker input on-result . on-end)
   (let ([j (apply start worker input on-result on-end)])

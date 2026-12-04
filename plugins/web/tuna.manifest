@@ -2,7 +2,7 @@
 ;; build goes there.
 (library chez-h2o
   (git "https://github.com/jaybonthius/chez-h2o.git")
-  (commit "b66d11ee4cff9ecc7db0ca7de3cb167aa0d4e0d8")
+  (commit "1effcbb1a94988abf86aa5e70811e40a26163a48")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "h2o" "H2O_BUILD=src/h2o/build/h2o"))
 (library chez-json

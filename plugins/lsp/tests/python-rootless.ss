@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (buffers) (document) (views) (layout)
-        (files) (xref) (processes) (diagnostics) (python) (lsp) (lsp-test servers) (lsp-test installed))
+        (files) (xref) (processes) (projects) (diagnostics) (python) (lsp) (lsp-test servers) (lsp-test installed))
 
 (lsp-test/installed:require-programs! '("basedpyright-langserver" "ruff" "python3"))
 
@@ -70,10 +70,14 @@
   (let-values ([(status output errors) (processes:run "python3" '("-c" "import colorsys; print(colorsys.__file__, end='')"))])
     (utf8->string output)))
 
-(test "basedpyright with no root checks a standard library file it is given"
-  (let ([s (lsp-test/servers:visit! (standard-library-file))])
-    (test-runner:wait-until (lambda () (exists from-basedpyright? (messages s))))
-    (check-equal? '(#f #f) (roots s))))
+;; Homebrew's Python, on an Apple silicon Mac, lies in a git repository.
+(if (projects:find (standard-library-file))
+    (test-runner:skip-test "basedpyright with no root checks a standard library file it is given"
+      "this Python's standard library is in a project")
+    (test "basedpyright with no root checks a standard library file it is given"
+      (let ([s (lsp-test/servers:visit! (standard-library-file))])
+        (test-runner:wait-until (lambda () (exists from-basedpyright? (messages s))))
+        (check-equal? '(#f #f) (roots s)))))
 
 (test "a folder with pyproject.toml and no repository is the root of both servers, though a setup.py lies nearer"
   (let ([c (lsp-test/servers:visit! (in-home "/tool/pkg/c.py"))])

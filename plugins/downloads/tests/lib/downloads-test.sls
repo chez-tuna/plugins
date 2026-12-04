@@ -61,6 +61,10 @@
       [linux-x86_64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
                       (unpacked-size tool-files) "bin/tool")]
       [linux-aarch64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
+                       (unpacked-size tool-files) "bin/tool")]
+      [macos-x86_64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
+                      (unpacked-size tool-files) "bin/tool")]
+      [macos-aarch64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
                        (unpacked-size tool-files) "bin/tool")])))
 
 (define (path-of! name programs)

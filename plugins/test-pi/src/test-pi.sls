@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (hooks) (json) (test-runner))
+(import (processes) (hooks) (json) (test-runner) (only (process) pid-alive?))
 
 (define-record-type (%fake %make-fake fake?)
   (sealed #t)
@@ -127,7 +127,7 @@
 (define %earlier
   (let ([file (string-append %fakes-folder "/started")])
     (if (file-exists? file)
-        (filter (lambda (pid) (and pid (file-exists? (format "/proc/~a" pid))))
+        (filter (lambda (pid) (and pid (pid-alive? pid)))
                 (map string->number (%lines (%file-text file))))
         '())))
 

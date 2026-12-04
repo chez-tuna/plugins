@@ -42,7 +42,7 @@
   (check-equal? (getenv "HOME") (output-line "pwd" '() "~"))
   (check-equal? (string-append (getenv "HOME") "/sub") (output-line "pwd" '() "~/sub"))
   (let ([user (output-line "id" '("-un") #f)])
-    (check-equal? (output-line "sh" (list "-c" (string-append "getent passwd " user " | cut -d: -f6")) #f)
+    (check-equal? (output-line "sh" (list "-c" (string-append "cd ~" user " && pwd -P")) #f)
                   (output-line "pwd" '() (string-append "~" user))))
   (check-equal? "cannot run pwd: No such file or directory"
     (error-message (lambda () (processes:run "pwd" '() #f (processes:options [directory "~no-such-user/sub"]))))))

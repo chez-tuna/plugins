@@ -32,10 +32,15 @@
     (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
+;; SIGUSR1 is 10 on Linux, 30 on macOS.
+(define usr1-number
+  (let-values ([(status output errors) (processes:run "perl" '("-MPOSIX" "-e" "print SIGUSR1"))])
+    (string->number (utf8->string output))))
+
 (test "at SIGUSR1, which no plugin handles, programs on pipes end within 2 s with their groups"
   (let-values ([(tuna r home) (start-tuna "terminated" "quitting/staying.ss" processes-test/quitting:kinds)])
     (processes:signal! tuna (processes:signal usr1))
-    (check-equal? '(exit -10) (car (reverse (processes-test/recorder:wait-for-exit r))))
+    (check-equal? (list 'exit (- usr1-number)) (car (reverse (processes-test/recorder:wait-for-exit r))))
     (check (ended-kinds home '("staying" "leaving" "ignoring" "terminal")))
     (left-group-runs-on home)))
 
@@ -75,13 +80,13 @@
     (check-equal? '(exit -9) (car (reverse (processes-test/recorder:wait-for-exit r))))
     (check (ended-kinds home '("before" "after")))))
 
-;; Tuna finds its plugins' libraries with git, which it runs through env
-;; and setsid; the PATH holds those and no sh.
+;; Tuna finds its plugins' libraries with git, which it runs through env;
+;; the PATH holds those and no sh.
 (define (path-without-sh folder)
   (for-each
     (lambda (program)
       (processes:run "ln" (list "-s" (processes:program-path program) (string-append folder "/" program))))
-    '("git" "setsid" "env"))
+    '("git" "env"))
   folder)
 
 (test "when sh cannot start the watcher, processes warns and programs still start"

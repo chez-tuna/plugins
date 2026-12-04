@@ -1,5 +1,12 @@
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (buffers) (timers) (processes)
-        (processes-test holding) (processes-test fake-holder))
+        (processes-test holding) (processes-test fake-holder) (only (plugins files) runtime-folder string-prefix?))
+
+;; The shell that waits for the Tuna says how it ended: dash "Killed",
+;; macOS's sh "Killed: 9" with the command.
+(define (said-killed? errors)
+  (let ([n (string-length errors)])
+    (let loop ([i 0])
+      (and (<= (+ i 6) n) (or (string=? "Killed" (substring errors i (+ i 6))) (loop (+ i 1)))))))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
@@ -24,12 +31,36 @@
       (check (processes-test/holding:running? pid)))
     (passes "held/second.ss" home)))
 
-;; The shell that waits for the Tuna says how it ended.
+;; A holder's socket is HELD/KEY/ID.new, KEY and ID 16 hexadecimal digits
+;; each; macOS's limit, 103 bytes, is Linux's less 4.
+(test "without XDG_RUNTIME_DIR or TUNA_TMPDIR, the longest socket path of a held program fits macOS's limit"
+  (let ([runtime (getenv "XDG_RUNTIME_DIR")] [tmpdir (getenv "TUNA_TMPDIR")])
+    (putenv "XDG_RUNTIME_DIR" "")
+    (putenv "TUNA_TMPDIR" "")
+    (let ([folder (runtime-folder)])
+      (putenv "XDG_RUNTIME_DIR" (or runtime ""))
+      (putenv "TUNA_TMPDIR" (or tmpdir ""))
+      (check (string-prefix? "/tmp/tuna-" folder))
+      (check (<= (string-length (string-append folder "/held/" (make-string 16 #\k) "/" (make-string 16 #\i) ".new"))
+                 103)))))
+
+;; macOS has no setsid program; one that fails stands in for it here.
+(test "a held program needs no setsid program to outlive its Tuna"
+  (let ([home (new-home "no-setsid")] [path (getenv "PATH")] [bin (string-append (getenv "HOME") "/failing-setsid")])
+    (mkdir bin)
+    (call-with-output-file (string-append bin "/setsid") (lambda (p) (put-string p "#!/bin/sh\nexit 1\n")))
+    (chmod (string-append bin "/setsid") #o755)
+    (putenv "PATH" (string-append bin ":" path))
+    (let-values ([(status errors) (test-runner:run-file "held/first.ss" home)])
+      (putenv "PATH" path)
+      (check-equal? '(0 "") (list status errors)))
+    (passes "held/second.ss" home)))
+
 (test "a held program outlives a SIGKILL of its Tuna, and the next Tuna reattaches it as after an exit"
   (let ([home (new-home "killed")])
     (let-values ([(status errors) (test-runner:run-file "held/killed.ss" home)])
       (check-equal? 137 status)
-      (check-equal? "Killed\n" errors))
+      (check (said-killed? errors)))
     (passes "held/second.ss" home)))
 
 (test "with processes:hold? off, a held start runs the program in Tuna, unheld"
@@ -98,16 +129,20 @@
 
 (test "input past 16 MiB in one send reaches a held program whole"
   (let* ([r (processes-test/holding:make-recorder)]
-         [p (processes-test/holding:start r '("sh" "-c" "head -c 17000000 | wc -c") 'wait)])
+         [p (processes-test/holding:start r '("sh" "-c" "head -c 17000000 | wc -c | tr -d ' '") 'wait)])
     (processes:send! p (make-bytevector 17000000 65))
     (check-equal? 0 (processes-test/holding:wait-for-exit r))
     (check-equal? "17000000\n" (processes-test/holding:text r))))
 
 (test "without XDG_RUNTIME_DIR, every folder on the way to the sockets must be the user's alone, since others may write the one they are in"
+  ;; A folder of the test's own in /tmp: one in the test's home would put
+  ;; the sockets past macOS's limit on their path.
   (let* ([home (string-append (getenv "HOME") "/unsafe")]
          [uid (let-values ([(status out err) (processes:run "id" '("-u"))])
                 (let ([s (utf8->string out)]) (substring s 0 (- (string-length s) 1))))]
-         [shared (string-append home "/tmp/tuna-" uid)])
+         [base (let-values ([(status out err) (processes:run "mktemp" '("-d" "/tmp/tuna-unsafe-XXXXXX"))])
+                 (let ([s (utf8->string out)]) (substring s 0 (- (string-length s) 1))))]
+         [shared (string-append base "/tuna-" uid)])
     (test-runner:make-home! home)
     (mkdir shared #o755)
     (chmod shared #o755)
@@ -116,7 +151,9 @@
                     (list (string-append "--test-file=" (test-runner:plugins-folder) "/processes/tests/held/unsafe.ss"))
                     #f
                     (processes:options [directory home] [separate-stderr #t]
-                      [environment (cons '("XDG_RUNTIME_DIR" . #f) (test-runner:home-environment home))]))])
+                      [environment (cons* '("XDG_RUNTIME_DIR" . #f) (cons "TUNA_TMPDIR" base)
+                                          (test-runner:home-environment home))]))])
+      (processes:run "rm" (list "-rf" base))
       (check-equal? 0 status)
       (check-equal? (string-append "! processes: " shared " is not the user's alone; held programs run unheld, and end with Tuna\n")
                     (utf8->string err)))))

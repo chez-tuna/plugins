@@ -62,12 +62,13 @@
     (check-equal? old (server:address))
     (check (not (file-exists? new)))))
 
-(test "without XDG_RUNTIME_DIR the socket goes in TMPDIR/tuna-UID/tuna/server, as Emacs's server does"
+(test "without XDG_RUNTIME_DIR the socket goes in TUNA_TMPDIR/tuna-UID/tuna/server, as tmux's goes in TMUX_TMPDIR"
   (let ([home (home-of "no-runtime")])
     (test-runner:make-home! home "server/listening.ss")
     (let ([p (processes:start (server-test:tuna) '() (lambda (bytes end) (void)) (lambda (status) (void))
                (processes:options [directory home]
-                 [environment (cons '("XDG_RUNTIME_DIR" . #f) (test-runner:home-environment home))]))])
+                 [environment (cons* '("XDG_RUNTIME_DIR" . #f) (cons "TUNA_TMPDIR" (string-append home "/tmp"))
+                                     (test-runner:home-environment home))]))])
       (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
       (let ([address (server-test:read-file (string-append home "/address"))]
             [uid (let ([s (my-uid)]) (substring s 0 (- (string-length s) 1)))])
@@ -75,7 +76,7 @@
           address)
         (server-test:stop-tuna! p address)))))
 
-(test "without XDG_RUNTIME_DIR, a TMPDIR/tuna-UID another user made first is refused, though the folders the server makes inside it are the user's"
+(test "without XDG_RUNTIME_DIR, a TUNA_TMPDIR/tuna-UID another user made first is refused, though the folders the server makes inside it are the user's"
   (let* ([home (home-of "taken-root")] [uid (let ([s (my-uid)]) (substring s 0 (- (string-length s) 1)))]
          [root (format "~a/tmp/tuna-~a" home uid)])
     (test-runner:make-home! home "server/listening.ss")
@@ -83,7 +84,8 @@
     (server-test:run-as-another-user "" "mkdir" "-m" "777" root)
     (let ([p (processes:start (server-test:tuna) '() (lambda (bytes end) (void)) (lambda (status) (void))
                (processes:options [directory home] [separate-stderr #t]
-                 [environment (cons '("XDG_RUNTIME_DIR" . #f) (test-runner:home-environment home))]))])
+                 [environment (cons* '("XDG_RUNTIME_DIR" . #f) (cons "TUNA_TMPDIR" (string-append home "/tmp"))
+                                     (test-runner:home-environment home))]))])
       (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
       (check-equal? #f (server-test:read-file (string-append home "/address")))
       (test-runner:wait-until (lambda () (let ([e (processes:error-output p)]) (and e (> (bytevector-length e) 0)))))

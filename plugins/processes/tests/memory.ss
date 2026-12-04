@@ -1,13 +1,11 @@
 (import (tuna) (test) (timers) (processes))
 
+(define own-pid (number->string (get-process-id)))
+
+;; ps gives the resident size in KiB.
 (define (resident-mib)
-  (call-with-input-file "/proc/self/status"
-    (lambda (port)
-      (let loop ()
-        (let ([line (get-line port)])
-          (if (and (> (string-length line) 6) (string=? (substring line 0 6) "VmRSS:"))
-              (quotient (read (open-string-input-port (substring line 6 (string-length line)))) 1024)
-              (loop)))))))
+  (let-values ([(status output errors) (processes:run "ps" (list "-o" "rss=" "-p" own-pid))])
+    (quotient (read (open-string-input-port (utf8->string output))) 1024)))
 
 (define (peak-for seconds)
   (let loop ([n (* seconds 4)] [peak 0])

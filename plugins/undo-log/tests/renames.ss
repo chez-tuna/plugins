@@ -38,28 +38,31 @@
       (buffers:with-buffer g (undo:redo 1))
       (check-equal? "xc\n" (text g)))))
 
-(test "across file systems a folder is not merged into one that holds files, and the logs of the files it holds stay with them"
-  (let* ([other (format "/dev/shm/tuna-undo-log-~a" (get-process-id))]
-         [keep-path (string-append other "/dst/keep.txt")]
-         [one-path (undo-log-test/logs:home-path "src/one.txt")]
-         [rename! (lambda () (files:rename-file (undo-log-test/logs:home-path "src") (string-append other "/dst") (file-options no-fail)))])
-    (mkdir other)
-    (mkdir (string-append other "/dst"))
-    (let ([keep (visited keep-path "keep\n")])
-      (edited! keep "k")
-      (mkdir (undo-log-test/logs:home-path "src"))
-      (let ([one (visited one-path "one\n")])
-        (edited! one "1")
-        (check-raises (lambda (c) (and (error? c) (eq? 'files:rename-file (condition-who c)))) (rename!))
-        (buffers:kill! keep)
-        (check-raises (lambda (c) (and (error? c) (eq? 'files:rename-file (condition-who c)))) (rename!))
-        (check-equal? (list one-path #t #t #t #t)
-          (list (files:path one) (file-exists? one-path) (file-exists? keep-path) (undo-log-test/logs:logged? one-path) (undo-log-test/logs:logged? keep-path)))))
-    (let ([kept (files:visit keep-path)])
-      (buffers:with-buffer kept (undo:redo 1))
-      (check-equal? "kkeep\n" (text kept))
-      (buffers:kill! kept))
-    (files:delete-file other)))
+;; /dev/shm is a second file system where it exists.
+(if (file-directory? "/dev/shm")
+  (test "across file systems a folder is not merged into one that holds files, and the logs of the files it holds stay with them"
+    (let* ([other (format "/dev/shm/tuna-undo-log-~a" (get-process-id))]
+           [keep-path (string-append other "/dst/keep.txt")]
+           [one-path (undo-log-test/logs:home-path "src/one.txt")]
+           [rename! (lambda () (files:rename-file (undo-log-test/logs:home-path "src") (string-append other "/dst") (file-options no-fail)))])
+      (mkdir other)
+      (mkdir (string-append other "/dst"))
+      (let ([keep (visited keep-path "keep\n")])
+        (edited! keep "k")
+        (mkdir (undo-log-test/logs:home-path "src"))
+        (let ([one (visited one-path "one\n")])
+          (edited! one "1")
+          (check-raises (lambda (c) (and (error? c) (eq? 'files:rename-file (condition-who c)))) (rename!))
+          (buffers:kill! keep)
+          (check-raises (lambda (c) (and (error? c) (eq? 'files:rename-file (condition-who c)))) (rename!))
+          (check-equal? (list one-path #t #t #t #t)
+            (list (files:path one) (file-exists? one-path) (file-exists? keep-path) (undo-log-test/logs:logged? one-path) (undo-log-test/logs:logged? keep-path)))))
+      (let ([kept (files:visit keep-path)])
+        (buffers:with-buffer kept (undo:redo 1))
+        (check-equal? "kkeep\n" (text kept))
+        (buffers:kill! kept))
+      (files:delete-file other)))
+  (test-runner:skip-test "a folder renamed across file systems" "no /dev/shm, a second file system"))
 
 (test "a rename onto a file with a log deletes that log, whether or not the renamed file has one"
   (let ([logged-path (undo-log-test/logs:home-path "logged.txt")] [plain-path (undo-log-test/logs:home-path "plain.txt")])

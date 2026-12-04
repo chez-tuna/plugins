@@ -22,6 +22,9 @@
            [holder (processes-test/holding:parent pi)])
       (processes-test/holding:kill! holder 9)
       (check (processes-test/holding:ended-within? (list pi holder) 3)))
+    ;; The configuration sets pi:command, as it runs before pi starts the
+    ;; chats it saved; a test file's form could run after.
+    (test-runner:make-home! home "restart/relaunched-init.ss")
     (passes "restart/relaunched.ss" home)))
 
 (test "a second Tuna of the data folder says the first has the chat's Pi, and starts no second Pi"

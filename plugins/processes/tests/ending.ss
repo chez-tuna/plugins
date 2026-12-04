@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (timers) (buffers) (document) (processes) (processes-test recorder) (processes-test setting) (processes-test agent-chat) (processes-test searcher))
+(import (tuna) (test) (test-runner) (timers) (buffers) (document) (processes) (processes-test recorder) (processes-test setting) (processes-test agent-chat) (processes-test searcher)
+        (processes-test family))
 
 (define (violation thunk)
   (guard (c [(assertion-violation? c) (list (condition-who c) (condition-message c))])
@@ -108,7 +109,7 @@
     (let ([job (processes:foreground-group job-shell)])
       (processes:stop! job-shell)
       (check-equal? '((exit -1)) (processes-test/recorder:wait-for-exit r))
-      (test-runner:wait-until (lambda () (not (file-exists? (format "/proc/~a" job))))))))
+      (test-runner:wait-until (lambda () (not (processes-test/family:running? job)))))))
 
 (test "processes:signal! sends a signal by its name to the program's group, nothing once it has ended, and checks the name"
   (let-values ([(sleeper r) (start-recorded "sleep" '("5"))])

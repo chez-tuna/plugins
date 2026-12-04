@@ -1,4 +1,7 @@
 (import (test) (test-runner) (acp-test fake))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (acp-chat))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])

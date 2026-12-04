@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (downloads-test))
+(import (tuna) (test) (test-runner) (processes) (downloads-test))
 
 (define home (getenv "HOME"))
 (define pid-file (string-append home "/curl.pid"))
@@ -10,14 +10,12 @@
     pid-file))
 (chmod (string-append home "/stalling-curl/curl") #o755)
 
-;; A zombie keeps its /proc entry until its parent reaps it.
+;; A zombie is listed until its parent reaps it; ps prints nothing for a
+;; process that is gone.
 (define (running? pid)
-  (let ([line (guard (c [(i/o-error? c) #f]) (call-with-input-file (format "/proc/~a/stat" pid) get-line))])
-    (and (string? line)
-         (let find-end ([i (fx- (string-length line) 1)])
-           (if (char=? (string-ref line i) #\))
-               (not (memv (string-ref line (fx+ i 2)) '(#\Z #\X)))
-               (find-end (fx- i 1)))))))
+  (let-values ([(status output errors) (processes:run "ps" (list "-o" "stat=" "-p" (number->string pid)))])
+    (let ([state (find char-alphabetic? (string->list (utf8->string output)))])
+      (and state (not (char=? state #\Z))))))
 
 (test "a quit while a download runs ends curl at once, and keeps the partial download for the next fetch to resume"
   (let ([started (real-time)])

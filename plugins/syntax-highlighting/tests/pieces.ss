@@ -40,6 +40,10 @@
     (buffers:insert! q 1 "\n")
     (test-runner:wait-until (lambda () (not (buffers:edits-since q 0))))
     (open-gate! q 2)
+    ;; Gate 3 opens only once the main thread has had piece 2's answer, for
+    ;; the version the log no longer holds, and asked for a resend: opened
+    ;; at once, the job could start a fourth call before the resend came.
+    (inputs-become '(("q" #f) ("q" (1 0 ())) ("q" (2 1 ()))))
     (open-gate! q 3)
     (faces-become q '(("#a" comment) ("#b" comment)))))
 

@@ -1,4 +1,7 @@
 (import (tuna) (test) (test-runner) (processes))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (web-test full-set))
 
 (define (lines text)
   (let ([p (open-input-string text)])

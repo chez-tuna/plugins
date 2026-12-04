@@ -141,4 +141,5 @@
       (test-runner:wait-until
         (lambda ()
           (and (file-directory? root)
-               (file-exists? (string-append root "/" (car (directory-list root)) path ".ss"))))))))
+               (let ([entries (directory-list root)])
+                 (and (pair? entries) (file-exists? (string-append root "/" (car entries) path ".ss"))))))))))

@@ -27,6 +27,13 @@
 (define (write-escaped-file! folder escaped-name)
   (run! folder "sh" "-c" "printf x > \"$(printf \"$1\")\"" "sh" escaped-name))
 
+(define (any-bytes-names?)
+  (let-values ([(status output errors)
+                (processes:run "sh" (list "-c" "printf x > \"$(printf \"$1\")\" && rm \"$(printf \"$1\")\"" "sh"
+                                      (string-append (getenv "TMPDIR") "/raw\\351"))
+                  #f)])
+    (eqv? status 0)))
+
 (define (sample! name)
   (let ([origin (string-append "origin-" name ".git")] [file (lambda (f) (string-append name "/" f))])
     (git! "" "init" "-q" "--bare" "-b" "main" origin)

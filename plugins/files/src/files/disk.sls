@@ -9,7 +9,8 @@
           disk-fingerprint
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
-  (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths))
+  (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths)
+          (only (host) host-sync-file! host-set-modified-time! enotdir eisdir exdev enotempty))
 
   ;; Each call that can wait on a slow or network file system lets other
   ;; threads collect meanwhile, so it takes no Scheme string: memory it
@@ -19,12 +20,10 @@
       (load-shared-object #f)
       (foreign-procedure __collect_safe "access" (uptr int) int)))
   (define c-open (foreign-procedure __collect_safe "open" (uptr int) int))
-  (define c-fsync (foreign-procedure __collect_safe "fsync" (int) int))
   (define c-close (foreign-procedure "close" (int) int))
   (define c-geteuid (foreign-procedure "geteuid" () unsigned-32))
   (define c-rename (foreign-procedure __collect_safe __errno "rename" (uptr uptr) int))
   (define c-symlink (foreign-procedure __collect_safe __errno "symlink" (uptr uptr) int))
-  (define c-utimensat (foreign-procedure __collect_safe "utimensat" (int uptr uptr int) int))
 
   (define (join folder name)
     (if (and (fx> (string-length folder) 0)
@@ -445,7 +444,7 @@
 
   (define (flush! port path)
     (flush-output-port port)
-    (unless (fx= (c-fsync (port-file-descriptor port)) 0)
+    (unless (fx= (host-sync-file! (port-file-descriptor port)) 0)
       (raise (condition (make-i/o-write-error) (make-message-condition "cannot write to disk")
                         (make-irritants-condition (list path))))))
 
@@ -462,7 +461,7 @@
   (define (flush-folder! folder)
     (let ([fd (call-with-c-string folder (lambda (p) (c-open p 0)))])
       (when (fx>= fd 0)
-        (c-fsync fd)
+        (host-sync-file! fd)
         (c-close fd))))
 
   ;; The temporary name carries the process and thread, since two Tunas,
@@ -530,11 +529,6 @@
       (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition who)
                         (make-message-condition "file exists") (make-irritants-condition (list path))))))
 
-  (define enotdir 20)
-  (define eisdir 21)
-  (define exdev 18)
-  (define enotempty 39)
-
   ;; rename(2) replaces only a file by a file and an empty folder by a
   ;; folder, so every rename refuses the rest before it moves anything.
   (define (check-replaceable from to)
@@ -571,19 +565,6 @@
          (moved)
          (delete-path from)]
         [else (raise-system-failure 'rename-path from errno)])))
-
-  (define at-fdcwd -100)
-  (define at-symlink-nofollow #x100)
-  (define utime-omit (fx- (fxsll 1 30) 2))
-
-  (define (set-modified! path seconds)
-    (call-with-buffer 32
-      (lambda (times)
-        (foreign-set! 'integer-64 times 0 0)
-        (foreign-set! 'integer-64 times 8 utime-omit)
-        (foreign-set! 'integer-64 times 16 seconds)
-        (foreign-set! 'integer-64 times 24 0)
-        (call-with-c-string path (lambda (p) (c-utimensat at-fdcwd p times at-symlink-nofollow))))))
 
   (define copy-chunk 65536)
 
@@ -631,7 +612,7 @@
             [else
              (copy-bytes! from to replace?)
              (chmod to (file-attributes-mode attributes))])
-          (set-modified! to (file-attributes-modified attributes)))))
+          (host-set-modified-time! to (file-attributes-modified attributes)))))
     #t)
 
   (define (delete-path path)

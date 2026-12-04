@@ -486,13 +486,20 @@
     (let ([pattern (if (char=? (string-ref ignore (fx- (string-length ignore) 1)) #\/) (string-append ignore "*") ignore)])
       (if (or (starts-with? pattern "./" 0) (starts-with? pattern "*" 0)) pattern (string-append "*/" pattern))))
 
+  ;; A [ that opens no class goes to find as \[, as to git, which BSD
+  ;; find's fnmatch reads as GNU's reads the [ alone.
+  (define (escaped-brackets pattern)
+    (apply string-append (map cadr (vector->list (glob-tokens pattern)))))
+
   (define (find-arguments patterns)
     (append '(".")
             (if (null? patterns)
                 '()
-                (append '("(") (cdr (apply append (map (lambda (p) (list "-o" "-path" (find-pattern p))) patterns)))
+                (append '("(") (cdr (apply append (map (lambda (p) (list "-o" "-path" (escaped-brackets (find-pattern p)))) patterns)))
                         '(")" "-prune" "-o")))
-            '("-xtype" "f" "-print0")))
+            ;; A link counts only when it names a file: GNU find's -xtype f
+            ;; says so in one test, which BSD find lacks.
+            '("(" "-type" "f" "-o" "-type" "l" "-exec" "test" "-f" "{}" ";" ")" "-print0")))
 
   (define (find-listing folder patterns on-files)
     (listing (list (make-run "find" (find-arguments patterns) folder

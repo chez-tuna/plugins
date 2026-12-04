@@ -4,8 +4,14 @@
 
 (define home (getenv "HOME"))
 
-(define (aged! id when)
-  (system (string-append "touch -d '" when "' " (acp-test/fake:folder) "/sessions/" id ".meta")))
+(define (touch-stamp seconds)
+  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
+    (format "~4,'0d~2,'0d~2,'0d~2,'0d~2,'0d.~2,'0d" (date-year d) (date-month d) (date-day d) (date-hour d)
+      (date-minute d) (date-second d))))
+
+(define (aged! id seconds-ago)
+  (system (format "touch -t ~a ~a/sessions/~a.meta" (touch-stamp (- (time-second (current-time)) seconds-ago))
+            (acp-test/fake:folder) id)))
 
 (define (closed! when)
   (let ([s (acp-test:started home)])
@@ -20,7 +26,7 @@
       (and options (cdr options)))))
 
 (test "acp:saved-sessions lists the folder's sessions newest first, whatever order the agent gives"
-  (let* ([middle (closed! "3 hours ago")] [oldest (closed! "2 days ago")] [newest (closed! "1 minute ago")])
+  (let* ([middle (closed! (* 3 60 60))] [oldest (closed! (* 2 24 60 60))] [newest (closed! 60)])
     (check-equal? (list newest middle oldest) (map acp:saved-session-id (acp:saved-sessions 'fake home)))))
 
 (test "a session loaded again after it closed is loaded with the configuration options set in it"

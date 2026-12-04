@@ -1,13 +1,11 @@
 (library (undo-log disk)
   (export read-log records->bytes append-log! replace-log! set-log-aside! delete-log! move-logs! log-size)
-  (import (chezscheme) (document))
+  (import (chezscheme) (document) (only (host) host-sync-file! host-sync-file-data!))
 
-  (define c-fsync
+  (define c-open
     (begin
       (load-shared-object #f)
-      (foreign-procedure __collect_safe "fsync" (int) int)))
-  (define c-fdatasync (foreign-procedure __collect_safe "fdatasync" (int) int))
-  (define c-open (foreign-procedure "open" (string int) int))
+      (foreign-procedure "open" (string int) int)))
   (define c-close (foreign-procedure "close" (int) int))
 
   (define (count? v) (and (fixnum? v) (fx>= v 0)))
@@ -102,7 +100,7 @@
 
   (define (sync! port file)
     (flush-output-port port)
-    (unless (fx= (c-fdatasync (port-file-descriptor port)) 0)
+    (unless (fx= (host-sync-file-data! (port-file-descriptor port)) 0)
       (raise (condition (make-i/o-write-error) (make-who-condition 'undo-log)
                         (make-message-condition "cannot write the log to disk")
                         (make-irritants-condition (list file))))))
@@ -111,7 +109,7 @@
   (define (sync-folder! folder)
     (let ([fd (c-open folder 0)])
       (when (fx>= fd 0)
-        (c-fsync fd)
+        (host-sync-file! fd)
         (c-close fd))))
 
   (define private

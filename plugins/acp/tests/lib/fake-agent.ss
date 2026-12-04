@@ -4,7 +4,7 @@
 
 (import (json-rpc framing) (json-rpc) (json))
 
-(load-shared-object "libc.so.6")
+(load-shared-object #f)
 
 (define pid ((foreign-procedure "getpid" () int)))
 

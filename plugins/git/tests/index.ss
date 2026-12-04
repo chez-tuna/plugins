@@ -1,4 +1,4 @@
-(import (tuna) (test) (git) (git-test repositories))
+(import (tuna) (test) (test-runner) (git) (git-test repositories))
 
 (define (failure thunk)
   (guard (c [(git:failed-condition? c) (git:failure-summary c)]) (thunk) 'no-failure))
@@ -43,10 +43,13 @@
                   ("checkout" "HEAD" "--pathspec-from-file=-" "--pathspec-file-nul"))
     (map git:command-arguments (git:commands repo))))
 
-(test "paths reach git as bytes, so a path that is not UTF-8 is named exactly"
-  (git-test/repositories:write-escaped-file! "repo" "caf\\351.txt")
-  (git:stage repo (list (bytevector 99 97 102 233 46 116 120 116)))
-  (check-equal? (bytevector 99 97 102 233 46 116 120 116 0) (git:query repo '("diff" "--cached" "--name-only" "-z"))))
+;; APFS, macOS's file system, takes only UTF-8 names.
+(if (git-test/repositories:any-bytes-names?)
+  (test "paths reach git as bytes, so a path that is not UTF-8 is named exactly"
+    (git-test/repositories:write-escaped-file! "repo" "caf\\351.txt")
+    (git:stage repo (list (bytevector 99 97 102 233 46 116 120 116)))
+    (check-equal? (bytevector 99 97 102 233 46 116 120 116 0) (git:query repo '("diff" "--cached" "--name-only" "-z"))))
+  (test-runner:skip-test "paths reach git as bytes, so a path that is not UTF-8 is named exactly" "this file system takes only UTF-8 names"))
 
 (test "before the first commit, unstaging removes from the index"
   (git-test/repositories:git! "" "init" "-q" "-b" "main" "empty")
@@ -62,7 +65,8 @@
 (test "git:apply writes the patch's bytes to git's input, and a patch that does not apply fails"
   (let ([patch (string->utf8 "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n")])
     (git:apply repo patch '("--cached"))
-    (check-equal? "b.txt\ncaf\xFFFD;.txt\n" (utf8->string (git:query repo '("diff" "--cached" "--name-only"))))
+    (check-equal? (if (git-test/repositories:any-bytes-names?) "b.txt\ncaf\xFFFD;.txt\n" "b.txt\n")
+      (utf8->string (git:query repo '("diff" "--cached" "--name-only"))))
     (check-equal? "b.txt: patch does not apply" (failure (lambda () (git:apply repo patch '("--cached")))))
     (check-equal? "not a bytevector"
       (guard (c [(assertion-violation? c) (condition-message c)]) (git:apply repo "text" '())))))

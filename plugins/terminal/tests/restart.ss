@@ -1,4 +1,14 @@
 (import (tuna) (test) (test-runner) (processes) (processes-test holding))
+;; The files this one runs import it, so a system that does not load it
+;; skips this file too.
+(import (terminal))
+
+;; The shell that waits for the Tuna says how it ended: dash "Killed",
+;; macOS's sh "Killed: 9" with the command.
+(define (said-killed? errors)
+  (let ([n (string-length errors)])
+    (let loop ([i 0])
+      (and (<= (+ i 6) n) (or (string=? "Killed" (substring errors i (+ i 6))) (loop (+ i 1)))))))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
@@ -21,12 +31,11 @@
         (check-equal? '(#o600 #o600)
                       (map (lambda (file) (fxlogand #o777 (get-mode (string-append folder "/" file)))) files))))))
 
-;; The shell that waits for the Tuna says how it ended.
 (test "a shell's terminal outlasts a SIGKILL of Tuna, as an uninterrupted run would show it"
   (let ([home (made-home "killed" "restart/killed-init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/killed-first.ss" home)])
       (check-equal? 137 status)
-      (check-equal? "Killed\n" errors))
+      (check (said-killed? errors)))
     (passes "restart/killed-second.ss" home)))
 
 (test "a shell whose holder is gone comes back as its screen and a new shell"
@@ -76,7 +85,7 @@
   (let ([home (made-home "gap" "restart/gap-init.ss")])
     (let-values ([(status errors) (test-runner:run-file "restart/gap-first.ss" home)])
       (check-equal? 137 status)
-      (check-equal? "Killed\n" errors))
+      (check (said-killed? errors)))
     (passes "restart/gap-second.ss" home)))
 
 (test "a terminal's screen is saved while it changes, not only at exit"

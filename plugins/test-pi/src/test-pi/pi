@@ -23,6 +23,7 @@ while IFS= read -r line; do
   esac
   printf '%s\n' "$line"
 done < "$dir/lines"
-kill $tailer
+# macOS's sh, bash, says on standard error when a job it started is killed.
+{ kill $tailer; wait $tailer; } 2> /dev/null
 [ -e "$dir/stderr" ] && cat "$dir/stderr" >&2
 exit "$status"

@@ -12,8 +12,10 @@
 
 ;; The cancels land in deliveries at random, and each ends a task the
 ;; kernel reports; how many land is chance, so they are kept, not counted.
+;; The test's own task, which waits for the canceller, is spared.
 (define (quits-for seconds)
-  (let* ([landed '()] [keep (lambda (next c) (if (cancelled? c) (set! landed (cons c landed)) (next c)))])
+  (let* ([landed '()] [keep (lambda (next c) (if (cancelled? c) (set! landed (cons c landed)) (next c)))]
+         [test-task (current-task)])
     (advice-add! report keep)
     (test-runner:join
       (fork-task
@@ -21,7 +23,7 @@
           (let ([until (+ (real-time) (* seconds 1000))])
             (let loop ()
               (when (< (real-time) until)
-                (quit-running!)
+                (quit-running! test-task)
                 (chez:sleep (make-time 'time-duration 200000 0))
                 (loop)))))))
     (advice-remove! report keep)))

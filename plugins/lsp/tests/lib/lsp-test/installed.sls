@@ -1,11 +1,9 @@
 #!tuna
-(import (processes))
+(import (processes) (test-runner))
 
-;; A server is not Tuna's to ship, but a test that needs one fails without
-;; it, so a machine missing it shows a failure rather than a pass.
+;; A server is not Tuna's to ship, so a machine missing one skips the file,
+;; which the run counts apart from a pass.
 (define (require-programs! programs)
-  (for-each
-    (lambda (program)
-      (unless (processes:program-path program)
-        (error 'lsp-test/installed:require-programs! "not installed, which this test needs" program)))
-    programs))
+  (let ([missing (filter (lambda (program) (not (processes:program-path program))) programs)])
+    (unless (null? missing)
+      (test-runner:skip-file (format "~{~a~^, ~} not installed" missing)))))

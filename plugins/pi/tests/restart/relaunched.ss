@@ -1,7 +1,4 @@
-(import (test) (test-runner) (options) (processes) (pi) (test-pi) (pi-test))
-
-;; pi starts the chats it saved in a task, which runs after this form.
-(options:set! pi:command '("pi" "--from-init"))
+(import (test) (test-runner) (processes) (pi) (test-pi) (pi-test))
 
 (test "a saved chat whose Pi's holder is gone is started again on its session, with the configured command"
   (test-runner:wait-until (lambda () (pair? (pi:chats))))

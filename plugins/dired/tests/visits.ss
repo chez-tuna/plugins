@@ -64,11 +64,11 @@
   (wait-for-shown '(("~/v/sub/" #f) ("~/" #t))))
 
 (define (set-time! path date)
-  (let-values ([(status output errors) (processes:run "touch" (list "-d" date path) #f)])
+  (let-values ([(status output errors) (processes:run "touch" (list "-t" date path) #f)])
     (unless (eqv? status 0) (error 'set-time! "touch failed" path errors))))
 
 (test "visiting a listing whose folder changed says so, or reads it again with dired:refresh-when-revisited?"
-  (set-time! (dired-test:home-path "v") "2020-01-01")
+  (set-time! (dired-test:home-path "v") "202001010000")
   (let ([v (dired:visit (dired-test:home-path "v"))])
     (dired:refresh v)
     (dired-test:touch! "v/g.txt" "g\n")

@@ -1,21 +1,6 @@
 (library (files paths)
   (export true-path)
-  (import (chezscheme) (files system))
-
-  (define c-realpath
-    (begin
-      (load-shared-object #f)
-      (foreign-procedure __collect_safe "realpath" (uptr uptr) uptr)))
-  (define c-free (foreign-procedure "free" (uptr) void))
-
-  (define (realpath path)
-    (call-with-c-string path
-      (lambda (p)
-        (let ([r (c-realpath p 0)])
-          (and (not (eqv? r 0))
-               (let ([s (c-string->string r)])
-                 (c-free r)
-                 s))))))
+  (import (chezscheme) (only (host) host-real-path))
 
   (define (join folder name)
     (if (and (fx> (string-length folder) 0)
@@ -36,7 +21,7 @@
     (unless (string? path)
       (assertion-violation 'true-path "not a string" path))
     (let resolve ([path (absolute path)])
-      (or (realpath path)
+      (or (host-real-path path)
           (let ([folder (path-parent path)] [name (path-last path)])
             (if (or (string=? folder path) (string=? folder ""))
                 path

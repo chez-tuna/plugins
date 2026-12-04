@@ -1,9 +1,9 @@
 (system linux)
 (library chez-unix-socket
   (git "https://github.com/jaybonthius/chez-unix-socket.git")
-  (commit "96f54b8ba82747d1cb0a601a589ff8b66328c9ac")
+  (commit "279d95095c6a369233588c0c0d8655612e66b3c8")
   (library-directories ("src" . "build/obj/src"))
-  (build))
+  (build "make" "-s" "layout" "LAYOUT=src/build/unix-socket/layout.ss"))
 (library chez-json-rpc
   (git "https://github.com/jaybonthius/chez-json-rpc.git")
   (commit "d1c7bcb2c400a1b729eb7416e27d8103cd6308f9")
@@ -16,6 +16,6 @@
   (build))
 (library chez-host
   (git "https://github.com/jaybonthius/chez-host.git")
-  (commit "9a670db6322266770a398acbac7d3a277a3ca401")
+  (commit "d65e41db91288b58e4e6b01bfa31611e293d0744")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (timers) (test-runner))
+(import (processes) (timers) (test-runner) (only (plugins files) runtime-folder))
 
 ;; A held program belongs to the module that started it, so the files of
 ;; one test, each a Tuna of its own, start and find it through this one.
@@ -49,24 +49,23 @@
 
 (define (kept file) (call-with-input-file file read))
 
-;; A zombie keeps its /proc entry until its parent reaps it.
-(define (running? pid)
-  (let ([line (guard (c [(i/o-error? c) #f])
-                (call-with-input-file (format "/proc/~a/stat" pid) get-line))])
-    (and (string? line)
-         (let find-end ([i (fx- (string-length line) 1)])
-           (if (char=? (string-ref line i) #\))
-               (not (memv (string-ref line (fx+ i 2)) '(#\Z #\X)))
-               (find-end (fx- i 1)))))))
+;; ps prints a field of the process, and nothing for one that is gone.
+(define (%ps-field pid field)
+  (let-values ([(status output errors) (processes:run "ps" (list "-o" (string-append field "=") "-p" (number->string pid)))])
+    (let ([words (let loop ([chars (string->list (utf8->string output))] [word '()] [words '()])
+                   (define (with-word) (if (null? word) words (cons (list->string (reverse word)) words)))
+                   (cond
+                     [(null? chars) (reverse (with-word))]
+                     [(char-whitespace? (car chars)) (loop (cdr chars) '() (with-word))]
+                     [else (loop (cdr chars) (cons (car chars) word) words)]))])
+      (and (pair? words) (car words)))))
 
-(define (parent pid)
-  (let ([line (call-with-input-file (format "/proc/~a/stat" pid) get-line)])
-    (let find-end ([i (fx- (string-length line) 1)])
-      (if (char=? (string-ref line i) #\))
-          (let ([fields (open-input-string (substring line (fx+ i 1) (string-length line)))])
-            (read fields)
-            (read fields))
-          (find-end (fx- i 1))))))
+;; A zombie is listed until its parent reaps it.
+(define (running? pid)
+  (let ([state (%ps-field pid "stat")])
+    (and state (not (char=? (string-ref state 0) #\Z)))))
+
+(define (parent pid) (string->number (%ps-field pid "ppid")))
 
 (define (ended-within? pids seconds)
   (let wait ([tries (* seconds 100)])
@@ -82,7 +81,7 @@
 (define (kill-self!) (%kill ((foreign-procedure "getpid" () int)) 9))
 
 (define (socket-of id)
-  (let ([root (string-append (getenv "XDG_RUNTIME_DIR") "/tuna/held")])
+  (let ([root (string-append (runtime-folder) "/held")])
     (exists (lambda (key)
               (let ([path (string-append root "/" key "/" id)])
                 (and (file-exists? path) path)))

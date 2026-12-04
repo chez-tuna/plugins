@@ -1,10 +1,18 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (ask) (commands) (ending) (document) (buffers) (files)
         (undo) (undo-log) (undo-log-test edits) (undo-log-test logs))
 
-(test "undo-log:keep-log? chooses the files whose buffers keep a log, and by default refuses those under /tmp/ and /dev/shm/"
+(define (real-folder folder) (parameterize ([current-directory folder]) (current-directory)))
+
+(test "undo-log:keep-log? chooses the files whose buffers keep a log, and by default refuses those in a temporary folder, by its name or its real path"
   (options:with ([undo-log:keep-log? (lambda (path) (not (string=? (path-extension path) "gpg")))])
     (check-equal? '(#f #t) (map (undo-log:keep-log?) '("/home/me/notes.gpg" "/home/me/notes.txt"))))
-  (check-equal? '(#f #f #t #t) (map (options:default undo-log:keep-log?) '("/tmp/a.txt" "/dev/shm/a" "/home/me/a.txt" "/tmpfile"))))
+  (let ([keep? (options:default undo-log:keep-log?)])
+    (check-equal? '(#f #f #t #t)
+      (map keep? (list "/tmp/a.txt" (string-append (real-folder "/tmp") "/a.txt") "/home/me/a.txt" "/tmpfile")))
+    (when (getenv "TMPDIR")
+      (check-equal? #f (keep? (string-append (real-folder (getenv "TMPDIR")) "/a.txt"))))
+    (when (file-directory? "/dev/shm")
+      (check-equal? #f (keep? "/dev/shm/a")))))
 
 (options:set! undo-log:keep-log? (lambda (path) #t))
 

@@ -1,6 +1,6 @@
 (library (files system)
   (export call-with-c-string call-with-buffer c-string->string raise-system-failure)
-  (import (chezscheme))
+  (import (chezscheme) (only (host) host-error-message))
 
   ;; C reads and writes Scheme bytevectors that never move, which the
   ;; collector frees: foreign memory freed by a winder is freed twice,
@@ -29,17 +29,12 @@
           (bytevector-u8-set! bv i (foreign-ref 'unsigned-8 p i)))
         (utf8->string bv))))
 
-  (define c-strerror-r
-    (begin
-      (load-shared-object #f)
-      (foreign-procedure "strerror_r" (int uptr size_t) uptr)))
-
   (define enoent 2)
 
   ;; Worded as Chez's own file procedures word a failure, so the user
   ;; reads one form whichever raised it.
   (define (raise-system-failure who path errno)
-    (let ([reason (call-with-buffer 256 (lambda (buffer) (c-string->string (c-strerror-r errno buffer 256))))])
+    (let ([reason (host-error-message errno)])
       (raise (condition (if (fx= errno enoent) (make-i/o-file-does-not-exist-error path) (make-i/o-filename-error path))
                         (make-who-condition who) (make-format-condition)
                         (make-message-condition "failed for ~a: ~(~a~)")

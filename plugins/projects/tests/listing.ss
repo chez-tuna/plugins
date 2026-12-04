@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (timers) (options) (projects) (projects-test trees))
+(import (tuna) (test) (test-runner) (timers) (options) (processes) (projects) (projects-test trees))
 
 (define (violation thunk)
   (guard (c [(assertion-violation? c) (list (condition-who c) (condition-message c))])
@@ -44,6 +44,19 @@
     (options:unset! projects:ignores)
     (options:unset! projects:extra-root-markers)
     (check-equal? '(".hg/store" "a.o" "link-to-file") listed)))
+
+;; macOS's find, as the BSDs', knows none of GNU find's own primaries.
+(test "elsewhere find is given only POSIX's primaries, so a find without GNU's lists the same"
+  (let ([path (getenv "PATH")] [find (processes:program-path "find")])
+    (projects-test/trees:write-file! "posix-find/find"
+      (format "#!/bin/sh\nfor a; do case $a in -xtype|-printf|-regex) echo \"find: $a: unknown primary\" >&2; exit 1;; esac; done\nexec ~a \"$@\"\n" find))
+    (chmod (projects-test/trees:path "posix-find/find") #o755)
+    (projects-test/trees:run! "hg-thing" "ln" "-s" "missing" "broken-link")
+    (putenv "PATH" (string-append (projects-test/trees:path "posix-find") ":" path))
+    (let ([listed (projects-test/trees:listed-in "hg-thing")])
+      (putenv "PATH" path)
+      (projects-test/trees:run! "hg-thing" "rm" "broken-link")
+      (check-equal? '("a.txt" "link-to-file" "sub/b.txt") listed))))
 
 (test "a program's complaint is reported as a warning, and the paths it listed stay"
   (let* ([reported '()] [keep (lambda (next c) (set! reported (cons c reported)))])

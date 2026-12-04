@@ -2,14 +2,14 @@
         (layout) (layout-split) (editing) (echo-area) (minibuffer) (completion) (files) (undo) (dired) (dired-test))
 
 (define (set-time! name date)
-  (let-values ([(status output errors) (processes:run "touch" (list "-d" date (dired-test:home-path name)) #f)])
+  (let-values ([(status output errors) (processes:run "touch" (list "-t" date (dired-test:home-path name)) #f)])
     (unless (eqv? status 0) (error 'set-time! "touch failed" name errors))))
 
 (dired-test:touch! "d/old.txt" "old\n")
 (dired-test:touch! "d/new.txt" "new, and longer\n")
 (dired-test:touch! "d/mid.c" "m\n")
-(set-time! "d/old.txt" "2020-01-02 03:04")
-(set-time! "d/mid.c" "2021-01-01")
+(set-time! "d/old.txt" "202001020304")
+(set-time! "d/mid.c" "202101010000")
 
 (define b (dired:visit (dired-test:home-path "d")))
 
@@ -77,7 +77,10 @@
   (options:set! dired:columns (list (dired:column size) (dired:column time)))
   (test-user:settle)
   (check-equal? '(0 0 5) (map (lambda (class) (length (dired-test:drawn class))) '("dired-mode" "dired-owner" "dired-size")))
-  (check-equal? "--dired-columns:1ch 4ch 12ch auto 1fr"
+  ;; The size column is as wide as its widest size, a folder's among them,
+  ;; whose size the file system gives.
+  (check-equal? (format "--dired-columns:1ch ~ach 12ch auto 1fr"
+                  (apply max (map string-length (dired-test:drawn-texts "dired-size"))))
     (test-user:element-attribute (car (dired-test:drawn "dired-folder")) "style"))
   (check-raises assertion-violation? (options:set! dired:columns '(size colour)))
   (options:unset! dired:columns))

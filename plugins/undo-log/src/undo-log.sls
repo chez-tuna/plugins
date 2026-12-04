@@ -1,16 +1,33 @@
 #!tuna
-(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved))
+(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved)
+        (only (host) host-real-path))
 
 (define %self (current-owner))
+
+;; Each folder is named as given and by its real path, which a visited
+;; file's path is: on macOS /tmp is a link to /private/tmp, and TMPDIR is
+;; under /var, a link to /private/var. Found once, so a visit asks the
+;; disk nothing more.
+(define %temporary-folders
+  (let ([as-folder (lambda (path)
+                     (if (char=? (string-ref path (fx- (string-length path) 1)) #\/) path (string-append path "/")))])
+    (fold-right
+      (lambda (folder folders)
+        (if (and folder (fx> (string-length folder) 0) (file-directory? folder))
+            (let ([real (host-real-path folder)])
+              (cons (as-folder folder) (if real (cons (as-folder real) folders) folders)))
+            folders))
+      '()
+      (list (getenv "TMPDIR") "/tmp" "/dev/shm"))))
 
 (options:define-option keep-log?
   (lambda (path)
     (not (exists (lambda (folder)
                    (let ([n (string-length folder)])
                      (and (fx>= (string-length path) n) (string=? (substring path 0 n) folder))))
-                 '("/tmp/" "/dev/shm/"))))
+                 %temporary-folders)))
   procedure?
-  "Called with a file's path; a file buffer keeps a log only when it returns true.")
+  "Called with a file's path; a file buffer keeps a log only when it returns true, by default for no file in a temporary folder: TMPDIR, /tmp or /dev/shm.")
 
 ;; Saved data is kept by the plugin's source, so a fork names a folder of
 ;; its own and never reads the original's logs.

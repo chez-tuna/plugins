@@ -4,16 +4,14 @@
 ;; console, whose reader would end this Tuna at the end of its input.
 (import (timers) (web) (layout) (echo-area) (status-line))
 
-(define (cpu-ticks pid)
-  (call-with-input-file (format "/proc/~a/stat" pid)
-    (lambda (p)
-      (let skip () (unless (char=? (read-char p) #\)) (skip)))
-      (let loop ([field 3] [total 0])
-        (let ([value (read p)])
-          (cond
-            [(= field 15) (+ total value)]
-            [(= field 14) (loop (+ field 1) value)]
-            [else (loop (+ field 1) total)]))))))
+;; ps gives processor time in whole seconds on Linux, so the idle Tuna
+;; reads its own, given a form at its console.
+(define (processor-seconds r folder name)
+  (let ([file (string-append folder "/" name)])
+    (program:send! r
+      (format "(call-with-output-file ~s (lambda (p) (let ([t (current-time 'time-process)]) (write (+ (time-second t) (/ (time-nanosecond t) 1e9)) p))))\n" file))
+    (test-runner:wait-until (lambda () (and (file-exists? file) (number? (call-with-input-file file read)))))
+    (call-with-input-file file read)))
 
 (define (pause-seconds seconds)
   (suspend (lambda (resume) (fork-task (lambda (restore) (sleep (make-time 'time-duration 0 seconds)) (resume void))))))
@@ -30,10 +28,10 @@
       'append)
     (let ([r (program:start (program:tuna) folder '() '())])
       (test-runner:wait-until (lambda () (file-exists? (string-append folder "/ready"))))
-      (let ([before (cpu-ticks (program:pid r))])
+      (let ([before (processor-seconds r folder "before")])
         (pause-seconds 3)
-        (let ([used (- (cpu-ticks (program:pid r)) before)])
+        (let ([used (- (processor-seconds r folder "after") before)])
           (program:close-input! r)
           (program:wait r)
-          ;; A tick is a hundredth of a second; an idle loop takes none.
-          (check (<= used 10)))))))
+          ;; An idle loop takes none; reading the time takes a little.
+          (check (<= used 0.1)))))))

@@ -74,7 +74,6 @@
 
 ;; A configuration may change the PATH that programs are found on, which
 ;; must not keep the holder from starting.
-(define %setsid (program-path "setsid"))
 (define %systemd-run (program-path "systemd-run"))
 
 ;; Without XDG_RUNTIME_DIR the folders are in one every user may write,
@@ -96,7 +95,8 @@
 ;; would let them talk to the user's programs.
 (define (%place)
   (cond
-    [(fx> (fx+ (string-length %held-folder) 17) running:path-limit)
+    ;; A holder listens on ID.new, ID being 16 hexadecimal digits.
+    [(fx> (fx+ (string-length %held-folder) (string-length "/0123456789abcdef.new")) running:path-limit)
      (%refuse-holding! (format "the folder for held programs' sockets, ~a, is too long" %held-folder))
      #f]
     [(guard (c [(i/o-error? c) #f])
@@ -112,12 +112,9 @@
        [(not running:holder-script)
         (%refuse-holding! "the holder's script is missing")
         #f]
-       [(not %setsid)
-        (%refuse-holding! "setsid is not on the PATH")
-        #f]
        [else
         (running:make-place %held-folder (plugins:instance-key) (plugins:data-folder) %log-folder
-          %setsid (car (chez:command-line)) running:holder-script (format "~s" (%holder-directories))
+          (car (chez:command-line)) running:holder-script (format "~s" (%holder-directories))
           (and %own-unit? %systemd-run))])]
     [else
      (%refuse-holding! (format "cannot make ~a" %held-folder))
