@@ -1,5 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (files) (chat) (acp) (acp-chat)
-        (acp-picker) (acp-test) (acp-test fake) (chat-test) (acp-chat-test) (acp-picker-test picking) (completion-test picking))
+        (acp-picker) (acp-test) (acp-test fake) (chat-test) (acp-chat-test) (acp-picker-test picking) (completion-test picking)
+        (only (host) host-set-modified-time!))
 
 (define home (getenv "HOME"))
 
@@ -14,10 +15,10 @@
 
 (define (meta-file id) (string-append (acp-test/fake:folder) "/sessions/" id ".meta"))
 
-(define (aged! s when)
-  (system (string-append "touch -d '" when "' " (meta-file (acp:session-id s)))))
+(define (aged! s seconds-ago)
+  (host-set-modified-time! (meta-file (acp:session-id s)) (- (time-second (current-time)) seconds-ago)))
 
-(define (kept! title when . options)
+(define (kept! title seconds-ago . options)
   (let ([s (acp-test:started folder)])
     (acp-test:turn! s (string-append "(title \"" title "\") (say \"kept\" \"Kept " title "\")"))
     (for-each (lambda (pair)
@@ -26,12 +27,12 @@
               options)
     (let ([id (acp:session-id s)])
       (acp:close! s)
-      (aged! s when)
+      (aged! s seconds-ago)
       id)))
 
-(define parser (kept! "Parser" "3 hours ago" '("model" . "haiku")))
+(define parser (kept! "Parser" (* 3 60 60) '("model" . "haiku")))
 
-(define build (kept! "Build" "2 days ago"))
+(define build (kept! "Build" (* 2 24 60 60)))
 
 (define s (acp-chat-test:shown folder))
 

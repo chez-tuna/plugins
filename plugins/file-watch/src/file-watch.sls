@@ -1,5 +1,5 @@
 #!tuna
-(import (jobs) (options) (inotify))
+(import (jobs) (options) (file-notify))
 
 (define %self (current-owner))
 
@@ -13,25 +13,12 @@
   "Seconds after which a burst that never goes quiet is reported anyway, and a new one starts."
   (lambda (v) (%send-timing!)))
 
-(define %events
-  (inotify-flags close-write modify create moved-to delete moved-from delete-self only-directory))
-
 (jobs:define-worker (%watcher input emit receive)
-  (import (inotify))
-  (let ([ino (descriptors->inotify (vector-ref input 0) (vector-ref input 1))])
+  (import (file-notify))
+  (let ([watcher (shared->watcher (vector-ref input 0))])
     (define (now)
       (let ([t (current-time 'time-monotonic)])
         (+ (time-second t) (/ (time-nanosecond t) 1e9))))
-    (define (kind-of e)
-      (let ([flags (inotify-event-flags e)])
-        (define (any? . names) (exists (lambda (name) (enum-set-member? name flags)) names))
-        (cond
-          [(any? 'queue-overflow) 'unknown]
-          [(any? 'delete-self 'ignored) 'stopped]
-          [(any? 'close-write 'modify) 'changed]
-          [(any? 'create 'moved-to) 'created]
-          [(any? 'delete 'moved-from) 'deleted]
-          [else #f])))
     ;; A deletion and then a creation is what a program that saves by
     ;; deleting and creating shows, so it is a change; a file created and
     ;; then written is still new.
@@ -44,33 +31,31 @@
     ;; are kept in a table, with the order each was first seen.
     (define kinds (make-hashtable equal-hash equal?))
     (define (add-event! e order)
-      (let ([kind (kind-of e)])
-        (if kind
-            (let* ([key (if (eq? kind 'unknown)
-                            (cons -1 #f)
-                            (cons (inotify-event-watch e) (and (not (eq? kind 'stopped)) (inotify-event-name e))))]
-                   [seen (hashtable-ref kinds key #f)])
-              (hashtable-set! kinds key (if seen (merged seen kind) kind))
-              (if seen order (cons key order)))
-            order)))
+      (let* ([kind (if (eq? (watcher-event-kind e) 'overflow) 'unknown (watcher-event-kind e))]
+             [key (if (eq? kind 'unknown)
+                      (cons -1 #f)
+                      (cons (watcher-event-watch e) (watcher-event-name e)))]
+             [seen (hashtable-ref kinds key #f)])
+        (hashtable-set! kinds key (if seen (merged seen kind) kind))
+        (if seen order (cons key order))))
     (define (batch! order)
       (let ([items (map (lambda (key) (list (car key) (cdr key) (hashtable-ref kinds key #f))) (reverse order))])
         (hashtable-clear! kinds)
         items))
     (define (run)
-      (let loop ([delay (vector-ref input 2)] [longest (vector-ref input 3)] [order '()] [first #f] [last #f])
+      (let loop ([delay (vector-ref input 1)] [longest (vector-ref input 2)] [order '()] [first #f] [last #f])
         (let ([due (and first (min (+ last delay) (+ first longest)))] [t (now)])
           (if (and due (>= t due))
               (begin
                 (emit (batch! order))
                 (loop delay longest '() #f #f))
               (begin
-                (inotify-wait ino (and due (- due t)))
+                (watcher-wait watcher (and due (- due t)))
                 (let take ([delay delay] [longest longest])
                   (let ([message (receive 0)])
                     (cond
                       [(eof-object? message)
-                       (let ([events (inotify-read ino)])
+                       (let ([events (watcher-read watcher)])
                          (if (null? events)
                              (loop delay longest order first last)
                              (let ([t (now)])
@@ -78,15 +63,15 @@
                                      (or first t) t))))]
                       [(eq? message 'stop) (void)]
                       [else (take (vector-ref message 0) (vector-ref message 1))]))))))))
-    (dynamic-wind void run (lambda () (inotify-close! ino)))))
+    (dynamic-wind void run (lambda () (watcher-close! watcher)))))
 
 (define-record-type (%watch %make-watch watch?)
   (sealed #t)
-  (fields path* folder entry handler owner (mutable descriptor) (mutable ended?) (mutable exists?)))
+  (fields path* folder entry handler owner (mutable folder-watch) (mutable ended?) (mutable exists?)))
 
 (define-record-type %instance
   (sealed #t)
-  (fields inotify (mutable job)))
+  (fields watcher (mutable job)))
 
 (define %main-thread (get-thread-id))
 
@@ -142,11 +127,11 @@
     (%watch-exists?-set! w (not (eq? kind 'deleted)))
     kind))
 
-(define (%folder-stopped! descriptor)
-  (let ([watches (hashtable-ref %folders descriptor '())])
-    (hashtable-delete! %folders descriptor)
+(define (%folder-stopped! folder-watch)
+  (let ([watches (hashtable-ref %folders folder-watch '())])
+    (hashtable-delete! %folders folder-watch)
     (for-each (lambda (w)
-                (%watch-descriptor-set! w #f)
+                (%watch-folder-watch-set! w #f)
                 (%queue-call! w (%watch-path* w) 'stopped))
               watches)
     (%end-instance-if-unused!)))
@@ -154,12 +139,12 @@
 (define (%deliver! batch)
   (for-each
     (lambda (item)
-      (let ([descriptor (car item)] [name (cadr item)] [kind (caddr item)])
+      (let ([folder-watch (car item)] [name (cadr item)] [kind (caddr item)])
         (case kind
           [(unknown)
            (for-each (lambda (w) (%queue-call! w (%watch-path* w) 'unknown))
                      (apply append (vector->list (hashtable-values %folders))))]
-          [(stopped) (%folder-stopped! descriptor)]
+          [(stopped) (%folder-stopped! folder-watch)]
           [else
            (for-each
              (lambda (w)
@@ -168,30 +153,30 @@
                   (when name (%queue-call! w (%join (%watch-folder w) name) kind))]
                  [(equal? name (%watch-entry w))
                   (%queue-call! w (%watch-path* w) (%entry-kind w kind))]))
-             (hashtable-ref %folders descriptor '()))])))
+             (hashtable-ref %folders folder-watch '()))])))
     batch))
 
 (define (%start-instance!)
-  (let ([ino (open-inotify)])
-    (guard (c [#t (inotify-close! ino) (raise c)])
-      (let-values ([(fd wake) (inotify-descriptors ino)])
-        (let ([instance (make-%instance ino #f)])
+  (let ([watcher (open-watcher)])
+    (guard (c [#t (watcher-close! watcher) (raise c)])
+      (let ([shared (watcher->shared watcher)])
+        (let ([instance (make-%instance watcher #f)])
           (call-as-owner %self
             (lambda ()
               (%instance-job-set! instance
-                (guard (c [#t (inotify-close! (descriptors->inotify fd wake)) (raise c)])
-                  (jobs:start %watcher (vector fd wake (delay) (longest-burst))
+                (guard (c [#t (watcher-close! (shared->watcher shared)) (raise c)])
+                  (jobs:start %watcher (vector shared (delay) (longest-burst))
                     (lambda (batch) (when (eq? instance %current) (%deliver! batch)))
                     (lambda (ended)
                       (when (eq? instance %current)
                         (set! %current #f)
-                        (inotify-close! ino)
+                        (watcher-close! watcher)
                         (vector-for-each %folder-stopped! (hashtable-keys %folders)))))))))
           instance)))))
 
 ;; A refused instance, as at the user's instance limit or the process's
 ;; descriptor limit, makes every watch inactive, so its caller polls, as
-;; for a watch the kernel refuses.
+;; for a watch the system refuses.
 (define (%instance!)
   (or %current
       (begin
@@ -202,7 +187,7 @@
 ;; wake; the wake comes second, so the message is there when the job wakes.
 (define (%tell! instance message)
   (jobs:send! (%instance-job instance) message)
-  (inotify-wake! (%instance-inotify instance)))
+  (watcher-wake! (%instance-watcher instance)))
 
 (define (%send-timing!)
   (when %current
@@ -217,21 +202,21 @@
         (lambda (restore)
           (set! %current #f)
           (%tell! instance 'stop)
-          (inotify-close! (%instance-inotify instance)))))))
+          (watcher-close! (%instance-watcher instance)))))))
 
 (define (%end-instance-if-unused!)
   (when (fx= (hashtable-size %folders) 0)
     (%end-instance!)))
 
-;; A watch the kernel refuses, as when the folder is missing or the user's
+;; A watch the system refuses, as when the folder is missing or the user's
 ;; watch limit is reached, is made inactive, so its caller can poll.
 (define (%add! instance folder)
   (and instance
        (guard (c [(i/o-error? c) #f])
-         (inotify-add-watch! (%instance-inotify instance) folder %events))))
+         (watcher-add! (%instance-watcher instance) folder))))
 
 ;; A cancel landing part way through watch! or unwatch! would leave a
-;; kernel watch, an instance or a job that no table records, which nothing
+;; system watch, an instance or a job that no table records, which nothing
 ;; would end.
 (define (watch! path handler)
   (unless (string? path)
@@ -247,12 +232,12 @@
              [folder? (file-directory? plain)]
              [folder (if folder? plain (let ([p (path-parent plain)]) (if (string=? p "") "/" p)))]
              [instance (%instance!)]
-             [descriptor (%add! instance folder)]
+             [folder-watch (%add! instance folder)]
              [w (%make-watch path folder (and (not folder?) (path-last plain)) handler (current-owner)
-                             descriptor #f (and (not folder?) (file-exists? plain)))])
-        (if descriptor
+                             folder-watch #f (and (not folder?) (file-exists? plain)))])
+        (if folder-watch
             (begin
-              (hashtable-update! %folders descriptor (lambda (watches) (cons w watches)) '()))
+              (hashtable-update! %folders folder-watch (lambda (watches) (cons w watches)) '()))
             (%end-instance-if-unused!))
         w))))
 
@@ -263,31 +248,31 @@
     (lambda (restore)
       (unless (%watch-ended? w)
         (%watch-ended?-set! w #t)
-        (let ([descriptor (%watch-descriptor w)])
-          (when descriptor
-            (%watch-descriptor-set! w #f)
-            (let ([others (remq w (hashtable-ref %folders descriptor '()))])
+        (let ([folder-watch (%watch-folder-watch w)])
+          (when folder-watch
+            (%watch-folder-watch-set! w #f)
+            (let ([others (remq w (hashtable-ref %folders folder-watch '()))])
               (if (null? others)
                   (begin
-                    (hashtable-delete! %folders descriptor)
-                    ;; The kernel may have ended the watch already, as when
-                    ;; the folder went and the report has not arrived.
+                    (hashtable-delete! %folders folder-watch)
+                    ;; A system watch that cannot be ended leaves only events
+                    ;; no watch takes.
                     (when %current
                       (guard (c [(error? c) (void)])
-                        (inotify-remove-watch! (%instance-inotify %current) descriptor)))
+                        (watcher-remove! (%instance-watcher %current) folder-watch)))
                     (%end-instance-if-unused!))
-                  (hashtable-set! %folders descriptor others)))))))))
+                  (hashtable-set! %folders folder-watch others)))))))))
 
 (define (active? w)
   (%check-watch 'file-watch:active? w)
-  (and (%watch-descriptor w) (not (%watch-ended? w)) #t))
+  (and (%watch-folder-watch w) (not (%watch-ended? w)) #t))
 
 (define (path w)
   (%check-watch 'file-watch:path w)
   (%watch-path* w))
 
-;; The job's thread waits in a read of the inotify descriptor, where no
-;; stop reaches it; closing the descriptor ends the read.
+;; The job's thread waits for events, where only a wake reaches it, so
+;; at exit it is told to stop and woken.
 (on-exit %end-instance!)
 
 (record-writer (record-type-descriptor %watch)

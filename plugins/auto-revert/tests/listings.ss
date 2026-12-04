@@ -14,7 +14,7 @@
 (define (point-name) (dired-test:entry-name (dired:entry-at v)))
 
 (test "with auto-revert:non-file-buffers? left #f, a listing is not watched, and a revisit does what dired:refresh-when-revisited? says"
-  (check-equal? 0 (auto-revert-test:inotify-watches))
+  (check-equal? 0 (auto-revert-test:watched-folders))
   (file-watch-test:write! "src/new.txt" "new\n")
   (files-test:take-said!)
   (dired:visit (home "src"))

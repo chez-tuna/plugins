@@ -1,7 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
         (files) (projects) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
-        (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers))
+        (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers) (only (host) host-name))
 
 (define %self (current-owner))
 
@@ -858,13 +858,9 @@
                [slash (let loop ([i 0]) (cond [(fx= i (string-length rest)) #f] [(char=? (string-ref rest i) #\/) i] [else (loop (fx+ i 1))]))])
           (and slash
                (let ([host (substring rest 0 slash)])
-                 (and (or (string=? host "") (string=? host "localhost") (string=? host (%host-name)))
+                 (and (or (string=? host "") (string=? host "localhost") (string=? host (host-name)))
                       (let ([path (substring rest slash (string-length rest))])
                         (if (string=? prefix "file://") (%percent-decoded path) path)))))))))
-
-(define (%host-name)
-  (let ([name (guard (c [(i/o-error? c) #f]) (call-with-input-file "/proc/sys/kernel/hostname" get-line))])
-    (if (string? name) name "")))
 
 (define (%percent-decoded s)
   (let loop ([i 0] [acc '()])
@@ -1018,12 +1014,32 @@
 
 (define (%shell-folder) (string-append %plugin-folder "/src/terminal/shell"))
 
+;; Bash before 4, as Apple's /bin/bash 3.2, reads no ENV in POSIX mode, so
+;; the integration would leave it in POSIX mode with no marks.
+(define %bash-versions (make-hashtable string-hash string=?))
+
+(define (%bash-integrable? program)
+  (let ([known (hashtable-ref %bash-versions program 'unknown)])
+    (if (eq? known 'unknown)
+        (let ([integrable?
+               (guard (c [(not (cancelled? c)) #f])
+                 (let-values ([(status out err)
+                               (processes:run program '("-c" "echo \"${BASH_VERSINFO[0]}\"") #f
+                                 (processes:options [separate-stderr #t]))])
+                   (let ([major (read (open-string-input-port (utf8->string out)))])
+                     (and (fixnum? major) (fx>= major 4)))))])
+          (hashtable-set! %bash-versions program integrable?)
+          integrable?)
+        known)))
+
 ;; The shell reads the plugin's integration without changes to its
 ;; startup files: bash in POSIX mode reads ENV, zsh reads ZDOTDIR's
 ;; .zshenv first, and fish reads vendor configuration on XDG_DATA_DIRS.
 (define (%integrated command)
   (let ([name (%program-name command)] [folder (%shell-folder)] [bootstrap (string-append (%shell-folder) "/bootstrap")])
     (cond
+      [(and (string=? name "bash") (not (%bash-integrable? (car command))))
+       (values command '())]
       [(string=? name "bash")
        (values (cons* (car command) "--posix" (cdr command))
                (append
@@ -1371,6 +1387,9 @@
     (and event
          (begin
            (ghostty:key-encoder-sync! encoder (%terminal-emulator t))
+           ;; A key's M- is Alt; Ghostty built for macOS reads Alt as Option,
+           ;; giving the composed character, unless told so after each sync.
+           (ghostty:key-encoder-set-option-as-alt! encoder #t)
            (let ([bytes (ghostty:key-encoder-encode encoder event)])
              (and (fx> (bytevector-length bytes) 0) bytes))))))
 

@@ -57,29 +57,34 @@
         (call-with-input-file file (lambda (p) (let loop ([acc '()]) (let ([x (read p)]) (if (eof-object? x) (reverse acc) (loop (cons x acc)))))))
         '())))
 
-(test "a shell outlives a systemctl restart of the user unit Tuna runs in"
-  (let* ([home (made-home "service" "restart/init.ss")]
-         [unit (format "tuna-test-restart-~a" ((foreign-procedure "getpid" () int)))]
-         [tuna (car (command-line))])
-    (apply run "systemd-run" "--user" "--quiet" "--collect" (string-append "--unit=" unit) "-p" "MemoryMax=4G"
-      (string-append "--working-directory=" home)
-      (append
-        (map (lambda (setting) (string-append "--setenv=" setting))
-             (append
-               (list (string-append "HOME=" home) (string-append "TMPDIR=" home "/tmp") "GIT_CONFIG_NOSYSTEM=1"
-                     (string-append "XDG_CONFIG_HOME=" home "/.config") (string-append "XDG_DATA_HOME=" home "/.local/share")
-                     (string-append "XDG_CACHE_HOME=" home "/.cache") (string-append "XDG_STATE_HOME=" home "/.local/state"))
-               (map (lambda (entry) (format "~a=~a" (car entry) (cdr entry)))
-                    (filter (lambda (entry) (and (cdr entry) (member (car entry) '("TUNA_STORE" "TUNA_COMPILED" "TUNA_TESTS"))))
-                            (test-runner:home-environment home)))))
-        (list tuna (string-append "--test-file=" (test-runner:plugins-folder) "/terminal/tests/restart/service.ss"))))
-    (test-runner:wait-until (lambda () (= 1 (length (notes home)))))
-    (run "systemctl" "--user" "restart" unit)
-    (test-runner:wait-until (lambda () (= 2 (length (notes home)))))
-    (run "systemctl" "--user" "stop" unit)
-    (let ([started (notes home)])
-      (check-equal? 'started (car (car started)))
-      (check-equal? (list 'reattached (cadr (car started))) (cadr started)))))
+;; A user unit is systemd's, which only Linux has.
+(define systemd-test "a shell outlives a systemctl restart of the user unit Tuna runs in")
+
+(if (processes:program-path "systemd-run")
+    (test systemd-test
+      (let* ([home (made-home "service" "restart/init.ss")]
+             [unit (format "tuna-test-restart-~a" ((foreign-procedure "getpid" () int)))]
+             [tuna (car (command-line))])
+        (apply run "systemd-run" "--user" "--quiet" "--collect" (string-append "--unit=" unit) "-p" "MemoryMax=4G"
+          (string-append "--working-directory=" home)
+          (append
+            (map (lambda (setting) (string-append "--setenv=" setting))
+                 (append
+                   (list (string-append "HOME=" home) (string-append "TMPDIR=" home "/tmp") "GIT_CONFIG_NOSYSTEM=1"
+                         (string-append "XDG_CONFIG_HOME=" home "/.config") (string-append "XDG_DATA_HOME=" home "/.local/share")
+                         (string-append "XDG_CACHE_HOME=" home "/.cache") (string-append "XDG_STATE_HOME=" home "/.local/state"))
+                   (map (lambda (entry) (format "~a=~a" (car entry) (cdr entry)))
+                        (filter (lambda (entry) (and (cdr entry) (member (car entry) '("TUNA_STORE" "TUNA_COMPILED" "TUNA_TESTS"))))
+                                (test-runner:home-environment home)))))
+            (list tuna (string-append "--test-file=" (test-runner:plugins-folder) "/terminal/tests/restart/service.ss"))))
+        (test-runner:wait-until (lambda () (= 1 (length (notes home)))))
+        (run "systemctl" "--user" "restart" unit)
+        (test-runner:wait-until (lambda () (= 2 (length (notes home)))))
+        (run "systemctl" "--user" "stop" unit)
+        (let ([started (notes home)])
+          (check-equal? 'started (car (car started)))
+          (check-equal? (list 'reattached (cadr (car started))) (cadr started)))))
+    (test-runner:skip-test systemd-test "no systemd-run to start a user unit with"))
 
 (test "a terminal replays from the oldest output its holder kept when the screen saved is older"
   (let ([home (made-home "gap" "restart/gap-init.ss")])

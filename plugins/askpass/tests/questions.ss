@@ -84,14 +84,23 @@
     (check-equal? "Username for 'https://example.com': \nPassword for 'https://alice@example.com': \n" (git:command-output command))
     (check-equal? '() (request-folders))))
 
+;; Some OpenSSH releases, as macOS's, name the key in the question.
+(define (passphrase-question? question)
+  (let ([start "Enter passphrase"] [end ": "])
+    (and (>= (string-length question) (+ (string-length start) (string-length end)))
+         (string=? start (substring question 0 (string-length start)))
+         (string=? end (substring question (- (string-length question) (string-length end)) (string-length question))))))
+
 (test "ssh asks for a key's passphrase, hidden, through a command git-mode starts"
   (alias! "pub" (string-append "ssh-keygen -y -f " key))
   (answer! "s3cret")
   (let ([command (git-mode:start repo '("pub") (lambda (c) (void)))])
     (check-equal? 0 (ended command))
-    (check-equal? '((password "Enter passphrase: ")) (take-asked!))
-    (let ([output (git:command-output command)] [shown (string-append "Enter passphrase: \n" (key-of (public-key)))])
-      (check-equal? shown (substring output 0 (min (string-length shown) (string-length output)))))))
+    (let ([asked (take-asked!)])
+      (check-equal? '(password) (map car asked))
+      (check (passphrase-question? (cadar asked)))
+      (let ([output (git:command-output command)] [shown (string-append (cadar asked) "\n" (key-of (public-key)))])
+        (check-equal? shown (substring output 0 (min (string-length shown) (string-length output))))))))
 
 ;; The ask launcher run as ssh runs it, with SSH_ASKPASS_PROMPT set, through
 ;; one wrapper on both of its streams.
@@ -221,7 +230,9 @@
   (answer! "s3cret")
   (let ([command (git-mode:start repo '("commit") (lambda (c) (void)) (with-editor:environment "GIT_EDITOR"))])
     (let ([message (git-status-test:wait-until-shown "COMMIT_EDITMSG")])
-      (check-equal? '((password "Enter passphrase: ")) (take-asked!))
+      (let ([asked (take-asked!)])
+        (check-equal? '(password) (map car asked))
+        (check (passphrase-question? (cadar asked))))
       (buffers:replace! message 1 1 "Signed off\n")
       (test-user:press! "C-c C-c")
       (check-equal? 0 (ended command))

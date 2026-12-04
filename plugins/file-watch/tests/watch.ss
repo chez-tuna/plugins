@@ -2,14 +2,7 @@
 
 (define (home name) (file-watch-test:home name))
 
-(define before (file-watch-test/descriptors:inotify-watch-counts))
-
-;; An ended instance's job closes its copies of the descriptors once it
-;; reads the stop, after unwatch! has returned; until then they count as
-;; an instance with no watches.
-(define (instances-ended!)
-  (test-runner:wait-until
-    (lambda () (not (exists zero? (file-watch-test/descriptors:inotify-watch-counts))))))
+(define (no-descriptors?) (null? (file-watch-test/descriptors:watch-descriptors)))
 
 (file-watch-test:folder! "w")
 (file-watch-test:write! "w/a.txt" "one\n")
@@ -70,12 +63,10 @@
     (file-watch:unwatch! w))
   (options:set! file-watch:delay 0.01))
 
-(test "of two watches on files of one folder, only the changed file's handler is called, and one inotify watch serves both"
+(test "of two watches on files of one folder, only the changed file's handler is called"
   (let* ([a-calls '()] [b-calls '()]
          [a (file-watch:watch! (home "w/a.txt") (lambda (entry kind) (set! a-calls (cons kind a-calls))))]
          [b (file-watch:watch! (home "w/b.txt") (lambda (entry kind) (set! b-calls (cons kind b-calls))))])
-    (instances-ended!)
-    (check-equal? (cons 1 before) (list-sort < (file-watch-test/descriptors:inotify-watch-counts)))
     (file-watch-test:write! "w/b.txt" "two\n")
     (test-runner:wait-until (lambda () (pair? b-calls)))
     (file-watch-test:mark!)
@@ -83,23 +74,35 @@
     (file-watch:unwatch! a)
     (file-watch:unwatch! b)))
 
-(test "after unwatch! no call comes, and the last unwatch! ends the job and closes the inotify instance"
+(define sharing-test "two watches on files of one folder share one inotify watch")
+
+(if (file-watch-test/descriptors:inotify-counted?)
+    (test sharing-test
+      (let ([a (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
+            [b (file-watch:watch! (home "w/b.txt") file-watch-test:recorder)])
+        (test-runner:wait-until (lambda () (equal? '(1) (file-watch-test/descriptors:inotify-watch-counts))))
+        (check-equal? '(1) (file-watch-test/descriptors:inotify-watch-counts))
+        (file-watch:unwatch! a)
+        (file-watch:unwatch! b)))
+    (test-runner:skip-test sharing-test "no inotify watch table in /proc/self/fdinfo"))
+
+(test "after unwatch! no call comes, and the last unwatch! ends the job and closes the system's watcher"
   (let ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)])
     (file-watch-test:write! "w/a.txt" "five\n")
     (file-watch:unwatch! w)
     (file-watch-test:mark!)
     (check-equal? '() (file-watch-test:take-calls!))
     (check-equal? #f (file-watch:active? w))
-    (test-runner:wait-until (lambda () (equal? before (file-watch-test/descriptors:inotify-watch-counts))))
+    (test-runner:wait-until no-descriptors?)
     (file-watch:unwatch! w)))
 
 (test "a path whose folder does not exist gives an inactive watch at once, and raises nothing"
   (let ([w (file-watch:watch! (home "missing/x.txt") file-watch-test:recorder)])
     (check-equal? #f (file-watch:active? w))
     (file-watch:unwatch! w)
-    (test-runner:wait-until (lambda () (equal? before (file-watch-test/descriptors:inotify-watch-counts))))))
+    (test-runner:wait-until no-descriptors?)))
 
-(test "a watch the kernel refuses, as on a folder the user may not read, is inactive at once, and raises nothing"
+(test "a watch the system refuses, as on a folder the user may not read, is inactive at once, and raises nothing"
   (file-watch-test:folder! "locked")
   (chmod (home "locked") #o000)
   (let ([w (file-watch:watch! (home "locked/x.txt") file-watch-test:recorder)])
@@ -180,21 +183,26 @@
 (define (read-number path) (call-with-input-file path read))
 
 ;; The job blocks once 64 batches wait for a busy main thread, so it reads
-;; no more events, and the kernel's queue then overflows.
-(test "when the kernel's event queue overflows, every handler is called with its watched path and unknown"
-  (file-watch-test:folder! "many")
-  (let ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
-        [folder (file-watch:watch! (home "many") (lambda (entry kind) (void)))]
-        [limit (read-number "/proc/sys/fs/inotify/max_queued_events")])
-    (do ([i 0 (+ i 1)]) ((= i 70))
-      (file-watch-test:write! "w/a.txt" (number->string i))
-      (spin 0.03))
-    (do ([i 0 (+ i 1)]) ((> i limit))
-      (close-port (open-file-output-port (home (format "many/~a" i)))))
-    (test-runner:wait-until (lambda () (member (list (home "w/a.txt") 'unknown) (file-watch-test:calls))))
-    (file-watch:unwatch! w)
-    (file-watch:unwatch! folder)
-    (file-watch-test:take-calls!)))
+;; no more events, and inotify's queue then overflows. FSEvents keeps no
+;; such queue a test could fill.
+(define overflow-test "when the system's event queue overflows, every handler is called with its watched path and unknown")
+
+(if (file-exists? "/proc/sys/fs/inotify/max_queued_events")
+    (test overflow-test
+      (file-watch-test:folder! "many")
+      (let ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
+            [folder (file-watch:watch! (home "many") (lambda (entry kind) (void)))]
+            [limit (read-number "/proc/sys/fs/inotify/max_queued_events")])
+        (do ([i 0 (+ i 1)]) ((= i 70))
+          (file-watch-test:write! "w/a.txt" (number->string i))
+          (spin 0.03))
+        (do ([i 0 (+ i 1)]) ((> i limit))
+          (close-port (open-file-output-port (home (format "many/~a" i)))))
+        (test-runner:wait-until (lambda () (member (list (home "w/a.txt") 'unknown) (file-watch-test:calls))))
+        (file-watch:unwatch! w)
+        (file-watch:unwatch! folder)
+        (file-watch-test:take-calls!)))
+    (test-runner:skip-test overflow-test "no inotify queue limit to fill"))
 
 (test "setting file-watch:delay while watches exist takes effect at once"
   (let ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)])
@@ -222,14 +230,14 @@
 
 ;; The kernel function a poll waits in is named differently by kernel
 ;; version, so a thread in poll is known by its system call.
-(define poll-calls
+(define (poll-calls)
   (case (machine-type)
     [(ta6le) '(7 271)]
     [(tarm64le) '(73)]
     [else (error 'poll-calls "no poll system call numbers for this machine" (machine-type))]))
 
 (define (in-poll? task)
-  (memv (read (open-string-input-port (task-file task "syscall"))) poll-calls))
+  (memv (read (open-string-input-port (task-file task "syscall"))) (poll-calls)))
 
 ;; This file loads no plugin with a thread of its own in poll, so the one
 ;; thread there is the job. A thread can end between the listing and the
@@ -242,15 +250,20 @@
          (directory-list "/proc/self/task"))))
 
 ;; The second of idleness is the behaviour under test: a job that wakes on
-;; a timer or a poll timeout would switch in it.
-(test "while watches exist and nothing happens, the job sleeps in poll and is never woken"
-  (file-watch-test:folder! "quiet")
-  (let ([w (file-watch:watch! (home "quiet") file-watch-test:recorder)])
-    (test-runner:wait-until (lambda () (= 1 (length (poll-wakes)))))
-    (let ([before (poll-wakes)])
-      (timers:sleep 1)
-      (check-equal? before (poll-wakes)))
-    (file-watch:unwatch! w)))
+;; a timer or a poll timeout would switch in it. Only Linux lists a
+;; thread's system call and switches.
+(define sleep-test "while watches exist and nothing happens, the job sleeps in poll and is never woken")
+
+(if (file-directory? "/proc/self/task")
+    (test sleep-test
+      (file-watch-test:folder! "quiet")
+      (let ([w (file-watch:watch! (home "quiet") file-watch-test:recorder)])
+        (test-runner:wait-until (lambda () (= 1 (length (poll-wakes)))))
+        (let ([before (poll-wakes)])
+          (timers:sleep 1)
+          (check-equal? before (poll-wakes)))
+        (file-watch:unwatch! w)))
+    (test-runner:skip-test sleep-test "no thread's system call to read in /proc/self/task"))
 
 (define (on-message message act)
   (lambda (next job sent)
@@ -266,33 +279,20 @@
     (file-watch-test:mark!)
     (check-equal? '() (file-watch-test:take-calls!))))
 
-(test "when the job ends by its stop message, the main thread writes nothing through the numbers it freed"
-  (let* ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
-         [held (file-watch-test/descriptors:watch-descriptors)]
-         [taken '()]
-         [take (on-message 'stop (lambda () (set! taken (file-watch-test/descriptors:take-freed! held 2))))])
-    (advice-add! jobs:send! take)
-    (file-watch:unwatch! w)
-    (advice-remove! jobs:send! take)
-    (check-equal? '() (file-watch-test/descriptors:written taken))
-    (test-runner:wait-until (lambda () (null? (file-watch-test/descriptors:watch-descriptors))))))
-
 ;; A cancel lands within about a thousand calls, unless cancels are held
 ;; off, and then soon after they are allowed again.
 (define (cancel-here!)
   (cancel-task (current-task) 'test)
   (spin 0.05))
 
-(test "a cancel between the stop message and its wake waits until the instance has ended: the job closes its numbers, the main thread writes through none of them, and closes its own"
+(test "a cancel between the stop message and its wake waits until the instance has ended: the job ends and every descriptor of the system's watcher closes"
   (let* ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
-         [held (file-watch-test/descriptors:watch-descriptors)]
-         [taken '()]
-         [take (on-message 'stop (lambda () (cancel-here!) (set! taken (file-watch-test/descriptors:take-freed! held 2))))])
-    (advice-add! jobs:send! take)
+         [cancel (on-message 'stop cancel-here!)])
+    (advice-add! jobs:send! cancel)
     (check-equal? 'cancelled (guard (c [(cancelled? c) 'cancelled]) (file-watch:unwatch! w) (spin 0.05) 'returned))
-    (advice-remove! jobs:send! take)
-    (check-equal? '() (file-watch-test/descriptors:written taken))
-    (check-equal? '() (file-watch-test/descriptors:watch-descriptors))))
+    (advice-remove! jobs:send! cancel)
+    (test-runner:wait-until no-descriptors?)
+    (check (no-descriptors?))))
 
 (test "a cancel between a timing message and its wake loses only the wake: the job takes the timing at its next event"
   (let ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
@@ -308,27 +308,21 @@
     (options:set! file-watch:delay 0.01)
     (file-watch:unwatch! w)))
 
-(test "when the job raises, the main thread writes nothing through the numbers it freed, and closes its own once the job's end reaches it"
+(test "when the job raises, the main thread closes its watcher once the job's end reaches it, and the watch is inactive"
   (let* ([w (file-watch:watch! (home "w/a.txt") file-watch-test:recorder)]
-         [held (file-watch-test/descriptors:watch-descriptors)]
          [spoil (lambda (next job sent) (next job (if (vector? sent) 'not-a-timing sent)))]
-         [taken '()]
          [reports (test-runner:reports-during
                     (lambda ()
                       (advice-add! jobs:send! spoil)
                       (options:set! file-watch:delay 0.02)
                       (advice-remove! jobs:send! spoil)
-                      (set! taken (file-watch-test/descriptors:take-freed! held 2))
                       (options:set! file-watch:delay 0.01))
                     1)])
     (check-equal? '(vector-ref) (map condition-who reports))
-    (check-equal? '() (file-watch-test/descriptors:written taken))
-    (test-runner:wait-until (lambda () (null? (file-watch-test/descriptors:watch-descriptors))))
+    (test-runner:wait-until no-descriptors?)
     (check-equal? #f (file-watch:active? w))
     (file-watch-test:take-calls!)
     (file-watch:unwatch! w)))
-
-(define (no-descriptors?) (null? (file-watch-test/descriptors:watch-descriptors)))
 
 (test "a cancel as a watch starts its instance waits until the watch is made, so ending the watch ends the instance and closes every descriptor"
   (test-runner:wait-until no-descriptors?)

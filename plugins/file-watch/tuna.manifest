@@ -1,6 +1,5 @@
-(system linux)
-(library chez-inotify
-  (git "https://github.com/jaybonthius/chez-inotify.git")
-  (commit "4fe0a30df8e200391c7638d467653f41767d7617")
+(library chez-file-notify
+  (git "https://github.com/jaybonthius/chez-file-notify.git")
+  (commit "c8fef6365d0a9f848f11ecf6b8eb6363d05f7f71")
   (library-directories ("src" . "build/obj/src"))
-  (build))
+  (build "make" "OBJ=." "src/file-notify/libchez-file-notify.so"))

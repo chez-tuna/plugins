@@ -1,6 +1,7 @@
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (ask) (buffers) (syntax-highlighting) (languages) (treesit) (python)
         (buffers-test) (syntax-highlighting-test) (treesit-test) (treesit-test grammar) (treesit-test grammars missing)
-        (treesit-test grammars elsewhere) (treesit-test grammars nowhere) (treesit-test grammars damaged))
+        (treesit-test grammars elsewhere) (treesit-test grammars nowhere) (treesit-test grammars damaged)
+        (only (tree-sitter) load-language))
 
 (define python python:python)
 (treesit-test/grammar:build-python! (languages:grammar-commit python) (treesit:grammar-file python))
@@ -67,9 +68,10 @@
   (tables:set! languages:grammar "python" treesit-test/grammars/damaged:python)
   (syntax-highlighting:update!)
   (test-runner:wait-until (lambda () (pair? told)))
-  (let ([damaged (treesit-test:home-file "damaged/python.so")])
-    (check-equal? (list (format "Loading the tree-sitter grammar for python failed: cannot load tree_sitter_python from ~a: ~a: file too short"
-                                damaged damaged))
+  ;; The loader's own words, which differ between systems, end the message.
+  (let ([refusal (guard (c [(message-condition? c) (condition-message c)])
+                   (load-language (treesit-test:home-file "damaged/python.so") "python"))])
+    (check-equal? (list (string-append "Loading the tree-sitter grammar for python failed: " refusal))
                   (take-told!)))
   (check-equal? '() (treesit-test:runs b))
   (let ([e (python-buffer "e.py" "x = 1\n")])

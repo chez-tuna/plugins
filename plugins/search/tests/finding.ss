@@ -91,7 +91,9 @@
                             (unless (or (eq? (task-state finder) 'running) (= n 30000))
                               (chez:sleep (make-time 'time-duration 1000000 0))
                               (wait (+ n 1))))
-                          (chez:sleep (make-time 'time-duration 20000000 0))
+                          ;; The whole find ended within 20 ms on an Apple
+                          ;; silicon runner.
+                          (chez:sleep (make-time 'time-duration 1000000 0))
                           (cancel-task finder)))
                       (check-raises cancelled? (test-runner:join finder))))])
     (check (for-all cancelled? reports))))

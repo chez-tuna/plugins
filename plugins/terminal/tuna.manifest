@@ -1,4 +1,3 @@
-(system linux)
 (library chez-haml
   (git "https://github.com/jaybonthius/chez-haml.git")
   (commit "2dcde95b747ad3e011ae1ed60c7cadfff9b24ade")
@@ -9,6 +8,11 @@
 ;; the root, so the build copies it there.
 (library chez-libghostty
   (git "https://github.com/jaybonthius/chez-libghostty.git")
-  (commit "a058e2c2cfbc9760ef8c36d5a9af17b0e0caf6f4")
+  (commit "b5a3280d1e81adf332ca185577eafc06ba1f6aa4")
   (library-directories ("src" . "build/obj/src"))
   (build "sh" "-c" "make ghostty build/config.ss && mkdir -p src/ghostty/build && cp build/config.ss src/ghostty/build/config.ss"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "d65e41db91288b58e4e6b01bfa31611e293d0744")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

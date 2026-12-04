@@ -1,6 +1,5 @@
-(system linux)
 (library chez-treesitter
   (git "https://github.com/jaybonthius/chez-treesitter.git")
-  (commit "dcd45a9d2b43e0120c891ee672d910a2468943ea")
+  (commit "8ee71b907b7cb80e9fc04e2dd02c134f92b825b5")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/tree-sitter/libchez-tree-sitter.so"))

@@ -1,6 +1,6 @@
 #!tuna
 (import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version)
-        (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode))
+        (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode) (only (process) pid-alive?))
 
 (define (%variable name)
   (let ([value (getenv name)])
@@ -197,7 +197,7 @@
      (let ([pid (string->number target)])
        (let loop ()
          (or (%pid-socket pid)
-             (and wait? (file-directory? (format "/proc/~a" pid))
+             (and wait? (pid-alive? pid)
                   (begin (pause 0.1) (loop))))))]
     [(or target (%variable "TUNA_SOCKET"))
      => (lambda (path)

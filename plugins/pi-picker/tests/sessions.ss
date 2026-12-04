@@ -27,11 +27,11 @@
     (list (session-header "aaa") (test-pi:entry "u" #f (test-pi:user-message "Fix the\nbuild"))
           (test-pi:entry "a" "u" (test-pi:assistant-message "stop" (test-pi:text-block "Done")))
           '(("type" . "session_info") ("id" . "i") ("parentId" . "a") ("name" . "Build fix")))
-    "2020-01-01 10:00"))
+    (pi-picker-test/pi-picking:local-time 2020 1 1 10)))
 
 (define bbb
   (pi-picker-test/pi-picking:write-session! folder "bbb" (list (session-header "bbb") (test-pi:entry "u" #f (test-pi:user-message "Review the parser")))
-    "2020-01-02 10:00"))
+    (pi-picker-test/pi-picking:local-time 2020 1 2 10)))
 
 (define chat (pi-picker-test/pi-picking:started (string-append project "/")))
 

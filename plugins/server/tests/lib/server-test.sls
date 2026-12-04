@@ -3,10 +3,25 @@
 
 (define (tuna) (car (command-line)))
 
+;; A socket's path may be at most 103 bytes on macOS, where TMPDIR alone
+;; takes about 50, so sockets go under a short folder of the test's own.
+(define %short-folder (format "/tmp/tuna-test-~a" (get-process-id)))
+
+(define (short-folder)
+  (unless (file-directory? %short-folder) (mkdir %short-folder #o700))
+  %short-folder)
+
+(define (%remove-tree path)
+  (if (and (file-directory? path) (not (file-symbolic-link? path)))
+      (begin
+        (for-each (lambda (name) (%remove-tree (string-append path "/" name))) (directory-list path))
+        (delete-directory path))
+      (delete-file path)))
+
 ;; Every Tuna a test starts finds its socket under the test's own folder,
 ;; not the user's runtime folder, which every test would share.
 (define (use-own-runtime-folder!)
-  (putenv "XDG_RUNTIME_DIR" (string-append (getenv "TMPDIR") "/run")))
+  (putenv "XDG_RUNTIME_DIR" (string-append (short-folder) "/run")))
 
 (define (%lines text)
   (let loop ([start 0] [i 0] [lines '()])
@@ -53,7 +68,10 @@
   (test-runner:wait-until (lambda () (processes:status p))))
 
 ;; Another user's program: the user namespace maps one of the user's
-;; subordinate ids, so the kernel sees a different user.
+;; subordinate ids, so the kernel sees a different user. unshare is
+;; Linux's, so elsewhere these tests are skipped.
+(define (another-user?) (and (processes:program-path "unshare") #t))
+
 (define (%as-another-user program arguments)
   (let ([unshare (processes:program-path "unshare")] [found (processes:program-path program)])
     (unless (and unshare found)
@@ -70,3 +88,5 @@
 (define (start-as-another-user program . arguments)
   (let ([command (%as-another-user program arguments)])
     (processes:start (car command) (cdr command) (lambda (bytes end) (void)))))
+
+(on-exit (lambda () (when (file-directory? %short-folder) (%remove-tree %short-folder))))

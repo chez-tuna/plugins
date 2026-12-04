@@ -2,7 +2,7 @@
 
 (define t (terminal:start #f))
 (define asker
-  (terminal:start '("sh" "-c" "stty raw -echo; printf '\\033[6n'; dd bs=1 count=6 of=first 2>/dev/null; echo ready; timeout 4 dd bs=1 count=6 of=again 2>/dev/null; echo done; sleep 600")))
+  (terminal:start '("sh" "-c" "stty raw -echo; printf '\\033[6n'; dd bs=1 count=6 of=first 2>/dev/null; echo ready; dd bs=1 count=6 of=again </dev/tty 2>/dev/null & d=$!; (sleep 4; kill $d 2>/dev/null) & wait $d; echo done; sleep 600")))
 (terminal-test:wait-for t "$ ")
 (terminal:send! t "printf '\\033]0;one\\007\\007'; cd /tmp; seq 1 3\r")
 (terminal-test:wait-for t "\n3\n$ ")

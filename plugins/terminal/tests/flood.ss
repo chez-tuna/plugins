@@ -32,7 +32,13 @@
     (check-equal? '(124 "378") (let ([ls (text-lines t)]) (list (length ls) (car ls))))
     (terminal:send! t "seq 501 700\r")
     (terminal-test:wait-for t "\n700\n$ ")
-    (check-equal? '(124 "578") (let ([ls (text-lines t)]) (list (length ls) (car ls))))
+    ;; With its own limit at 100 lines, libghostty may prune rows of a
+    ;; burst before the plugin copies them, which leaves a line saying so,
+    ;; so only the count and the newest rows are certain.
+    (let ([ls (text-lines t)])
+      (check-equal? 124 (length ls))
+      (check-equal? (append (map (lambda (i) (number->string (+ 677 i))) (iota 24)) '("$ "))
+                    (list-tail ls 99)))
     (buffers:kill! t)))
 
 ;; The line goes before the rows copied after it, at least as many as the
@@ -50,7 +56,10 @@
 (test "a terminal fed output for a long run keeps its edit log within buffers:log-limit"
   (let ([t (terminal-test:shell!)] [retained (lambda () (test-runner:collect-garbage) (bytes-allocated))])
     (define (run! n)
-      (terminal:send! t (format "for i in $(seq 1 4000); do echo line $i of run ~a; sleep 0.0001; done; echo done-~a\r" n n))
+      ;; A pause after every fourth line keeps the output in many small
+      ;; writes without starting 4000 programs, which takes half a minute
+      ;; on a Mac runner.
+      (terminal:send! t (format "for i in $(seq 1 4000); do echo line $i of run ~a; [ $((i % 4)) = 0 ] && sleep 0.0001; done; echo done-~a\r" n n))
       (terminal-test:wait-for t (format "\ndone-~a\n$ " n)))
     (run! 1)
     (run! 2)

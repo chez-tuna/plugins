@@ -74,7 +74,9 @@
                                              (processes:command-line p)))
                          (processes:all))))
     (test-runner:wait-until (lambda () (file-exists? (shell-commands-test:home-path "seen"))))
-    (check-equal? '() (test-runner:reports-during (lambda () (test-user:press! "C-g"))))
+    (check-equal? '()
+      (map (lambda (c) (call-with-string-output-port (lambda (p) (display-condition c p))))
+           (test-runner:reports-during (lambda () (test-user:press! "C-g")))))
     (check-equal? "aa bb cc\n" (text three))
     (test-runner:wait-until (lambda () (null? (processes:all))))))
 

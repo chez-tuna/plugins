@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (buffers) (search) (search-test))
+(import (tuna) (test) (options) (buffers) (search) (search-test) (pcre2))
 
 (define b (search-test:text-buffer "q" "Vector vector-ref  vector\tref (car x)\n"))
 
@@ -122,7 +122,8 @@
            (guard (c [(search:pattern-error? c) (list (condition-message c) (search:pattern-error-offset c))])
              (search:find b (search:make-query text search:regexp) 0 search-test:forward)))])
     (check-equal? '("missing closing parenthesis" 4) (pattern-error "(abc"))
-    (check-equal? '("unmatched closing parenthesis" 1) (pattern-error "a)"))))
+    (check-equal? (list "unmatched closing parenthesis" (guard (c [(pcre2-error? c) (pcre2-error-offset c)]) (pcre2-compile "a)")))
+      (pattern-error "a)"))))
 
 (test "a pattern error's description is incomplete input at the text's end, else PCRE2's message"
   (let ([described

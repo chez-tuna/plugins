@@ -19,7 +19,7 @@
 
 ;; A rebase started outside Tuna that stops to edit Edit x.
 (define (stop-at-edit-x!)
-  (git-test/repositories:run! "repo" "sh" "-c" "GIT_SEQUENCE_EDITOR='sed -i 1s/^pick/edit/' git rebase -q -i HEAD~2")
+  (git-test/repositories:run! "repo" "sh" "-c" "GIT_SEQUENCE_EDITOR='sed -i.bak 1s/^pick/edit/' git rebase -q -i HEAD~2")
   (git-sequence-test:refresh! repo))
 
 (test "r s skips the commit the rebase stopped at, which stops at the next conflict"

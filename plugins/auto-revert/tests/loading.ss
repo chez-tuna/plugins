@@ -22,5 +22,5 @@
   (load-module! '(auto-revert))
   (auto-revert-test:wait-for-text kept "kept, changed\n")
   (test-runner:wait-until (lambda () (member "Stale" (auto-revert-test:lighters v))))
-  (check-equal? 1 (auto-revert-test:inotify-watches)))
+  (check-equal? 1 (auto-revert-test:watched-folders)))
 

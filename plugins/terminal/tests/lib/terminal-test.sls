@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (web) (terminal))
+(import (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (web) (processes) (terminal))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
@@ -40,6 +40,17 @@
 (define (screen-lines t)
   (let loop ([ls (reverse (lines (terminal:screen-text t)))])
     (if (and (pair? ls) (string=? (car ls) "")) (loop (cdr ls)) (reverse ls))))
+
+;; The integration needs bash 4 or later; macOS's own bash is 3.2.
+(define (require-integrated-bash!)
+  (let ([major (and (processes:program-path "bash")
+                    (let-values ([(status out err) (processes:run "bash" '("-c" "echo \"${BASH_VERSINFO[0]}\""))])
+                      (read (open-string-input-port (utf8->string out)))))])
+    (unless (and (fixnum? major) (>= major 4))
+      (test-runner:skip-file
+        (if (fixnum? major)
+            (format "bash ~a is older than 4, which the integration needs" major)
+            "no bash on the PATH")))))
 
 ;; A shell whose prompt is the same on every machine.
 (define (shell!)

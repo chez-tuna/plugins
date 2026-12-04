@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (buffers) (document) (views) (commands)
         (terminal) (terminal-test))
 
+(terminal-test:require-integrated-bash!)
+
 (define marks '())
 
 (hooks:add! terminal:semantic-prompt (lambda (t mark code command) (set! marks (cons (list mark code command) marks))))

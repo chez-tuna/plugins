@@ -1,5 +1,8 @@
 (import (tuna) (test) (test-runner) (processes) (options) (json) (unix-socket) (server-test))
 
+(unless (and (server-test:another-user?) (processes:program-path "socat"))
+  (test-runner:skip-file "acting as another user needs unshare and socat"))
+
 (server-test:use-own-runtime-folder!)
 
 (import (server))

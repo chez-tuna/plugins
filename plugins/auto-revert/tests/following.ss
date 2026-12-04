@@ -51,13 +51,13 @@
   (file-watch-test:write! "renamed.txt" "renamed changed\n")
   (auto-revert-test:wait-for-text a "renamed changed\n"))
 
-(test "killing a buffer ends its watch, and its folder's inotify watch goes with the last buffer there"
+(test "killing a buffer ends its watch, and its folder's system watch goes with the last buffer there"
   (file-watch-test:folder! "solo")
   (file-watch-test:write! "solo/s.txt" "s\n")
-  (let* ([before (auto-revert-test:inotify-watches)] [s (files:visit (home "solo/s.txt"))])
-    (check-equal? (+ before 1) (auto-revert-test:inotify-watches))
+  (let* ([before (auto-revert-test:watched-folders)] [s (files:visit (home "solo/s.txt"))])
+    (check-equal? (+ before 1) (auto-revert-test:watched-folders))
     (buffers:kill! s)
-    (check-equal? before (auto-revert-test:inotify-watches))))
+    (check-equal? before (auto-revert-test:watched-folders))))
 
 (hooks:define-hook log-mode-hook "Called in each buffer that turns on the test's log mode.")
 
@@ -72,9 +72,9 @@
   (tables:set! auto-mode:file-names "log" log-mode)
   (file-watch-test:folder! "logs")
   (file-watch-test:write! "logs/x.log" "x\n")
-  (let ([before (auto-revert-test:inotify-watches)])
+  (let ([before (auto-revert-test:watched-folders)])
     (check (eq? log-mode (modes:major-mode (files:visit (home "logs/x.log")))))
-    (check-equal? before (auto-revert-test:inotify-watches))))
+    (check-equal? before (auto-revert-test:watched-folders))))
 
 (test "while a task reverts the buffer, a check waits its turn and finds the file as that task read it, so nothing more happens"
   (let ([reverts 0])

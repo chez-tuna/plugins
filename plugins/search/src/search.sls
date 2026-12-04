@@ -337,7 +337,8 @@
       [else (not (exists char-upper-case? (string->list (query-text query))))])))
 
 (define-condition-type &pattern-error &error %make-pattern-error pattern-error?
-  (offset pattern-error-offset))
+  (offset pattern-error-offset)
+  (unfinished? %pattern-error-unfinished?))
 
 (define (pattern-error-description c text)
   (unless (pattern-error? c)
@@ -347,11 +348,11 @@
   (let ([offset (pattern-error-offset c)])
     (cond
       [(not offset) "pattern too complex"]
-      [(= offset (string-length text)) "incomplete input"]
+      [(and (%pattern-error-unfinished? c) (= offset (string-length text))) "incomplete input"]
       [else (condition-message c)])))
 
 (define (%raise-pattern-error who c)
-  (raise (condition (%make-pattern-error (pcre2-error-offset c)) (make-who-condition who)
+  (raise (condition (%make-pattern-error (pcre2-error-offset c) (pcre2-unfinished-error? c)) (make-who-condition who)
                     (make-message-condition (condition-message c))
                     (make-irritants-condition (if (irritants-condition? c) (condition-irritants c) '())))))
 

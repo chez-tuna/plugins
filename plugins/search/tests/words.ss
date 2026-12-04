@@ -62,6 +62,8 @@
     (check-equal? '((1 6 "किताब") (7 9 "Ⅻ²") (10 11 "x")) (search-test:all-in k (search:make-query "\\w+" search:regexp)))
     (check-equal? '() (search-test:all-in k (search:make-query "ताब" search:word)))))
 
+;; PCRE2 10.42's Unicode is older than Chez's, and misses 5665 characters
+;; Chez counts; 10.49's misses none.
 (test "over every character, \\w agrees with what syntax counts as a word character, but for those only Chez's newer Unicode counts"
   (let* ([chars (filter (lambda (n) (not (or (<= #xD800 n #xDFFF) (= n 10)))) (iota #x30000))]
          [every (search-test:text-buffer "every" (list->string (map integer->char chars)))]
@@ -73,4 +75,5 @@
                     (let ([t (make-eqv-hashtable)])
                       (for-each (lambda (n) (hashtable-set! t n #t)) in)
                       (filter (lambda (n) (not (hashtable-ref t n #f))) from)))])
-    (check-equal? '(135679 0 5665) (list (length by-chez) (length (missing by-pcre2 by-chez)) (length (missing by-chez by-pcre2))))))
+    (check-equal? '(135679 0) (list (length by-chez) (length (missing by-pcre2 by-chez))))
+    (check (<= (length (missing by-chez by-pcre2)) 5665))))

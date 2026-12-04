@@ -37,6 +37,13 @@
   (check-equal? (list 0 (string->utf8 "/\nhi\n") #vu8())
     (run "sh" '("-c" "pwd; echo $GREETING") #f (processes:options [directory "/"] [environment '(("GREETING" . "hi"))]))))
 
+(test "a program started in a folder reached through a link gets that folder as PWD, so a shell names it as given"
+  (let ([real (string-append (getenv "HOME") "/real-folder")] [link (string-append (getenv "HOME") "/linked-folder")])
+    (mkdir real)
+    (processes:run "ln" (list "-s" real link))
+    (check-equal? (list link link)
+      (list (output-line "sh" '("-c" "echo \"$PWD\"") link) (output-line "sh" '("-c" "pwd") (string-append link "/"))))))
+
 (test "a directory starting with ~ or ~user is expanded when the program starts"
   (mkdir (string-append (getenv "HOME") "/sub"))
   (check-equal? (getenv "HOME") (output-line "pwd" '() "~"))

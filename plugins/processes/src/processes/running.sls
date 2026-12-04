@@ -395,6 +395,22 @@
           (if home (string-append home (substring directory end n)) directory))
         directory))
 
+  ;; A shell takes PWD for its folder only when PWD names the folder it
+  ;; starts in, and otherwise prints the real path, so a shell started in a
+  ;; folder reached through a link would name the link's target. As Emacs's
+  ;; callproc.c does, PWD is the child's own folder when Tuna has one.
+  (define (with-working-folder environment directory)
+    (if (and directory (fx> (string-length directory) 0) (char=? (string-ref directory 0) #\/))
+        (let ([environment (or environment (native-environment-variables))])
+          (if (assoc "PWD" environment)
+              (cons (cons "PWD" (let trim ([n (string-length directory)])
+                                  (if (and (fx> n 1) (char=? (string-ref directory (fx- n 1)) #\/))
+                                      (trim (fx- n 1))
+                                      (substring directory 0 n))))
+                    (remp (lambda (binding) (string=? (car binding) "PWD")) environment))
+              environment))
+        environment))
+
   (define (next-number!)
     (set! count (+ count 1))
     count)
@@ -458,7 +474,9 @@
     (for-each (lambda (p) (with-process-mutex p (condition-broadcast (process-room p)))) registry))
 
   (define (spawn-child p program arguments directory environment)
-    (let ([size (with-mutex (process-mutex p) (process-size p))] [directory (expand-home directory)])
+    (let* ([size (with-mutex (process-mutex p) (process-size p))]
+           [directory (expand-home directory)]
+           [environment (with-working-folder environment directory)])
       (cond
         [size
          (let ([pty (native-open-pty (car size) (cdr size))])
@@ -527,9 +545,11 @@
                            (process-status-set! p c)
                            (process-eof?-set! p #t))
                          (lambda () (raise c))])
-             (let ([native (native-spawn-process program arguments
-                             (native-process-options [directory (expand-home directory)] [environment environment]
-                               [stderr (if separate-stderr 'pipe 'stdout)] [process-group 'new]))])
+             (let ([native (let ([directory (expand-home directory)])
+                             (native-spawn-process program arguments
+                               (native-process-options [directory directory]
+                                 [environment (with-working-folder environment directory)]
+                                 [stderr (if separate-stderr 'pipe 'stdout)] [process-group 'new])))])
                (when (with-mutex (process-mutex p)
                        (process-native-set! p native)
                        (process-pid-set! p (native-process-id native))

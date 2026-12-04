@@ -1,5 +1,9 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (buffers) (document) (views) (files) (files disk) (terminal) (terminal-test))
 
+;; macOS's clear, ncurses 5.7's, leaves the scrollback, where ncurses 6's
+;; erases it too (E3); these tests want both erased.
+(define clear "printf '\\033[H\\033[2J\\033[3J'")
+
 (define t (terminal-test:shell!))
 
 (define (screen-element)
@@ -21,7 +25,7 @@
 
 (test "cell styles are drawn through ansi-colors, and each grapheme outside ASCII as wide as its cells"
   (terminal-test:show! t)
-  (terminal:send! t "clear; printf '\\e[1;31mred\\e[0m \\e[38;2;1;2;3mrgb\\e[0m \\e[44;4mbg\\e[0m \\e[7minv\\e[0m 中文\\n'\r")
+  (terminal:send! t (string-append clear "; printf '\\e[1;31mred\\e[0m \\e[38;2;1;2;3mrgb\\e[0m \\e[44;4mbg\\e[0m \\e[7minv\\e[0m 中文\\n'\r"))
   (terminal-test:wait-for t "中文\n")
   (check-equal? '(("red" "ansi-colors.red")) (marked "data-face"))
   (check-equal? '(("red" "bold") ("rgb" "fg") ("bg" "bg-4 underline-single") ("inv" "fg-background bg-foreground"))
@@ -30,7 +34,7 @@
   (check-equal? '(("中" "2") ("文" "2")) (marked "data-cells")))
 
 (test "with grapheme clustering a flag is one grapheme of two cells, and the rows keep that width after the program turns it off"
-  (terminal:send! t "clear; printf '\\e[?2027h🇺🇸ab\\e]2;flag\\a'; read x; printf '\\e[?2027l'\r")
+  (terminal:send! t (string-append clear "; printf '\\e[?2027h🇺🇸ab\\e]2;flag\\a'; read x; printf '\\e[?2027l'\r"))
   (terminal-test:wait-for t "🇺🇸ab")
   (test-runner:wait-until (lambda () (equal? "flag" (terminal:title t))))
   (test-user:settle)
@@ -47,7 +51,7 @@
 
 (test "links are OSC 8 hyperlinks, web addresses and references to files that exist, with a line and column"
   (call-with-output-file (terminal-test:home-file "notes.txt") (lambda (p) (put-string p "one\ntwo\nthree\n")))
-  (terminal:send! t (string-append "clear; cd " (getenv "HOME")
+  (terminal:send! t (string-append clear "; cd " (getenv "HOME")
                                    "; printf '\\e]8;;https://example.org\\e\\\\link\\e]8;;\\e\\\\ https://tuna.example/x. notes.txt:2:3 missing.txt:1\\n'\r"))
   (terminal-test:wait-for t "missing.txt:1\n")
   (let ([links (test-user:elements-with (screen-element) "data-terminal-link")])
@@ -82,7 +86,7 @@
       (lambda (question options)
         (set! asked (cons (cons question (map ask:option-key options)) asked))
         (ask:option-value (find (lambda (o) (string=? "l" (ask:option-key o))) options))))
-    (terminal:send! t "clear; echo blob.bin:1\r")
+    (terminal:send! t (string-append clear "; echo blob.bin:1\r"))
     (terminal-test:wait-for t "blob.bin:1\n$ ")
     (test-user:click! (terminal-test:view) (+ (position-of "blob.bin:1\n$ ") 1))
     (test-runner:wait-until (lambda () (files:buffer-visiting path)))
@@ -91,7 +95,7 @@
     (terminal-test:show! t)))
 
 (test "while the program takes the mouse its screen carries the mouse keymap and names cells, and a click with Control still opens a link"
-  (terminal:send! t "clear; printf '\\e[?1000h\\e]8;;https://example.org/m\\e\\\\mouse\\e]8;;\\e\\\\\\n\\e]2;mouse\\a'; read x; printf '\\e[?1000l'\r")
+  (terminal:send! t (string-append clear "; printf '\\e[?1000h\\e]8;;https://example.org/m\\e\\\\mouse\\e]8;;\\e\\\\\\n\\e]2;mouse\\a'; read x; printf '\\e[?1000l'\r"))
   (test-runner:wait-until (lambda () (equal? "mouse" (terminal:title t))))
   (let ([screen (screen-element)])
     (check-equal? (views:keymap-mark terminal:mouse-keymap) (attribute screen "data-keymap"))
@@ -102,7 +106,7 @@
   (terminal-test:wait-for t "\n$ "))
 
 (test "on the alternate screen the screen takes the wheel but names characters, so a click on a link opens it"
-  (terminal:send! t "clear; printf '\\e[?1049h\\e]8;;https://example.org/a\\e\\\\pager\\e]8;;\\e\\\\\\n\\e]2;pager\\a'; read x; printf '\\e[?1049l'\r")
+  (terminal:send! t (string-append clear "; printf '\\e[?1049h\\e]8;;https://example.org/a\\e\\\\pager\\e]8;;\\e\\\\\\n\\e]2;pager\\a'; read x; printf '\\e[?1049l'\r"))
   (test-runner:wait-until (lambda () (equal? "pager" (terminal:title t))))
   (let ([screen (screen-element)])
     (check-equal? '(#f "shift" #f) (map (lambda (name) (attribute screen name)) '("data-keymap" "data-wheel" "data-grid"))))
@@ -115,7 +119,7 @@
   ;; The shell echoes the command, and the clear that would wipe the echo
   ;; may come in the output the hold keeps back, so no part of the command
   ;; reads "held".
-  (terminal:send! t "clear; printf '\\e[?2026h%s%s\\e]2;%s%s\\a' hel d he ld; read x; printf '\\e[?2026l'; echo\r")
+  (terminal:send! t (string-append clear "; printf '\\e[?2026h%s%s\\e]2;%s%s\\a' hel d he ld; read x; printf '\\e[?2026l'; echo\r"))
   (test-runner:wait-until (lambda () (equal? "held" (terminal:title t))))
   (check-equal? #f (terminal-test:screen-has? t "held"))
   (terminal:send! t "\r")
@@ -136,6 +140,6 @@
   (check (member "30" (terminal-test:lines (terminal-test:text t)))))
 
 (test "the program's clear of the scrollback empties the buffer's"
-  (terminal:send! t "clear\r")
+  (terminal:send! t (string-append clear "\r"))
   (test-runner:wait-until (lambda () (equal? '("$ " "") (list-head (terminal-test:lines (terminal-test:text t)) 2))))
   (check (not (member "30" (terminal-test:lines (terminal-test:text t))))))

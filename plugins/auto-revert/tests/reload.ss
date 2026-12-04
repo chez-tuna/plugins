@@ -1,5 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (processes) (document) (buffers) (views) (layout)
-        (layout-split) (editing) (undo) (files) (auto-revert) (files-test) (file-watch-test) (auto-revert-test))
+        (layout-split) (editing) (undo) (files) (auto-revert) (files-test) (file-watch-test) (auto-revert-test)
+        (only (host) host-set-modified-time!))
 
 (define (home name) (file-watch-test:home name))
 
@@ -94,8 +95,8 @@
     (check-equal? '("gone\n" #f ()) (list (auto-revert-test:text gone) (buffers:modified? gone) (files-test:take-said!)))))
 
 (define (touch! name)
-  (let-values ([(status output errors) (processes:run "touch" (list "-d" "2030-01-01" (home name)) #f)])
-    (unless (eqv? status 0) (error 'touch! "touch failed" name errors))))
+  (let ([errno (host-set-modified-time! (home name) (time-second (date->time-utc (make-date 0 0 0 0 1 1 2030 0))))])
+    (unless (eqv? errno 0) (error 'touch! "touch failed" name errno))))
 
 (test "a file touched with its bytes the same reloads nothing"
   (set! reverts 0)

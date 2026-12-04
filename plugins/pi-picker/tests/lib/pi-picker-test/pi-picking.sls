@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (pi) (chat) (pi-picker) (completion) (keys) (layout) (views) (buffers) (document) (json) (test-pi) (test-user)
-        (test-runner))
+        (test-runner) (only (host) host-set-modified-time!))
 
 (define (fake chat) (test-pi:fake (pi:chat-process chat)))
 
@@ -49,12 +49,15 @@
     (views:call-with-view (view) thunk)
     'no-violation))
 
-(define (write-session! folder id lines date)
+(define (local-time year month day hour)
+  (time-second (date->time-utc (make-date 0 0 0 hour day month year (date-zone-offset (current-date))))))
+
+(define (write-session! folder id lines modified)
   (let ([path (string-append folder "/" id ".jsonl")])
     (call-with-output-file path
       (lambda (p) (for-each (lambda (l) (put-string p (json->string l)) (newline p)) lines))
       'replace)
-    (system (string-append "touch -d '" date "' " path))
+    (host-set-modified-time! path modified)
     path))
 
 (keys:bind! keys:global "C-c p r" pi-picker:resume)

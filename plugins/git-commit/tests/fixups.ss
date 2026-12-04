@@ -123,7 +123,7 @@
 
 (test "c c during a stopped rebase with nothing to commit asks to continue it, and y continues"
   (reset-to! start)
-  (git-test/repositories:run! "repo" "sh" "-c" "GIT_SEQUENCE_EDITOR='sed -i 1s/^pick/edit/' git rebase -q -i HEAD~2")
+  (git-test/repositories:run! "repo" "sh" "-c" "GIT_SEQUENCE_EDITOR='sed -i.bak 1s/^pick/edit/' git rebase -q -i HEAD~2")
   (git-mode:refresh-repository repo)
   (git-status-test:settle!)
   (status!)

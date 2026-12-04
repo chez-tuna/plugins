@@ -1,24 +1,23 @@
 #!tuna
-(define %readlink (begin (load-shared-object #f) (foreign-procedure "readlink" (string u8* size_t) ssize_t)))
+(define %fcntl (begin (load-shared-object #f) (foreign-procedure (__varargs_after 2) "fcntl" (int int int) int)))
 
-(define %kcmp-file 0)
-(define %syscall-kcmp
-  (case (machine-type)
-    [(ta6le) 312]
-    [(tarm64le) 272]
-    [else (error 'file-watch-test/descriptors "no kcmp system call number for this machine" (machine-type))]))
-(define %syscall (foreign-procedure (__varargs_after 1) "syscall" (long int int int unsigned-long unsigned-long) long))
+;; F_GETFD is 1 on every system Tuna runs on.
+(define (%open? fd) (>= (%fcntl fd 1 0) 0))
 
-(define (%link-target fd)
-  (let* ([bytes (make-bytevector 256)] [n (%readlink (format "/proc/self/fd/~a" fd) bytes 256)])
+;; Listing /dev/fd opens a descriptor of its own, which is closed again by
+;; the time each number is checked.
+(define (open-descriptors)
+  (filter %open? (map string->number (directory-list "/dev/fd"))))
+
+;; Taken when the test file first imports this library, before any watch.
+(define %baseline (open-descriptors))
+
+(define (watch-descriptors) (remp (lambda (fd) (memv fd %baseline)) (open-descriptors)))
+
+(define (%readlink path)
+  (let* ([bytes (make-bytevector 256)]
+         [n ((foreign-procedure "readlink" (string u8* size_t) ssize_t) path bytes 256)])
     (and (> n 0) (utf8->string (bytevector-truncate! bytes n)))))
-
-(define (%descriptors-to targets)
-  (filter (lambda (fd) (member (%link-target fd) targets))
-          (map string->number (directory-list "/proc/self/fd"))))
-
-(define (%same-file? a b)
-  (= 0 (%syscall %syscall-kcmp (get-process-id) (get-process-id) %kcmp-file a b)))
 
 (define (%lines-starting text prefix)
   (let ([p (open-string-input-port text)])
@@ -31,37 +30,16 @@
            (loop (+ n 1))]
           [else (loop n)])))))
 
-;; Each inotify instance is open on two descriptors, the main thread's and
-;; the job's copies, so they are grouped by the open file they share. A
-;; job may close one while it is read, and a closed one has no watches.
+(define (inotify-counted?) (file-directory? "/proc/self/fdinfo"))
+
+;; The number of folders each inotify instance watches, from Linux's own
+;; table; a closed instance has no watches.
 (define (inotify-watch-counts)
-  (let loop ([fds (%descriptors-to '("anon_inode:inotify"))] [counts '()])
+  (let loop ([fds (filter (lambda (fd) (equal? "anon_inode:inotify" (%readlink (format "/proc/self/fd/~a" fd))))
+                          (open-descriptors))]
+             [counts '()])
     (if (null? fds)
         (list-sort < counts)
         (let ([info (guard (c [(i/o-error? c) #f])
                       (call-with-input-file (format "/proc/self/fdinfo/~a" (car fds)) get-string-all))])
-          (loop (remp (lambda (fd) (%same-file? fd (car fds))) (cdr fds))
-                (if info (cons (%lines-starting info "inotify wd:") counts) counts))))))
-
-(define (watch-descriptors) (%descriptors-to '("anon_inode:inotify" "anon_inode:[eventfd]")))
-
-;; Holds the main thread until n of the numbers in held are closed, so
-;; nothing on it writes meanwhile, then opens files until each number freed
-;; is one of theirs: a later write through a freed number lands in a file.
-(define (take-freed! held n)
-  (let ([deadline (+ (real-time) 30000)])
-    (let wait ()
-      (unless (>= (length (remp (lambda (fd) (memv fd (watch-descriptors))) held)) n)
-        (when (> (real-time) deadline) (error 'take-freed! "the job did not close its descriptors"))
-        (wait))))
-  (let ([freed (remp (lambda (fd) (memv fd (watch-descriptors))) held)])
-    (let loop ([i 0] [taken '()])
-      (if (for-all (lambda (fd) (exists (lambda (t) (= fd (port-file-descriptor (car t)))) taken)) freed)
-          taken
-          (let ([path (format "~a/freed-~a" (getenv "HOME") i)])
-            (when (= i 20) (error 'take-freed! "no file took a freed number" freed))
-            (loop (+ i 1) (cons (cons (open-file-output-port path (file-options no-fail)) path) taken)))))))
-
-(define (written taken)
-  (for-each (lambda (t) (close-port (car t))) taken)
-  (map cdr (filter (lambda (t) (> (call-with-port (open-file-input-port (cdr t)) port-length) 0)) taken)))
+          (loop (cdr fds) (if info (cons (%lines-starting info "inotify wd:") counts) counts))))))

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (hooks) (buffers) (terminal))
+(import (tuna) (test) (test-runner) (options) (hooks) (buffers) (processes) (terminal))
 
 (define marks '())
 
@@ -18,8 +18,12 @@
     (check-equal? (list (list 'command-start #f line) '(command-end 0 #f)) (commands-marked))
     (buffers:kill! t)))
 
-(test "zsh starts with the plugin's integration: it reports its folder and marks its commands"
-  (runs-integrated "zsh" '(("PS1" . "%% "))))
+(define (shell-test shell environment)
+  (let ([name (string-append shell " starts with the plugin's integration: it reports its folder and marks its commands")])
+    (if (processes:program-path shell)
+        (test name (runs-integrated shell environment))
+        (test-runner:skip-test name (string-append "no " shell " on the PATH")))))
 
-(test "fish starts with the plugin's integration: it reports its folder and marks its commands"
-  (runs-integrated "fish" '()))
+(shell-test "zsh" '(("PS1" . "%% ")))
+
+(shell-test "fish" '())
