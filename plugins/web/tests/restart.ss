@@ -24,7 +24,7 @@
     (web-test/http:on-port port
       (lambda ()
         (let ([p (web-test/http:page)])
-          (check (live? (web-test/http:connect-and-next! p)))
+          (check-equal? 'live (let ([e (web-test/http:connect-and-next! p)]) (if (live? e) 'live e)))
           (signal! "go")
           (check-equal? 'closed (web-test/http:next p 30))
           (check-equal? port (port-in "url-again"))
@@ -32,7 +32,7 @@
             (let ([first (web-test/http:connect-and-next! p)]) (list first (web-test/http:next p))))
           (let ([reloaded (web-test/http:page)])
             (check (not (string=? (web-test/http:id p) (web-test/http:id reloaded))))
-            (check (live? (web-test/http:connect-and-next! reloaded)))))))
+            (check-equal? 'live (let ([e (web-test/http:connect-and-next! reloaded)]) (if (live? e) 'live e)))))))
     (signal! "done")
     (test-runner:wait-until (lambda () status))
     (check-equal? 0 status)))

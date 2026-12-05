@@ -35,7 +35,9 @@
         (isearch-test:show! "c" "ab ab ab ab\n")
         (advice-add! search:scan-done? never-done)
         (test-user:press! "C-s a b C-s C-s")
-        (check-equal? '(9 "3/? I-search: ab" "ab") (here))
+        ;; The scan goes on in a job, so the match's number shows once it
+        ;; has reached the match.
+        (test-runner:wait-for-value '(9 "3/? I-search: ab" "ab") here)
         (test-user:press! "RET")
         (advice-remove! search:scan-done? never-done)))))
 

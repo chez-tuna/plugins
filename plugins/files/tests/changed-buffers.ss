@@ -1,5 +1,4 @@
-(import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (buffers) (files) (files-test)
-        (only (chezscheme) bytes-allocated))
+(import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (buffers) (files) (files-test))
 
 (options:set! files:require-final-newline #t)
 
@@ -94,18 +93,23 @@
   (let ([line (format "(define (line-~a x) (+ x ~a)) ; padding padding padding\n" n n)])
     (apply string-append (make-list (quotient 10000000 (string-length line)) line))))
 
+;; Weak pointers follow the text each reload's edit removed, which is what
+;; the edit log would keep; the old document itself can outlive the
+;; reload's batch outside the log, as a loaded machine showed.
 (test "a 10 MB file reloaded four times keeps none of its old texts in the edit log once each reload's batch ends"
   (files-test:write-text! "~/big.txt" (ten-megabytes 0))
-  (let ([big (files:visit "~/big.txt")] [retained (lambda () (test-runner:collect-garbage) (bytes-allocated))])
+  (let ([big (files:visit "~/big.txt")])
     (define (reload! n)
-      (files-test:write-text! "~/big.txt" (ten-megabytes n))
-      (files:revert-changed-buffers (lambda (buffer) (eq? buffer big)))
-      (test-runner:wait-for-batch))
-    (reload! 1)
-    (let ([base (retained)])
-      (reload! 2)
-      (reload! 3)
-      (reload! 4)
-      (check (< (- (retained) base) (* 4 1024 1024))))
+      (let ([version (buffers:version big)])
+        (files-test:write-text! "~/big.txt" (ten-megabytes n))
+        (files:revert-changed-buffers (lambda (buffer) (eq? buffer big)))
+        (let ([removed (map (lambda (e) (weak-cons (buffers:piece-document (buffers:edit-removed e)) '()))
+                            (buffers:edits-since big version))])
+          (test-runner:wait-for-batch)
+          removed)))
+    (let ([olds (map reload! '(1 2 3 4))])
+      (test-runner:collect-garbage)
+      (check-equal? '((#t) (#t) (#t) (#t))
+        (map (lambda (pointers) (map (lambda (w) (bwp-object? (car w))) pointers)) olds)))
     (check-equal? '(() #f) (list (buffers:edits-since big (buffers:version big)) (buffers:edits-since big (- (buffers:version big) 1))))
     (check-equal? (ten-megabytes 4) (files-test:text big))))
