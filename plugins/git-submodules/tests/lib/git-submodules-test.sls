@@ -1,5 +1,5 @@
 #!tuna
-(import (options) (ask) (git) (git-mode) (git-status) (git-status-test) (git-test repositories))
+(import (options) (ask) (ui) (git) (git-mode) (git-status) (git-status-test) (git-test repositories))
 
 (define (git! . arguments) (apply git-test/repositories:git! "repo" arguments))
 
@@ -33,6 +33,25 @@
 
 (define (refresh! repo)
   (git-mode:refresh-repository repo)
+  (git-status-test:settle!))
+
+(define (git-in folder . arguments) (apply git-test/repositories:git! folder arguments))
+
+(define (last-command repo) (git:command-arguments (car (reverse (git:commands repo)))))
+
+(define (commands-since repo n) (map git:command-arguments (list-tail (git:commands repo) n)))
+
+(define (command-count repo) (length (git:commands repo)))
+
+(define (back! repo)
+  (git-status:show repo)
+  (git-status-test:settle!)
+  (git-status-test:go-to! "Head:"))
+
+(define (show-modules! repo)
+  (refresh! repo)
+  (ui:show-section! (git-status-test:view) (git-status-test:section '(modules . #f)))
+  (ui:show-section! (git-status-test:view) (git-status-test:section '(modules-overview . #f) '(modules . #f)))
   (git-status-test:settle!))
 
 (options:set! ask:choice-reader git-status-test:choice-answer)

@@ -10,8 +10,6 @@
 
 (define echo echo-area-test:echo)
 
-;; A fixed pause below stands only where the claim is that nothing shows
-;; for a time longer than echo-keystrokes.
 (define (shows text) (test-runner:wait-for-value text echo))
 
 (define (shows-for client text) (test-runner:wait-for-value text (lambda () (echo client))))
@@ -61,17 +59,24 @@
   (check-equal? #f (echo)))
 
 (test "keys finished before the pause never show"
+  (timers:hold-clock!)
   (test-user:press! "C-x n")
-  (timers:sleep 0.6)
-  (check-equal? #f (echo)))
+  (timers:advance! 0.6)
+  (test-user:settle)
+  (check-equal? #f (echo))
+  (timers:release-clock!))
 
 (test "each key before the pause starts it again"
+  (timers:hold-clock!)
   (test-user:press! "C-x")
-  (timers:sleep 0.2)
+  (timers:advance! 0.2)
   (test-user:press! "4")
-  (timers:sleep 0.2)
+  (timers:advance! 0.2)
+  (test-user:settle)
   (check-equal? #f (echo))
+  (timers:advance! 0.1)
   (shows "C-x 4-")
+  (timers:release-clock!)
   (undefined-during (lambda () (test-user:press! "C-g"))))
 
 (test "a message covers the keys, and the next typed key shows them again"
@@ -152,21 +157,25 @@
 (keys:bind! keys:global "C-c l" say-then-read-parts)
 
 (test "a read's prompt shows as the read starts, over a message; a message shown while it waits covers it while it shows"
+  (timers:hold-clock!)
   (test-user:press! "C-c h")
   (check-equal? "Press a key: " (echo))
-  (timers:sleep 0.6)
+  (timers:advance! 0.6)
+  (test-user:settle)
   (check-equal? "Press a key: " (echo))
   (echo-area:message! "Saved")
   (test-user:settle)
   (check-equal? "Saved" (echo))
-  (timers:sleep 0.6)
+  (timers:advance! 0.6)
+  (test-user:settle)
   (check-equal? "Saved" (echo))
   (test-user:press! "z")
   (check-equal? "Press a key: z" (echo))
   (test-user:press! "a")
   (test-user:press! "C-c l")
   (check-equal? "Key for notes: " (echo))
-  (test-user:press! "a"))
+  (test-user:press! "a")
+  (timers:release-clock!))
 
 (test "a click that starts a read with a prompt shows it over a message"
   (keys:bind! keys:global "<mouse-1>" read-quietly)
@@ -218,32 +227,41 @@
     (echo-area-test:on-thread (lambda () (echo-area:keys-text (test-user:client))))))
 
 (test "while the echo area is hidden it shows no keys either"
+  (timers:hold-clock!)
   (let ([hide (lambda (hidden?) #t)])
     (advice-add! echo-area:hidden? hide)
     (test-user:press! "C-x")
-    (timers:sleep 0.6)
+    (timers:advance! 0.6)
+    (test-user:settle)
     (check-equal? #f (echo))
     (advice-remove! echo-area:hidden? hide))
   (test-user:settle)
   (check-equal? "C-x-" (echo))
-  (test-user:press! "n"))
+  (test-user:press! "n")
+  (timers:release-clock!))
 
 (test "at 0, no keys show, but a prompt still does; a negative pause is refused"
+  (timers:hold-clock!)
   (options:set! echo-area:echo-keystrokes 0)
   (test-user:press! "C-x")
-  (timers:sleep 0.6)
+  (timers:advance! 0.6)
+  (test-user:settle)
   (check-equal? #f (echo))
   (test-user:press! "n")
   (test-user:press! "C-c r")
   (test-user:press! "C-x")
   (check-equal? "Key: " (echo))
   (test-user:press! "n")
-  (check-raises (lambda (c) (assertion-violation? c)) (options:set! echo-area:echo-keystrokes -1)))
+  (check-raises (lambda (c) (assertion-violation? c)) (options:set! echo-area:echo-keystrokes -1))
+  (timers:release-clock!))
 
 (test "a client removed takes its echo with it"
+  (timers:hold-clock!)
   (options:set! echo-area:echo-keystrokes 0.3)
   (let ([third (test-user:open-client)])
     (test-user:press! third "C-x")
     (web:close-client! third)
-    (timers:sleep 0.6)
-    (check-equal? #f (echo-area:keys-text third))))
+    (timers:advance! 0.6)
+    (test-user:settle)
+    (check-equal? #f (echo-area:keys-text third)))
+  (timers:release-clock!))

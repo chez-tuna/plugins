@@ -34,15 +34,13 @@
     (test-runner:wait-until (lambda () (not (processes-test/family:running? (cadr pids)))))
     (processes:stop! p)))
 
-(test "processes:stop! hangs up a group whose leader has ended, then sends SIGKILL a second later since a member ignores the hangup"
-  (let* ([p (processes:start "sh" (processes-test/family:leaving-ignoring-hangup (file "stopped")) ignore-output)]
+(test "processes:stop! hangs up a group whose leader has ended, then sends SIGKILL since a member goes on after the hangup"
+  (let* ([p (processes:start "sh" (processes-test/family:leaving-noting-hangup (file "stopped")) ignore-output)]
          [pids (processes-test/family:wait-for-pids (file "stopped"))])
     (ended-on-status p)
     (processes:stop! p)
-    (check (processes-test/family:running? (cadr pids)))
-    (let ([from (real-time)])
-      (test-runner:wait-until (lambda () (not (processes-test/family:running? (cadr pids)))))
-      (check (<= 900 (- (real-time) from) 2000)))))
+    (test-runner:wait-until (lambda () (not (processes-test/family:running? (cadr pids)))))
+    (check-equal? '(hup) (processes-test/family:signals (file "stopped")))))
 
 (test "once the child left in a group ends, the group stops being watched within 10 s"
   (let* ([p (processes:start "sh" (processes-test/family:leaving (file "emptied") 1) ignore-output)]

@@ -29,13 +29,16 @@
     (terminal-test:show! t)
     (terminal-test:wait-for t "23\n")
     ;; The scrollback is empty, so row 2's text starts at position 6,
-    ;; past the openings of the document and its two nodes.
-    (let ([two (buffers:anchor t 6)])
+    ;; past the openings of the document and its two nodes. Each move puts
+    ;; the boundary in place of the newline before the new first screen
+    ;; row, and the output may come in several pieces, so the anchor is
+    ;; after the row's text, which no move removes.
+    (let ([two (buffers:anchor t 7)])
       (check-equal? "2" (document:text (buffers:document t) 6 7))
       (terminal:send! t "\r")
       (terminal-test:wait-for t "27\n")
       (check-equal? '("24" "25" "26" "27") (list-tail (terminal-test:screen-lines t) 19))
-      (check-equal? '(4 #f) (list (buffers:anchor-position two) (buffers:anchor-deleted? two)))
+      (check-equal? '(5 #f) (list (buffers:anchor-position two) (buffers:anchor-deleted? two)))
       (check-equal? '("1" "2" "3" "4" "5" "6") (list-head (text-lines t) 6))
       (check-equal? '("5" "6") (list-head (terminal-test:screen-lines t) 2)))
     (buffers:kill! t)))

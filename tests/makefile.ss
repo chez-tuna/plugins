@@ -22,8 +22,11 @@
 (define (git command)
   (in-repo (string-append "git -c user.name=Tuna -c user.email=tuna@example.org -c commit.gpgsign=false " command)))
 
+;; make puts the variables given on its command line in the environment
+;; of what it runs, so a suite run by make test-affected BASE=… hands the
+;; copy a BASE.
 (define (make-in-repo arguments)
-  (sh (in-repo (string-append "env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS make -s TUNA=./tuna " arguments " 2>&1"))))
+  (sh (in-repo (string-append "env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u BASE make -s TUNA=./tuna " arguments " 2>&1"))))
 
 (sh! (format "mkdir -p ~a/plugins/kept/src ~a/tests && cp ~a ~a/"
        (shell-quote repo) (shell-quote repo)

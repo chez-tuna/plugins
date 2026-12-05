@@ -22,10 +22,14 @@
 (define %idlers (box '()))
 (define %live (box '()))
 (define %idle-since (box #f))
+(define %offset (box 0))
+(define %held (box #f))
 
 (define (%monotonic-ns)
   (let ([t (current-time 'time-monotonic)])
     (+ (* (time-second t) 1000000000) (time-nanosecond t))))
+
+(define (%now-ns) (or (unbox %held) (+ (%monotonic-ns) (unbox %offset))))
 
 (define (%seconds->ns seconds) (exact (round (* seconds 1000000000))))
 
@@ -60,8 +64,9 @@
 (define (%clock restore)
   (with-mutex %mutex
     (let loop ()
-      (let ([next (%wake-due! (%monotonic-ns))])
-        (condition-wait %changed %mutex (and next (%ns->duration (max 0 (- next (%monotonic-ns))))))
+      (let ([next (%wake-due! (%now-ns))])
+        (condition-wait %changed %mutex
+          (and next (not (unbox %held)) (%ns->duration (max 0 (- next (%now-ns))))))
         (loop)))))
 
 (define (%wait-until! due)
@@ -125,7 +130,7 @@
             (%run-once t)
             (cond
               [(%timer-repeat t)
-               (%timer-due-set! t (%next-due (%timer-due t) (%timer-repeat t) (%monotonic-ns)))
+               (%timer-due-set! t (%next-due (%timer-due t) (%timer-repeat t) (%now-ns)))
                (loop #f)]
               [(%timer-idle t) (loop period)])))))
     (%remove-live! t)))
@@ -146,7 +151,7 @@
      (unless (or (not repeat) (and (real? repeat) (positive? repeat) (finite? repeat)))
        (assertion-violation 'timers:run-after "not a number of seconds to repeat after" repeat))
      (%start! (%make-timer proc (and repeat (max 1 (%seconds->ns repeat))) #f
-                (+ (%monotonic-ns) (%seconds->ns seconds))))]))
+                (+ (%now-ns) (%seconds->ns seconds))))]))
 
 (define (run-when-idle seconds proc)
   (%check-seconds 'timers:run-when-idle seconds)
@@ -168,7 +173,7 @@
 
 (define (sleep seconds)
   (%check-seconds 'timers:sleep seconds)
-  (%wait-until! (+ (%monotonic-ns) (%seconds->ns seconds)))
+  (%wait-until! (+ (%now-ns) (%seconds->ns seconds)))
   (void))
 
 ;; An idle timer runs once in each idle period, so becoming busy makes each
@@ -178,13 +183,54 @@
   (with-mutex %mutex
     (cond
       [idle? (unless (unbox %idle-since)
-               (set-box! %idle-since (%monotonic-ns))
+               (set-box! %idle-since (%now-ns))
                (condition-signal %changed))]
       [else (set-box! %idle-since #f)])))
 
 (define (idle-seconds)
   (let ([since (unbox %idle-since)])
-    (and since (/ (- (%monotonic-ns) since) 1e9))))
+    (and since (/ (- (%now-ns) since) 1e9))))
+
+(define (hold-clock!)
+  (with-mutex %mutex
+    (unless (unbox %held)
+      (set-box! %held (%now-ns))
+      (condition-signal %changed))))
+
+;; Time goes on from where it was held, so no due time is passed by the
+;; release.
+(define (release-clock!)
+  (with-mutex %mutex
+    (let ([held (unbox %held)])
+      (when held
+        (set-box! %offset (- held (%monotonic-ns)))
+        (set-box! %held #f)
+        (condition-signal %changed)))))
+
+;; A batch first lets a timer made just before take its place, as its task
+;; waits only once it has run. The timers woken then are resumed on this
+;; thread, so their tasks are queued before the one that resumes the
+;; caller.
+(define (%after-batch!)
+  (suspend (lambda (resume) (spawn-task (lambda (restore) (resume void))))))
+
+;; Time moves to each due time in the span in turn, so a timer runs at its
+;; own time and one made by a timer in the span runs within it too.
+(define (advance! seconds)
+  (%check-seconds 'timers:advance! seconds)
+  (unless (current-task) (assertion-violation 'timers:advance! "not in a task"))
+  (unless (unbox %held) (assertion-violation 'timers:advance! "the clock is not held"))
+  (let ([end (+ (unbox %held) (%seconds->ns seconds))])
+    (let step ()
+      (%after-batch!)
+      (suspend
+        (lambda (resume)
+          (with-mutex %mutex
+            (let ([next (%wake-due! (unbox %held))])
+              (set-box! %held (max (unbox %held) (if (and next (<= next end)) next end)))
+              (%wake-due! (unbox %held)))
+            (spawn-task (lambda (restore) (resume void))))))
+      (when (< (unbox %held) end) (step)))))
 
 (define %clock-task (fork-task %clock))
 

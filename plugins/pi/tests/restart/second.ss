@@ -10,11 +10,12 @@
       [else (loop (cdr items) (cons (car items) seen))])))
 
 (test "after a restart the chat takes back its held Pi mid-reply: the reply goes on, each message is shown once, only the unanswered question is asked again, and no request id is used twice"
-  (test-runner:wait-until (lambda () (and (pair? (pi:chats)) (pi:chat-process (car (pi:chats))))))
+  (test-runner:wait-until (lambda () (and (pair? (pi:chats)) (pi:chat-process (car (pi:chats)))))
+    (lambda () (map (lambda (c) (list c (pi:chat-activity c) (pi:chat-process c))) (pi:chats))))
   (let* ([chat (car (pi:chats))] [f (pi-test:fake chat)])
     (check-equal? (call-with-input-file "pi-pid" read) (processes:pid (pi:chat-process chat)))
     (check-equal? '("q2") (map pi:dialog-id (pi:chat-dialogs chat)))
-    (test-runner:wait-until (lambda () (member '(reply #f pending ((text "Hel"))) (shown chat))))
+    (test-runner:wait-until (lambda () (member '(reply #f pending ((text "Hel"))) (shown chat))) (lambda () (shown chat)))
     (test-pi:append-entry! f (test-pi:entry "u1" #f (test-pi:user-message "hi")))
     (test-pi:append-entry! f (test-pi:entry "a1" "u1" (test-pi:assistant-message "stop" (test-pi:text-block "Hello"))))
     (test-pi:say! f
@@ -23,7 +24,7 @@
       (test-pi:event "message_end" (cons "message" (test-pi:assistant-message "stop" (test-pi:text-block "Hello"))))
       (test-pi:event "agent_settled" '("aborted" . #f)))
     (pi-test:idle chat)
-    (test-runner:wait-until (lambda () (= 2 (length (pi-test:saved-items chat)))))
+    (test-runner:wait-until (lambda () (= 2 (length (pi-test:saved-items chat)))) (lambda () (pi-test:saved-items chat)))
     (check-equal? '((user "u1" "hi") (reply "a1" stop ((text "Hello")))) (shown chat))
     (let ([ids (filter string? (map (lambda (r) (let ([p (assoc "id" r)]) (and p (cdr p)))) (test-pi:sent-requests f)))])
       (check-equal? ids (distinct ids)))

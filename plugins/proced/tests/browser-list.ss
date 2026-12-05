@@ -65,15 +65,23 @@
 
 (test "the list scrolls sideways and its header line follows"
   (let* ([long (processes:start "sleep" (list (make-string 300 #\9)) proced-test:ignore-output)])
+    ;; A program's pid is known once its spawn has ended, and the filter
+    ;; keeps its row only from then.
+    (test-runner:wait-until (lambda () (processes:pid long)))
     (options:set! proced:filter (lambda (row) (or (memv (system-processes:row-pid row) (proced-test:ours))
                                                   (eqv? (system-processes:row-pid row) (processes:pid long)))))
+    ;; g lists the sampler's last reading, which may predate the program;
+    ;; the next reading, while the list is drawn, has it.
     (proced-test:press-and-wait! "g")
+    (test-runner:wait-until (lambda () (memv (processes:pid long) (proced-test:pids))) proced-test:pids)
+    (test-user:settle)
     (test-browser:wait-for-applied page)
     (let* ([name (header-name "proced:args")] [before (rectangle-x (box name))]
            [view (box (car (query (format "#view-~a" (view-id)))))])
       (test-browser:call
         (lambda () (page-wheel! page (make-point (+ (rectangle-x view) 200) (+ (rectangle-y view) 40)) 400 0)))
-      (test-runner:wait-until (lambda () (< (rectangle-x (box (header-name "proced:args"))) (- before 100))))
+      (test-runner:wait-until (lambda () (< (rectangle-x (box (header-name "proced:args"))) (- before 100)))
+        (lambda () (list before (rectangle-x (box (header-name "proced:args"))) (call-with-values (lambda () (views:hscroll (proced-test:view) (test-browser:client page))) list))))
       (check (< (rectangle-x (box (header-name "proced:args"))) (- before 100))))
     (processes:stop! long)))
 

@@ -19,10 +19,11 @@
 (define excluded treesit-test/pieces:excluded)
 
 (test "in 60 KB, a ( or a \"\"\" typed at the start of twelve lines, the lines around it drawn: the drawn range is coloured first and whole, the rest in pieces, ending as a highlight from nothing"
-  (let* ([text (treesit-test:grown-text 60000)] [s (open text)])
+  (let* ([text (treesit-test:grown-text 60000)] [s (open text)] [t (open text)])
     (check-equal? 4 (length (settle! s)))
     (check-equal? '(7 12 ()) (edit-cases s (spaced-lines text 12) "("))
-    (check-equal? '(0 12 ()) (edit-cases s (spaced-lines text 12) "\"\"\""))))
+    (settle! t)
+    (check-equal? '(0 12 ()) (edit-cases t (spaced-lines text 12) "\"\"\""))))
 
 (test "a newer edit, and a scroll, are taken between pieces: the newly drawn lines come next, with their colours, before the rest"
   (let* ([text (treesit-test:grown-text 60000)]

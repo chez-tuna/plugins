@@ -22,23 +22,12 @@
     (join-task (fork-task (lambda (restore) (set! result (guard (c [#t (condition-message c)]) (thunk))))))
     result))
 
-;; A due time is known only to lie between two clock readings, since the
-;; thread can be descheduled between a reading and the call that sets the
-;; time, so it is kept as the earliest and latest it can be. Runs are in
-;; order when each could have been due no later than the next.
-(define-record-type due
-  (fields delay earliest (mutable latest))
-  (protocol
-    (lambda (new)
-      (lambda (delay before)
-        (new delay (+ before delay) +inf.0)))))
-
-(define (due-set-after! d after)
-  (due-latest-set! d (+ after (due-delay d))))
-
-(define (in-due-order? dues)
-  (or (null? dues) (null? (cdr dues))
-      (and (<= (due-earliest (car dues)) (due-latest (cadr dues))) (in-due-order? (cdr dues)))))
+;; Each test that holds the clock releases it, so the tests after it run
+;; on the real one.
+(define (with-held-clock thunk)
+  (timers:hold-clock!)
+  (thunk)
+  (timers:release-clock!))
 
 (test "a timer runs its procedure once, in a task of its own, as the owner that made it, and then ends"
   (let* ([o '(timer maker)] [seen #f] [made #f])
@@ -100,10 +89,13 @@
     (check ran)))
 
 (test "timers:sleep pauses only the current task"
-  (let ([napping (spawn-task (lambda (restore) (timers:sleep 0.3) 'rested))])
-    (timers:sleep 0.05)
-    (check (not (eq? (task-state napping) 'done)))
-    (check-equal? 'rested (test-runner:join napping))))
+  (with-held-clock
+    (lambda ()
+      (let ([napping (spawn-task (lambda (restore) (timers:sleep 0.3) 'rested))])
+        (timers:advance! 0.05)
+        (check (not (eq? (task-state napping) 'done)))
+        (timers:advance! 0.25)
+        (check-equal? 'rested (test-runner:join napping))))))
 
 (test "a task that sleeps can raise when it wakes, and a cancel reaches it while it sleeps"
   (let ([failing (spawn-task (lambda (restore) (timers:sleep 0.05) (error 'nap "woke badly")))])
@@ -155,22 +147,6 @@
     (on-thread (lambda () (timers:cancel! t)))
     (test-runner:wait-until (lambda () (null? (timers:live))))))
 
-(test "timers run in the order of their times, and none early"
-  (let ([ran '()] [n 80])
-    (wait-for-done
-      (lambda (done)
-        (do ([i 0 (+ i 1)]) ((= i n))
-          (let ([due (make-due (/ (random 150) 1000.) (seconds-now))])
-            (timers:run-after (due-delay due)
-              (lambda ()
-                (set! ran (cons (cons due (seconds-now)) ran))
-                (when (= (length ran) n) (done))))
-            (due-set-after! due (seconds-now))))))
-    (let ([ran (reverse ran)])
-      (check (in-due-order? (map car ran)))
-      (check (for-all (lambda (r) (>= (cdr r) (due-earliest (car r)))) ran)))
-    (check-equal? '() (timers:live))))
-
 (test "a timer cancelled after its run was posted never runs"
   (let ([ran 0])
     (do ([i 0 (+ i 1)]) ((= i 300))
@@ -180,41 +156,6 @@
     (timers:sleep 0.05)
     (check-equal? 0 ran)
     (check-equal? '() (timers:live))))
-
-;; The block ends half a period before the next due time, so the one
-;; run that waited is the only one when the task goes on. The next run is
-;; timed rather than counted after a sleep, which a busy machine
-;; lengthens past further due times.
-(test "a repeating timer that falls behind runs once"
-  (let* ([start (seconds-now)] [runs '()]
-         [t (timers:run-after 0.1 (lambda () (set! runs (cons (- (seconds-now) start) runs))) 0.1)])
-    (block 0.45)
-    (timers:sleep 0.01)
-    (check-equal? 1 (length runs))
-    (test-runner:wait-until (lambda () (>= (length runs) 2)))
-    (timers:cancel! t)
-    (check (>= (cadr (reverse runs)) 0.5))))
-
-;; The tasks start one at a time and every one starts before any wakes,
-;; so a sleep's time is set between its task's start and the next's.
-(test "sleeping tasks wake in the order of their times, and none early"
-  (let* ([woke '()]
-         [previous #f]
-         [tasks (map (lambda (i)
-                       (let ([seconds (/ (random 100) 1000.)])
-                         (spawn-task
-                           (lambda (restore)
-                             (let* ([now (seconds-now)] [due (make-due seconds now)])
-                               (when previous (due-set-after! previous now))
-                               (set! previous due)
-                               (timers:sleep seconds)
-                               (set! woke (cons (cons due (seconds-now)) woke)))))))
-                     (iota 100))])
-    (for-each join-task tasks)
-    (let ([woke (reverse woke)])
-      (check-equal? 100 (length woke))
-      (check (in-due-order? (map car woke)))
-      (check (for-all (lambda (w) (>= (cdr w) (due-earliest (car w)))) woke)))))
 
 (test "set-idle! from many threads while an idle timer runs"
   (let* ([runs 0] [t (timers:run-when-idle 0 (lambda () (set! runs (+ runs 1))))])
@@ -253,3 +194,111 @@
     (for-each timers:cancel! (timers:live))
     (timers:sleep 0.05)
     (check-equal? '() (timers:live))))
+
+(test "a held clock moves only by advance!, which runs the timers then due in the order of their times before it returns"
+  (with-held-clock
+    (lambda ()
+      (let* ([ran '()] [note (lambda (name) (lambda () (set! ran (cons name ran))))]
+             [late (timers:run-after 1 (note 'late))])
+        (for-each (lambda (name delay) (timers:run-after delay (note name))) '(c a b) '(0.3 0.1 0.2))
+        (timers:advance! 0)
+        (check-equal? '() ran)
+        (timers:advance! 0.25)
+        (check-equal? '(a b) (reverse ran))
+        (timers:advance! 0.05)
+        (check-equal? '(a b c) (reverse ran))
+        (timers:cancel! late)
+        (check-equal? '(a b c) (reverse ran))))))
+
+(test "on a held clock, timers run at the first advance that reaches their time, in the order of their times"
+  (with-held-clock
+    (lambda ()
+      (let* ([steps 160] [ran '()] [step 0]
+             [delays (map (lambda (i) (/ (+ 1 (random 150)) 1000)) (iota 80))])
+        (for-each (lambda (delay) (timers:run-after delay (lambda () (set! ran (cons (cons delay step) ran))))) delays)
+        (do ([k 1 (+ k 1)]) ((> k steps))
+          (set! step k)
+          (timers:advance! 1/1000))
+        (let ([ran (reverse ran)])
+          (check-equal? (length delays) (length ran))
+          (check-equal? (list-sort < delays) (map car ran))
+          (check-equal? '() (filter (lambda (r) (not (= (cdr r) (* 1000 (car r))))) ran)))
+        (check-equal? '() (timers:live))))))
+
+(test "on a held clock, sleeping tasks wake at the first advance that reaches their time, in the order of their times"
+  (with-held-clock
+    (lambda ()
+      (let* ([woke '()] [step 0]
+             [delays (map (lambda (i) (/ (+ 1 (random 100)) 1000)) (iota 100))]
+             [tasks (map (lambda (delay) (spawn-task (lambda (restore) (timers:sleep delay) (set! woke (cons (cons delay step) woke)))))
+                         delays)])
+        (test-runner:wait-until (lambda () (for-all (lambda (t) (eq? (task-state t) 'paused)) tasks)))
+        (do ([k 1 (+ k 1)]) ((> k 110))
+          (set! step k)
+          (timers:advance! 1/1000))
+        (for-each join-task tasks)
+        (let ([woke (reverse woke)])
+          (check-equal? (list-sort < delays) (map car woke))
+          (check-equal? '() (filter (lambda (w) (not (= (cdr w) (* 1000 (car w))))) woke)))))))
+
+(test "a repeating timer runs at each of its times in a span, and one a timer makes runs within the span too"
+  (with-held-clock
+    (lambda ()
+      (let* ([runs 0] [later #f]
+             [t (timers:run-after 0.1 (lambda () (set! runs (+ runs 1))) 0.1)])
+        (timers:run-after 0.1 (lambda () (timers:run-after 0.1 (lambda () (set! later #t)))))
+        (timers:advance! 1)
+        (check-equal? '(10 #t) (list runs later))
+        (timers:cancel! t)))))
+
+;; The first run holds its task until the test lets it go, as a long
+;; computation would.
+(test "a repeating timer that falls behind runs once, then keeps its rhythm"
+  (with-held-clock
+    (lambda ()
+      (let* ([runs 0] [busy #f]
+             [t (timers:run-after 0.1
+                  (lambda ()
+                    (set! runs (+ runs 1))
+                    (when (= runs 1) (suspend (lambda (resume) (set! busy resume)))))
+                  0.1)])
+        (timers:advance! 0.1)
+        (timers:advance! 0.35)
+        (check-equal? 1 runs)
+        (busy void)
+        (timers:advance! 0.04)
+        (check-equal? 1 runs)
+        (timers:advance! 0.01)
+        (check-equal? 2 runs)
+        (timers:cancel! t)))))
+
+(test "an idle timer on a held clock runs once advance! has passed its seconds of idleness"
+  (with-held-clock
+    (lambda ()
+      (let* ([runs 0] [t (timers:run-when-idle 0.5 (lambda () (set! runs (+ runs 1))))])
+        (timers:set-idle! #t)
+        (timers:advance! 0.4)
+        (check-equal? '(0 0.4) (list runs (timers:idle-seconds)))
+        (timers:advance! 0.1)
+        (check-equal? 1 runs)
+        (timers:set-idle! #f)
+        (timers:cancel! t)))))
+
+(test "a released clock goes on from the time it was held at, so a timer made while it was held keeps its delay"
+  (let ([ran #f])
+    (timers:hold-clock!)
+    (timers:run-after 0.05 (lambda () (set! ran #t)))
+    (timers:advance! 0.01)
+    (timers:release-clock!)
+    (check-equal? #f ran)
+    (test-runner:wait-until (lambda () ran))))
+
+(test "advance! needs a held clock, a task and a number of seconds that is not negative"
+  (check-raises (test-runner:raised-with 'timers:advance! "the clock is not held") (timers:advance! 1))
+  (timers:hold-clock!)
+  (check-raises assertion-violation? (timers:advance! -1))
+  (check-equal? "not in a task"
+    (let ([r #f])
+      (chez:thread-join (chez:fork-thread (lambda () (set! r (guard (c [#t (condition-message c)]) (timers:advance! 1))))))
+      r))
+  (timers:release-clock!))

@@ -46,9 +46,10 @@
     (rename-file (home "f/old.txt") (home "f/renamed.txt"))
     (file-watch-test:wait-for-calls 4)
     (file-watch-test:mark!)
-    (check-equal? (list (list (home "f/new.txt") 'created) (list (home "f/doomed.txt") 'deleted)
+    ;; FSEvents gives a burst's paths in an order of its own.
+    (check-equal? (list (list (home "f/doomed.txt") 'deleted) (list (home "f/new.txt") 'created)
                         (list (home "f/old.txt") 'deleted) (list (home "f/renamed.txt") 'created))
-      (file-watch-test:take-calls!))
+      (list-sort (lambda (a b) (string<? (car a) (car b))) (file-watch-test:take-calls!)))
     (options:set! file-watch:delay 0.01)
     (file-watch:unwatch! w)))
 

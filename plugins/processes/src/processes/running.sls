@@ -12,7 +12,7 @@
    output-end error-output foreground-group on-main-thread?
    start! start-run! send! close-input! resize! stop! signal! deliver!
    all-processes set-log-limit! set-poster! set-reporter!
-   watched-groups wait-for-spawns! flush-held!
+   watched-groups spawn-wait wait-for-spawns! flush-held!
    new-id make-place start-held! connect-held reattach! close-connection! stop-connection!
    holder-info? holder-info-id holder-info-version holder-info-pid holder-info-command-line holder-info-directory
    holder-info-starter holder-info-started holder-info-status
@@ -23,7 +23,8 @@
                 delete-directory display-condition file-regular? foreign-procedure fork-thread format fprintf
                 fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
                 library-extensions make-condition make-mutex make-time mutex-acquire
-                mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-second time>=? void
+                mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-difference time-nanosecond
+                time-second time>=? void
                 with-interrupts-disabled with-mutex)
           (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
 
@@ -340,12 +341,20 @@
   ;; group, and a program started or stopped just before a quit would then
   ;; run on. A spawn that has not ended within a second, such as one
   ;; searching a hung network folder, is not waited for.
+  (define (spawn-wait still-spawning seconds-waited)
+    (cond
+      [(null? still-spawning) 'started]
+      [(< seconds-waited 1) 'wait]
+      [else 'given-up]))
+
   (define (wait-for-spawns!)
-    (let wait ([tries 1000])
-      (when (exists (lambda (p) (with-process-mutex p (spawning? p))) registry)
-        (cond
-          [(fx> tries 0) (sleep one-millisecond) (wait (fx- tries 1))]
-          [else (warn! "a program still starting may outlive Tuna")]))))
+    (let ([from (current-time 'time-monotonic)])
+      (let wait ()
+        (let ([waited (time-difference (current-time 'time-monotonic) from)])
+          (case (spawn-wait (filter (lambda (p) (with-process-mutex p (spawning? p))) registry)
+                            (+ (time-second waited) (/ (time-nanosecond waited) 1000000000)))
+            [(wait) (sleep one-millisecond) (wait)]
+            [(given-up) (warn! "a program still starting may outlive Tuna")])))))
 
   (define (group-held? p)
     (and (with-mutex (process-mutex p) (process-watched? p))

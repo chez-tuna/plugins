@@ -29,7 +29,7 @@
   (cons (line-start (text-of s) (max 0 (- line 20)))
         (line-start (text-of s) (min (line-count (text-of s)) (+ line 40)))))
 
-(define (edit-case s line typed)
+(define (%edited s line typed)
   (let* ([at (line-start (text-of s) line)]
          [drawn (drawn-around s line)]
          [from (car drawn)]
@@ -47,12 +47,27 @@
                          (cons 'later-outside-first (exists (lambda (r) (overlap? r first)) rest))
                          (cons 'later-in-pieces (exists (lambda (r) (> (- (cadr r) (car r)) piece-size)) rest))
                          (cons 'fresh (treesit-test/session:fresh-difference s))))])
-        (replace! s at (+ at (string-length typed)) "")
-        (settle! s)
-        (list whole? (map car failed))))))
+        (list whole? (map car failed) at)))))
 
+(define (%revert! s edited typed)
+  (let ([at (caddr edited)])
+    (replace! s at (+ at (string-length typed)) "")
+    (settle! s)))
+
+(define (edit-case s line typed)
+  (let ([edited (%edited s line typed)])
+    (%revert! s edited typed)
+    (list (car edited) (cadr edited))))
+
+;; The last line's edit is left made: undoing it would highlight the
+;; whole text again, for a session its caller is done with.
 (define (edit-cases s lines typed)
-  (let ([results (map (lambda (line) (edit-case s line typed)) lines)])
+  (let ([results (let loop ([lines lines])
+                   (if (null? lines)
+                       '()
+                       (let ([edited (%edited s (car lines) typed)])
+                         (unless (null? (cdr lines)) (%revert! s edited typed))
+                         (cons edited (loop (cdr lines))))))])
     (list (length (filter car results)) (length results)
           (apply append (map (lambda (r line) (if (null? (cadr r)) '() (list (cons line (cadr r))))) results lines)))))
 

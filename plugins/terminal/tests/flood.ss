@@ -57,9 +57,10 @@
   (let ([t (terminal-test:shell!)] [retained (lambda () (test-runner:collect-garbage) (bytes-allocated))])
     (define (run! n)
       ;; A pause after every fourth line keeps the output in many small
-      ;; writes without starting 4000 programs, which takes half a minute
-      ;; on a Mac runner.
-      (terminal:send! t (format "for i in $(seq 1 4000); do echo line $i of run ~a; [ $((i % 4)) = 0 ] && sleep 0.0001; done; echo done-~a\r" n n))
+      ;; writes. bash's own read waits it out on the terminal, where nothing
+      ;; is typed, since starting a sleep program for each took half a
+      ;; minute on a Mac runner.
+      (terminal:send! t (format "for i in $(seq 1 4000); do echo line $i of run ~a; [ $((i % 4)) = 0 ] && read -t 0.0001; done; echo done-~a\r" n n))
       (terminal-test:wait-for t (format "\ndone-~a\n$ " n)))
     (run! 1)
     (run! 2)

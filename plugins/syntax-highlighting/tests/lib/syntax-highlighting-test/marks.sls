@@ -80,6 +80,8 @@
 
 (define (inputs-count) (length %inputs))
 
+(define (inputs-so-far) (reverse %inputs))
+
 (define (inputs)
   (let ([found (reverse %inputs)])
     (set! %inputs '())

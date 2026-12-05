@@ -1,5 +1,7 @@
 #!tuna
-(import (timers) (processes) (processes-test family))
+(import (timers) (processes) (processes-test family) (prefix (processes running) running:))
+
+(define spawn-wait running:spawn-wait)
 
 (define kinds '("staying" "leaving" "ignoring" "terminal" "left-group"))
 

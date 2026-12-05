@@ -116,7 +116,7 @@ jobs:
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-$a-unknown-linux-gnu.tar.gz" | tar xz -C ~/.local/bin difft
             curl -fsSL "https://github.com/fish-shell/fish-shell/releases/download/4.6.0/fish-4.6.0-linux-$a.tar.xz" | tar xJ -C ~/.local/bin fish
           else
-            brew install ripgrep bash fish
+            brew install ripgrep bash fish ccache
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-${a/arm64/aarch64}-apple-darwin.tar.gz" | tar xz -C ~/.local/bin difft
           fi
           python3 -m venv ~/python-servers
@@ -144,6 +144,101 @@ jobs:
           path: ~/store
           key: store-${{ matrix.name }}-${{ github.run_id }}
           restore-keys: store-${{ matrix.name }}-
+      # The highlighting tests build each language's grammar as a user's
+      # first buffer of it does, from the repository and commit it
+      # declares. CI keeps a copy of each at its commit, so a test reads
+      # the declared source without the network.
+      - name: Grammar list
+        id: grammars
+        run: |
+          grep -rhoE '\(git "[^"]+" "[0-9a-f]{40}"( "[^"]+")?' plugins/*/src/*.sls |
+            sed -E 's/^\(git "([^"]+)" "([0-9a-f]+)"( "([^"]+)")?$/\1 \2 \4/' | sort -u > "$RUNNER_TEMP/grammars"
+          echo "key=grammar-sources-$(shasum -a 256 "$RUNNER_TEMP/grammars" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Grammar sources cache
+        id: grammar-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/grammar-sources
+          key: ${{ steps.grammars.outputs.key }}
+      # Each copy's commit is a tag, which a fetch by commit may ask for.
+      # git reads the redirections from the environment, which every
+      # test's Tuna and its builds inherit. A redirection matches a URL's
+      # start, and the longest wins, so the same repository named with
+      # .git, as a library's submodule names it, is sent on to GitHub.
+      - name: Grammar sources
+        run: |
+          n=0
+          while read -r url commit _; do
+            copy="$HOME/grammar-sources/${url#https://}"
+            if ! git -C "$copy" cat-file -e "$commit^{commit}" 2>/dev/null; then
+              rm -rf "$copy"
+              git init -q --bare "$copy"
+              git -C "$copy" fetch -q --depth 1 "$url" "$commit"
+              git -C "$copy" tag "pinned-$commit" "$commit"
+            fi
+            {
+              echo "GIT_CONFIG_KEY_$n=url.file://$copy.insteadOf"
+              echo "GIT_CONFIG_VALUE_$n=$url"
+              echo "GIT_CONFIG_KEY_$((n + 1))=url.$url.git.insteadOf"
+              echo "GIT_CONFIG_VALUE_$((n + 1))=$url.git"
+            } >> "$GITHUB_ENV"
+            n=$((n + 2))
+          done < "$RUNNER_TEMP/grammars"
+          echo "GIT_CONFIG_COUNT=$n" >> "$GITHUB_ENV"
+      - name: Save grammar sources
+        if: steps.grammar-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/grammar-sources
+          key: ${{ steps.grammars.outputs.key }}
+      # A highlighting test builds its grammar as a user's first buffer of
+      # the language does, and the parser's compile alone took over 30 s
+      # on the Intel runner. ccache keeps each compile by its source,
+      # flags and compiler, so CC is ccache in front of the compiler Tuna
+      # would take; which compiler that is has tests of its own.
+      - name: Parser compiler
+        id: parsers
+        run: |
+          [ "$RUNNER_OS" = Linux ] && sudo apt-get install -y ccache
+          compiler=cc
+          [ "$RUNNER_OS" = Linux ] || compiler=/usr/bin/cc
+          mkdir -p ~/ccache-bin
+          printf '#!/bin/sh\nexec ccache %s "$@"\n' "$compiler" > ~/ccache-bin/cc
+          chmod +x ~/ccache-bin/cc
+          {
+            echo "CC=$HOME/ccache-bin/cc"
+            echo "CCACHE_DIR=$HOME/ccache"
+          } >> "$GITHUB_ENV"
+          echo "key=parsers-${{ matrix.name }}-$(shasum -a 256 < "$RUNNER_TEMP/grammars" | cut -c1-16)-$("$compiler" --version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Parser cache
+        id: parser-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ccache
+          key: ${{ steps.parsers.outputs.key }}
+      # The same commands, in a folder of the same shape, as treesit-install
+      # runs, so a test's compile is found.
+      - name: Parsers
+        if: steps.parser-cache.outputs.cache-hit != 'true'
+        run: |
+          while read -r url commit location; do
+            d=$(mktemp -d)
+            git -C "$d" init -q
+            git -C "$d" fetch -q --depth 1 "$url" "$commit"
+            git -C "$d" checkout -q FETCH_HEAD
+            (
+              cd "$d/${location:-.}"
+              "$CC" -O2 -fPIC -Isrc -c src/parser.c -o parser.o
+              if [ -f src/scanner.c ]; then "$CC" -O2 -fPIC -Isrc -c src/scanner.c -o scanner.o; fi
+            )
+            rm -rf "$d"
+          done < "$RUNNER_TEMP/grammars"
+      - name: Save parser cache
+        if: steps.parser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/ccache
+          key: ${{ steps.parsers.outputs.key }}
       # As Nix's GCC first on a user's PATH, which does not search the
       # macOS SDK, so every C build Tuna runs must take Apple's compiler.
       - name: A cc first on PATH that links nothing

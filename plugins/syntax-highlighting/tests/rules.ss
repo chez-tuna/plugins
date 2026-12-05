@@ -47,28 +47,49 @@
   (inputs-become '(("a.mk" #f 1) ("a.mk" (1 ()) 1)))
   (take-inputs!))
 
-(test "each edit goes to the job, which highlights the newest text and is told each edit: start, removed, inserted"
+;; The marks job's data is how many times it has run and the edits it was
+;; told since its last run. An edit is sent to the job as it is made, and
+;; the job may run between two edits, so the runs of a.mk's job are
+;; counted from its last run once the first edits are told.
+(define a-runs #f)
+
+(define (from-a-runs entries)
+  (map (lambda (e)
+         (if (and (equal? "a.mk" (car e)) (cadr e))
+             (list (car e) (cons (- (car (cadr e)) a-runs) (cdr (cadr e))) (caddr e))
+             e))
+       entries))
+
+(define (a-inputs-become expected)
+  (test-runner:wait-for-value expected (lambda () (from-a-runs (syntax-highlighting-test/marks:inputs-so-far)))))
+
+(define (edits-told entries) (apply append (map (lambda (e) (cadr (cadr e))) entries)))
+
+(test "each edit goes to the job, which highlights the newest text and is told each edit, in order: start, removed, inserted"
   (buffers:replace! a 6 9 "#2")
   (buffers:insert! a 5 "x")
   (faces-become a '(("#onex" comment) ("#2" comment) ("#three" comment)))
-  (inputs-become '(("a.mk" (2 ((5 3 2) (4 0 1))) 1)))
-  (take-inputs!))
+  (test-runner:wait-for-value '((5 3 2) (4 0 1)) (lambda () (edits-told (syntax-highlighting-test/marks:inputs-so-far))))
+  (let ([entries (take-inputs!)])
+    (check (for-all (lambda (e) (= 1 (caddr e))) entries))
+    (check-equal? (map (lambda (i) (+ i 2)) (iota (length entries))) (map (lambda (e) (car (cadr e))) entries))
+    (set! a-runs (car (cadr (car (last-pair entries)))))))
 
 (test "text typed right after a span takes its face until the job answers"
   (buffers:insert! a 6 "!")
   (check-equal? '((1 7 ((face . comment)))) (buffers:spans (buffers:layer a syntax-highlighting:faces) 0 8))
   (faces-become a '(("#onex!" comment) ("#2" comment) ("#three" comment)))
-  (inputs-become '(("a.mk" (3 ((5 0 1))) 1)))
+  (a-inputs-become '(("a.mk" (1 ((5 0 1))) 1)))
   (take-inputs!))
 
 (test "update! calls the input procedure again and sends a changed input; an unchanged one is not sent, so the job does not run"
   (buffers:with-buffer a (options:set-local! syntax-highlighting-test/marks:mark "x"))
   (syntax-highlighting:update! a)
   (faces-become a '())
-  (inputs-become '(("a.mk" (3 ((5 0 1))) 1) ("a.mk" (4 ()) 1)))
+  (a-inputs-become '(("a.mk" (1 ((5 0 1))) 1) ("a.mk" (2 ()) 1)))
   (take-inputs!)
   (syntax-highlighting:update! a)
-  (check-equal? '(("a.mk" (4 ()) 1)) (take-inputs!)))
+  (check-equal? '(("a.mk" (2 ()) 1)) (from-a-runs (take-inputs!))))
 
 (define b (marked "b.mk" "#b x" syntax-highlighting-test/marks:mode))
 
@@ -83,22 +104,22 @@
   (faces-become a '(("#onex!" comment) ("#2" comment) ("#three" comment)))
   (faces-become b '(("x" comment)))
   (test-runner:wait-until (lambda () (= 4 (syntax-highlighting-test/marks:inputs-count))))
-  (check-equal? '(("a.mk" (4 ()) 1) ("a.mk" (5 ()) 1) ("b.mk" (1 ()) 0) ("b.mk" (2 ()) 0))
-                (list-sort (lambda (x y) (string<? (car x) (car y))) (take-inputs!)))
+  (check-equal? '(("a.mk" (2 ()) 1) ("a.mk" (3 ()) 1) ("b.mk" (1 ()) 0) ("b.mk" (2 ()) 0))
+                (list-sort (lambda (x y) (string<? (car x) (car y))) (from-a-runs (take-inputs!))))
   (check-raises (buffers-test:raised-with? 'syntax-highlighting:update! "not a buffer" '(a)) (syntax-highlighting:update! 'a)))
 
 (test "input-changed! reads a running job's input again and sends it only when it changed"
   (buffers:with-buffer a (options:set-local! syntax-highlighting-test/marks:mark "x"))
   (syntax-highlighting:input-changed! a)
   (faces-become a '())
-  (inputs-become '(("a.mk" (5 ()) 1) ("a.mk" (6 ()) 1)))
+  (a-inputs-become '(("a.mk" (3 ()) 1) ("a.mk" (4 ()) 1)))
   (take-inputs!)
   (syntax-highlighting:input-changed! a)
-  (check-equal? '(("a.mk" (6 ()) 1)) (take-inputs!))
+  (check-equal? '(("a.mk" (4 ()) 1)) (from-a-runs (take-inputs!)))
   (buffers:with-buffer a (options:set-local! syntax-highlighting-test/marks:mark "#"))
   (syntax-highlighting:input-changed! a)
   (faces-become a '(("#onex!" comment) ("#2" comment) ("#three" comment)))
-  (inputs-become '(("a.mk" (6 ()) 1) ("a.mk" (7 ()) 1)))
+  (a-inputs-become '(("a.mk" (4 ()) 1) ("a.mk" (5 ()) 1)))
   (take-inputs!)
   (check-raises (buffers-test:raised-with? 'syntax-highlighting:input-changed! "not a buffer" '(a))
                 (syntax-highlighting:input-changed! 'a)))

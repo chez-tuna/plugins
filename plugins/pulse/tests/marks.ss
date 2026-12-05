@@ -16,14 +16,15 @@
 
 (test "a mark goes after pulse:duration, and an earlier mark's timer does not end a later one"
   (options:set! pulse:duration 0.3)
+  (timers:hold-clock!)
   (pulse:highlight! top '((1 3)))
-  ;; The claim is about time: the first mark's timer fires 0.3 s after
-  ;; it, while the second mark has 0.1 s left.
-  (timers:sleep 0.2)
+  (timers:advance! 0.2)
   (pulse:highlight! bottom '((1 3)))
-  (timers:sleep 0.2)
+  (timers:advance! 0.2)
   (check-equal? '("th") (pulsed bottom))
-  (test-runner:wait-until (lambda () (null? (pulsed bottom))))
+  (timers:advance! 0.1)
+  (check-equal? '() (pulsed bottom))
+  (timers:release-clock!)
   (options:unset! pulse:duration))
 
 (test "empty ranges mark nothing, and a range outside the buffer raises"

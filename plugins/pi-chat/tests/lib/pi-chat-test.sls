@@ -3,13 +3,13 @@
 
 (define (fake chat) (test-pi:fake (pi:chat-process chat)))
 
-(define (idle chat) (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'idle))))
+(define (idle chat) (test-runner:wait-for-value 'idle (lambda () (pi:chat-activity chat))))
 
 ;; A chat asks Pi four things as it starts, and a test speaks for Pi only
 ;; once their answers are taken in.
 (define (started directory . session-id)
   (let ([chat (apply pi:start directory session-id)])
-    (test-runner:wait-until (lambda () (>= (length (test-pi:requests (fake chat))) 4)))
+    (test-runner:wait-until (lambda () (>= (length (test-pi:requests (fake chat))) 4)) (lambda () (test-pi:requests (fake chat))))
     (idle chat)
     chat))
 
@@ -55,7 +55,7 @@
 (define (lines element) (map test-user:element-text (test-user:elements element "line")))
 
 (define (wait-for-elements class count)
-  (test-runner:wait-until (lambda () (= count (length (elements class))))))
+  (test-runner:wait-until (lambda () (= count (length (elements class)))) (lambda () (texts class))))
 
 (define (message-of c)
   (cond
