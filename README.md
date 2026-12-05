@@ -1,20 +1,16 @@
-# Tuna
+# Tuna plugins
 
-An extensible computing environment written in Chez Scheme.
-
-## Install
+The default plugins for [Tuna](https://github.com/chez-tuna/tuna).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jaybonthius/tuna/main/install.sh | sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/tuna"
+curl -fsSL https://raw.githubusercontent.com/chez-tuna/plugins/main/init.example.ss > "${XDG_CONFIG_HOME:-$HOME/.config}/tuna/init.ss"
+tuna --install
 ```
 
 ## Requirements
 
-Linux, glibc 2.34, threaded Chez Scheme 10.4.1 or later, git 2.13, a C compiler, make, libtinfo development files.
-
-macOS, Xcode command-line tools, threaded Chez Scheme 10.4.1 or later, git 2.13, make.
-
-Optional; a plugin also needs what its imports need; the install loads all but test-browser and system-processes:
+Some plugins need other programs installed:
 
 | Plugin | Needs |
 |---|---|
