@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (program))
+(import (tuna) (test) (test-runner) (start-test))
 ;; The idle Tuna's plugins, so the run's install builds their libraries
 ;; and compiles them before the test waits on that Tuna; it leaves out
 ;; console, whose reader would end this Tuna at the end of its input.
@@ -8,7 +8,7 @@
 ;; reads its own, given a form at its console.
 (define (processor-seconds r folder name)
   (let ([file (string-append folder "/" name)])
-    (program:send! r
+    (start-test:send! r
       (format "(call-with-output-file ~s (lambda (p) (let ([t (current-time 'time-process)]) (write (+ (time-second t) (/ (time-nanosecond t) 1e9)) p))))\n" file))
     (test-runner:wait-until (lambda () (and (file-exists? file) (number? (call-with-input-file file read)))))
     (call-with-input-file file read)))
@@ -26,12 +26,12 @@
         (put-string p "(call-with-output-file (string-append (getenv \"HOME\") \"/ready\") (lambda (p) (write 'ready p)))\n")
         (put-string p "(import (console))\n"))
       'append)
-    (let ([r (program:start (program:tuna) folder '() '())])
+    (let ([r (start-test:start (start-test:tuna) folder '() '())])
       (test-runner:wait-until (lambda () (file-exists? (string-append folder "/ready"))))
       (let ([before (processor-seconds r folder "before")])
         (pause-seconds 3)
         (let ([used (- (processor-seconds r folder "after") before)])
-          (program:close-input! r)
-          (program:wait r)
+          (start-test:close-input! r)
+          (start-test:wait r)
           ;; An idle loop takes none; reading the time takes a little.
           (check (<= used 0.1)))))))

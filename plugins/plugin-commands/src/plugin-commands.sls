@@ -64,7 +64,7 @@
   (%apply! (plugins:plan-update-source name)))
 
 (commands:define-command (update-all)
-  "Moves every source and plugin that is not pinned to the newest commit of its branch, within what this Tuna can run, after checking that the new set compiles; it runs when Tuna restarts."
+  "Moves every source and plugin that is not pinned to the newest commit of its branch, after checking that the new set compiles; it runs when Tuna restarts."
   (%apply! (plugins:plan-update-all)))
 
 (commands:define-command (go-back [(name commit) (let ([name (%read-running "Go back with plugin: " %from-git?)])

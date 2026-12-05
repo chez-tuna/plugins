@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (program))
+(import (tuna) (test) (test-runner) (start-test))
 
 (define (home name)
   (let ([folder (string-append (getenv "HOME") "/" name)])
@@ -29,10 +29,10 @@
         "(on-exit (lambda () (chez:sleep (make-time 'time-duration 100000000 0))))\n(import (console))\n"))
     (for-each
       (lambda (form)
-        (let ([r (program:start (program:tuna) folder '() '())])
-          (program:send! r form)
-          (program:close-input! r)
-          (let-values ([(status output errors) (program:wait r)])
+        (let ([r (start-test:start (start-test:tuna) folder '() '())])
+          (start-test:send! r form)
+          (start-test:close-input! r)
+          (let-values ([(status output errors) (start-test:wait r)])
             (check-equal? 4 status))))
       '("(exit 4)\n" "(join-task (fork-task (lambda (restore) (exit 4))))\n"))))
 
@@ -44,8 +44,8 @@
         "(fork-task (lambda (restore) (chez:sleep (make-time 'time-duration 200000000 0))\n"
         "  (spawn-task (lambda (restore) (call-with-output-file (string-append (getenv \"HOME\") \"/posted\") (lambda (p) (write 'posted p)))))\n"
         "  (chez:sleep (make-time 'time-duration 300000000 0))\n  (exit 5)))\n(import (console))\n"))
-    (let* ([started (seconds-now)] [r (program:start (program:tuna) folder '() '())])
-      (let-values ([(status output errors) (program:wait r)])
+    (let* ([started (seconds-now)] [r (start-test:start (start-test:tuna) folder '() '())])
+      (let-values ([(status output errors) (start-test:wait r)])
         (check-equal? 5 status)
         (check-equal? 'posted (read-datum (string-append folder "/posted")))
         (check (< (- (seconds-now) started) 3))))))
