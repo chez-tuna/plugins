@@ -1,10 +1,10 @@
 # Tuna plugins
 
-The default plugins for [Tuna](https://github.com/chez-tuna/tuna).
+The default plugins for [Tuna](https://github.com/tunaverse/tuna).
 
 ```sh
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/tuna"
-curl -fsSL https://raw.githubusercontent.com/chez-tuna/plugins/main/init.example.ss > "${XDG_CONFIG_HOME:-$HOME/.config}/tuna/init.ss"
+curl -fsSL https://raw.githubusercontent.com/tunaverse/plugins/main/init.example.ss > "${XDG_CONFIG_HOME:-$HOME/.config}/tuna/init.ss"
 tuna --install
 ```
 

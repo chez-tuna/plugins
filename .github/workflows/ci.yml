@@ -93,7 +93,7 @@ jobs:
       # program carries its own.
       - name: Tuna
         run: |
-          curl -fsSL https://raw.githubusercontent.com/chez-tuna/tuna/main/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/tunaverse/tuna/main/install.sh | sh
           echo "TUNA=$HOME/.local/bin/tuna" >> "$GITHUB_ENV"
       # Only to build czlsp, which lsp's test runs; the Macs, which skip
       # it, show the plugins need no Chez of their own.

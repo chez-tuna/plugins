@@ -1,4 +1,4 @@
-(source plugins (git "https://github.com/chez-tuna/plugins"))
+(source plugins (git "https://github.com/tunaverse/plugins"))
 (import (tuna) (tables))
 
 ;;; Core
