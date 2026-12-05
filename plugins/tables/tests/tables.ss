@@ -124,11 +124,12 @@
 
 (test "other threads read a table while the main thread adds keys"
   (table-set! keymap-8 'first 1)
-  (let ([stop? #f] [bad 0] [reads 0] [mutex (make-mutex)])
+  (let ([stop? #f] [bad 0] [reads 0] [reading 0] [mutex (make-mutex)])
     (define (reader)
       (fork-task
         (lambda (restore)
           (let loop ([n 0] [wrong 0] [last 0])
+            (when (= n 1) (with-mutex mutex (set! reading (+ reading 1))))
             (if stop?
                 (with-mutex mutex (set! bad (+ bad wrong)) (set! reads (+ reads n)))
                 (let ([count (length (tables:entries keymap-8))])
@@ -136,7 +137,9 @@
                         (if (and (eqv? 1 (table-ref keymap-8 'first)) (>= count last)) wrong (+ wrong 1))
                         count)))))))
     (let ([readers (list (reader) (reader) (reader))])
-      (do ([i 0 (+ i 1)]) ((= i 5000))
+      ;; A busy machine may run no reader while the first keys are added,
+      ;; so keys go on until every reader has read.
+      (do ([i 0 (+ i 1)]) ((and (>= i 5000) (= 3 (with-mutex mutex reading))))
         (table-set! keymap-8 i (- i)))
       (set! stop? #t)
       (for-each join-task readers))
@@ -146,11 +149,12 @@
 
 (test "other threads read a table while the main thread re-sets and removes keys"
   (do ([k 0 (+ k 1)]) ((= k 10)) (table-set! keymap-9 k 0))
-  (let ([stop? #f] [raised 0] [unbound 0] [reads 0] [mutex (make-mutex)])
+  (let ([stop? #f] [raised 0] [unbound 0] [reads 0] [reading 0] [mutex (make-mutex)])
     (define (reader)
       (fork-task
         (lambda (restore)
           (let loop ([n 0] [r 0] [u 0])
+            (when (= n 1) (with-mutex mutex (set! reading (+ reading 1))))
             (if stop?
                 (with-mutex mutex
                   (set! raised (+ raised r))
@@ -167,7 +171,7 @@
                   [(#f) (loop (+ n 1) r (+ u 1))]
                   [else (loop (+ n 1) r u)]))))))
     (let ([readers (list (reader) (reader) (reader) (reader))])
-      (do ([i 1 (+ i 1)]) ((= i 20000))
+      (do ([i 1 (+ i 1)]) ((and (>= i 20000) (= 4 (with-mutex mutex reading))))
         (table-set! keymap-9 (fxmod i 10) i)
         (if (fxeven? i) (table-set! keymap-9 'removed i) (table-remove! keymap-9 'removed)))
       (set! stop? #t)

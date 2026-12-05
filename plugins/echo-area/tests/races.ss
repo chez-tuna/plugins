@@ -44,9 +44,8 @@
 ;; landing between two guards would end the test. Quits land at least a
 ;; thousand calls apart, so none lands in the handler before it enters
 ;; the guard again.
-(define (stress! seconds)
-  (let ([until (+ (real-time) (* 1000 seconds))] [longest (+ (real-time) (* 10000 seconds))]
-        [quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
+(define (stress!)
+  (let ([quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
     (let again ()
       (guard (c [(cancelled? c) (set! quits (+ quits 1)) (again)])
         (unless forked
@@ -61,10 +60,7 @@
                       (loop))
                     (set! stopped #t))))))
         (let loop ([k 0])
-          ;; A slower machine lands fewer quits in the time, so the
-          ;; stress goes on until over a hundred have landed, up to ten times
-          ;; as long.
-          (when (or (< (real-time) until) (and (<= quits 100) (< (real-time) longest)))
+          (when (or (<= quits 100) (<= rounds 1000))
             (case (mod k 5)
               [(0) (echo-area:message! "line ~a~%of two" (mod k 7))]
               [(1) (report (condition (make-warning) (make-message-condition "w")))]
@@ -74,7 +70,7 @@
             (set! rounds (+ rounds 1))
             (loop (+ k 1))))
         (set! quitting #f)
-        (let spin () (unless (or stopped (> (real-time) (+ until 30000))) (spin)))
+        (let spin () (unless stopped (spin)))
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
     (values quits rounds)))
 
@@ -85,7 +81,7 @@
   (let* ([quits 0] [rounds 0]
          [reported (echo-area-test:reports-during
                      (lambda ()
-                       (let-values ([(q r) (stress! 2)]) (set! quits q) (set! rounds r))
+                       (let-values ([(q r) (stress!)]) (set! quits q) (set! rounds r))
                        (test-user:settle)))])
     (check (> (+ quits (length (filter cancelled? reported))) 100))
     (check (> rounds 1000))

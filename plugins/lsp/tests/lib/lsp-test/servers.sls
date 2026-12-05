@@ -18,11 +18,14 @@
 (define (%record-of name) (string-append home "/" name ".record"))
 
 ;; A fake server reads its answers from a file again before each
-;; message, so a test changes them between steps.
+;; message, so a test changes them between steps. The file is replaced
+;; by a rename, so a message read meanwhile finds the old answers or the
+;; new, never none or a part.
 (define (configure! name . settings)
-  (let ([config (%config-of name)])
-    (when (file-exists? config) (delete-file config))
-    (with-output-to-file config (lambda () (write settings)))))
+  (let* ([config (%config-of name)] [new (string-append config ".new")])
+    (when (file-exists? new) (delete-file new))
+    (with-output-to-file new (lambda () (write settings)))
+    (rename-file new config)))
 
 ;; The fake server is a Chez script, not a test file, so it sits in lib/,
 ;; found beside this module; it finds its libraries where this Tuna does.

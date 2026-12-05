@@ -81,12 +81,13 @@
       (test-user:settle)
       (set! reports '())
       (terminal:send! t "printf '\\a\\e]9;Done\\a\\e]777;notify;Build;It passed\\a\\e]9;4;1;40\\a\\e]7501;state=blocked:kind=permission:app=claude\\a'\r")
-      (let ([expected '((screen-changed "*terminal*") (bell) (notification "" "Done") (notification "Build" "It passed")
-                        (progress set 40) (status ((state . blocked) (kind . permission) (app . "claude")))
-                        (screen-changed "*terminal*"))])
-        (guard (c [(and (who-condition? c) (eq? 'test-runner:wait-until (condition-who c)))
-                   (check-equal? expected (reverse reports))])
-          (test-runner:wait-until (lambda () (equal? expected (reverse reports))))))
+      ;; The shell's echo of the command may reach the screen in the same
+      ;; batch as the command's output or in one before it.
+      (test-runner:wait-for-value
+        '((bell) (notification "" "Done") (notification "Build" "It passed") (progress set 40)
+          (status ((state . blocked) (kind . permission) (app . "claude"))))
+        (lambda () (remp (lambda (r) (eq? (car r) 'screen-changed)) (reverse reports))))
+      (test-runner:wait-for-value '(screen-changed "*terminal*") (lambda () (car reports)))
       (set! killed t))))
 
 (test "killing a terminal whose shell runs a job asks first"

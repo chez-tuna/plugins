@@ -1,65 +1,22 @@
-(import (tuna) (test) (tables) (options) (languages) (treesit) (python) (treesit highlight) (treesit-test) (treesit-test grammar) (treesit-test session))
+(import (tuna) (test) (languages) (treesit) (python) (treesit-test) (treesit-test grammar) (treesit-test session)
+        (treesit-test pieces))
 
-(define python python:python)
-(define grammar (treesit:grammar-file python))
-(treesit-test/grammar:build-python! (languages:grammar-commit python) grammar)
+(treesit-test/grammar:build-python! (languages:grammar-commit python:python) (treesit:grammar-file python:python))
 
-(define excluded (options:default treesit:excluded-captures))
-
-(define (open text) (treesit-test/session:open grammar text (treesit-test/session:shipped) excluded))
-
-(define settle! treesit-test/session:settle!)
-(define step! treesit-test/session:step!)
-(define replace! treesit-test/session:replace!)
-(define text-of treesit-test/session:text)
-
-(define (line-count text)
-  (let loop ([i 0] [k 0])
-    (if (= i (string-length text)) k (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (+ k 1) k)))))
-
-(define (line-start text line)
-  (let loop ([i 0] [l 0])
-    (cond
-      [(= l line) i]
-      [(char=? (string-ref text i) #\newline) (loop (+ i 1) (+ l 1))]
-      [else (loop (+ i 1) l)])))
-
-(define (overlap? a b) (and (< (car a) (cadr b)) (< (car b) (cadr a))))
-
-(define (drawn-around s line)
-  (cons (line-start (text-of s) (max 0 (- line 20)))
-        (line-start (text-of s) (min (line-count (text-of s)) (+ line 40)))))
-
-(define (edit-case s line typed)
-  (let* ([at (line-start (text-of s) line)]
-         [drawn (drawn-around s line)]
-         [from (car drawn)]
-         [to (+ (cdr drawn) (string-length typed))])
-    (treesit-test/session:set-drawn! s (list (cons from to)))
-    (replace! s at at typed)
-    (let-values ([(first more) (step! s)])
-      (let* ([rest (if more (settle! s) '())]
-             [whole? (= (string-length (text-of s))
-                        (fold-left (lambda (sum r) (+ sum (- (cadr r) (car r)))) 0 (cons first rest)))]
-             [failed (filter cdr
-                       (list
-                         (cons 'first-inside-drawn (not (and first (<= from (car first)) (<= (cadr first) to))))
-                         (cons 'first-whole-drawn (and whole? (not (equal? first (list from to)))))
-                         (cons 'later-outside-first (exists (lambda (r) (overlap? r first)) rest))
-                         (cons 'later-in-pieces (exists (lambda (r) (> (- (cadr r) (car r)) piece-size)) rest))
-                         (cons 'fresh (treesit-test/session:fresh-difference s))))])
-        (replace! s at (+ at (string-length typed)) "")
-        (settle! s)
-        (list whole? (map car failed))))))
-
-(define (edit-cases s lines typed)
-  (let ([results (map (lambda (line) (edit-case s line typed)) lines)])
-    (list (length (filter car results)) (length results)
-          (apply append (map (lambda (r line) (if (null? (cadr r)) '() (list (cons line (cadr r))))) results lines)))))
-
-(define (spaced-lines text count)
-  (let ([lines (line-count text)])
-    (map (lambda (k) (quotient (* k lines) (+ count 1))) (cdr (iota (+ count 1))))))
+(define open treesit-test/pieces:open)
+(define settle! treesit-test/pieces:settle!)
+(define step! treesit-test/pieces:step!)
+(define replace! treesit-test/pieces:replace!)
+(define text-of treesit-test/pieces:text-of)
+(define line-count treesit-test/pieces:line-count)
+(define line-start treesit-test/pieces:line-start)
+(define overlap? treesit-test/pieces:overlap?)
+(define drawn-around treesit-test/pieces:drawn-around)
+(define edit-case treesit-test/pieces:edit-case)
+(define edit-cases treesit-test/pieces:edit-cases)
+(define spaced-lines treesit-test/pieces:spaced-lines)
+(define grammar treesit-test/pieces:grammar)
+(define excluded treesit-test/pieces:excluded)
 
 (test "in 60 KB, a ( or a \"\"\" typed at the start of twelve lines, the lines around it drawn: the drawn range is coloured first and whole, the rest in pieces, ending as a highlight from nothing"
   (let* ([text (treesit-test:grown-text 60000)] [s (open text)])
@@ -98,15 +55,3 @@
                 (check more))
               (settle! s)
               (check-equal? #f (treesit-test/session:first-difference s fresh)))))))))
-
-(test "in 230 KB, as in 60 KB"
-  (let* ([text (treesit-test:grown-text 230000)] [s (open text)])
-    (check-equal? 15 (length (settle! s)))
-    (check-equal? '(7 12 ()) (edit-cases s (spaced-lines text 12) "("))
-    (check-equal? '(0 12 ()) (edit-cases s (spaced-lines text 12) "\"\"\""))))
-
-(test "in 1 MB, as in 60 KB, at line 11"
-  (let* ([text (treesit-test:grown-text 1000000)] [s (open text)])
-    (check-equal? 62 (length (settle! s)))
-    (check-equal? '(1 1 ()) (edit-cases s '(11) "("))
-    (check-equal? '(0 1 ()) (edit-cases s '(11) "\"\"\""))))

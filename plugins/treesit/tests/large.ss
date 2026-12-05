@@ -49,14 +49,9 @@
     (check (> (length (treesit-test:sets b)) 20))
     (buffers:kill! b)))
 
-(test "no size limit: a file of 42 MB, over Emacs's 40 MB, is parsed, and what views has drawn is coloured first"
-  (let ([b (open! "huge.py" (treesit-test:grown-text 42000000))])
-    (let ([doc (buffers:document b)])
-      (check-equal? 42000266 (document:offset doc (document:length doc) (document:unit bytes))))
-    (test-user:settle)
-    (check-equal? '((1 101)) (map (lambda (r) (treesit-test:lines-of b r)) (views:drawn-ranges v)))
-    (modes:set-major-mode python:mode b)
-    (test-runner:wait-until (lambda () first-drawn))
-    (check-equal? '(1 101) (treesit-test:lines-of b (apply cons (car (treesit-test:sets b)))))
-    (check-equal? start-runs first-start)
-    (buffers:kill! b)))
+;; A text of 4 GiB is out of a test's reach, and how long a large text
+;; takes to parse is a measurement, not a claim, so the limit is tested
+;; on the procedure that decides it.
+(test "no size limit below 4 GiB, as tree-sitter counts bytes in 32 bits: a text of 4 GiB less a byte is parsed, and one of 4 GiB is not"
+  (check-equal? '(#t #t #f) (map treesit:parsable-size? (list 0 #xFFFFFFFF (+ #xFFFFFFFF 1))))
+  (check-raises assertion-violation? (treesit:parsable-size? -1)))

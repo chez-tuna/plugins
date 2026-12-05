@@ -30,9 +30,8 @@
   (test-pi:say! f (test-pi:event "agent_start") (test-pi:event "message_start" (cons "message" (test-pi:assistant-message "pending")))
                 (test-pi:update '(("type" . "thinking_start") ("contentIndex" . 0)))
                 (test-pi:update '(("type" . "thinking_delta") ("contentIndex" . 0) ("delta" . "Consider *x"))))
-  (pi-chat-test:wait-for-elements "chat-thinking" 1)
-  (check-equal? '(#t) (opens "chat-thinking"))
-  (check-equal? '("Thinking…Consider x") (pi-chat-test:texts "chat-thinking")))
+  (test-runner:wait-for-value '("Thinking…Consider x") (lambda () (pi-chat-test:texts "chat-thinking")))
+  (check-equal? '(#t) (opens "chat-thinking")))
 
 (test "a batch rewrites only the items that changed, here the reply being written"
   (let* ([reconciled '()]
@@ -59,9 +58,8 @@
                 (test-pi:event "tool_execution_start" '("toolCallId" . "t1") '("toolName" . "bash") '("args" . (("command" . "make test"))))
                 (test-pi:event "tool_execution_update" '("toolCallId" . "t1") '("toolName" . "bash")
                   '("partialResult" . (("content" . #((("type" . "text") ("text" . "building\nrunning 3 tests\n"))))))))
-  (pi-chat-test:wait-for-elements "chat-tool-call" 1)
-  (check-equal? '(("running" #f "bash make test · running")) (tool-calls))
-  (check-equal? '("running 3 tests") (pi-chat-test:texts "chat-output"))
+  (test-runner:wait-for-value '(("running" #f "bash make test · running")) tool-calls)
+  (test-runner:wait-for-value '("running 3 tests") (lambda () (pi-chat-test:texts "chat-output")))
   (test-pi:say! f (test-pi:event "tool_execution_end" '("toolCallId" . "t1") '("toolName" . "bash") '("isError" . #t) '("durationMs" . 2300)
                     '("result" . (("content" . #((("type" . "text") ("text" . "building\nrunning 3 tests\n1 failed\n")))))))
                 (test-pi:update '(("type" . "toolcall_start") ("contentIndex" . 3) ("id" . "t2") ("toolName" . "edit")))
@@ -70,8 +68,7 @@
                 (test-pi:event "tool_execution_start" '("toolCallId" . "t2") '("toolName" . "edit") '("args" . (("path" . "a.txt"))))
                 (test-pi:event "tool_execution_end" '("toolCallId" . "t2") '("toolName" . "edit") '("isError" . #f) '("durationMs" . 12)
                   '("result" . (("content" . #((("type" . "text") ("text" . "Edited a.txt"))))))))
-  (pi-chat-test:wait-for-elements "chat-tool-call" 2)
-  (check-equal? '(("failed" #f "bash make test · 2.3 s · failed") ("done" #f "edit a.txt · 12 ms")) (tool-calls))
+  (test-runner:wait-for-value '(("failed" #f "bash make test · 2.3 s · failed") ("done" #f "edit a.txt · 12 ms")) tool-calls)
   (check-equal? '() (pi-chat-test:texts "chat-output")))
 
 (test "TAB on a block's header unfolds it: a tool call's whole output, an edit's lines removed and added; TAB again folds it"

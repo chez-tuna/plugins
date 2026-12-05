@@ -491,3 +491,7 @@
                       (trial! d op (diff:file-path-bytes f) (list 'hunks a b) (list 'round r 'step step))))))))
         (git! d "reset" "-q" "--hard") (git! d "clean" "-qfd"))))
   (list 'trials %trials 'failures (reverse %failures)))
+
+(define (fresh-edge name)
+  (let ([d (fresh (symbol->string name))])
+    (values d ((cdr (assq name edges)) d) (repository-of d))))

@@ -981,7 +981,7 @@
 
 (define (%report-scheme! t)
   (let ([scheme (%color-scheme t)])
-    (when (and scheme (not (%terminal-status t))
+    (when (and scheme (%terminal-process t) (not (%terminal-status t))
                (ghostty:terminal-mode-enabled? (%terminal-emulator t) 'color-scheme-report))
       (processes:send! (%terminal-process t) (ghostty:color-scheme-report-encode scheme)))))
 
@@ -1224,9 +1224,15 @@
         ""
         (fold-left (lambda (acc r) (string-append acc "\n" (%row-text r))) (%row-text (car rows)) (cdr rows)))))
 
+;; A terminal restored at start has no process until its program is
+;; reattached, which may pause.
+(define (%ended? t)
+  (or (%terminal-status t) (let ([p (%terminal-process t)]) (and p (processes:status p) #t))))
+
 (define (%sendable who t)
-  (when (or (%terminal-status t) (not (%terminal-process t)) (processes:status (%terminal-process t)))
-    (assertion-violation who "the program has ended" (%terminal-buffer t))))
+  (cond
+    [(%ended? t) (assertion-violation who "the program has ended" (%terminal-buffer t))]
+    [(not (%terminal-process t)) (assertion-violation who "the program is not attached yet" (%terminal-buffer t))]))
 
 (define (send! terminal text)
   (let ([t (%check-terminal 'terminal:send! terminal)])
@@ -1251,10 +1257,15 @@
   (unless (buffers:buffer? buffer)
     (assertion-violation 'terminal:kill-query "not a buffer" buffer))
   (let ([t (%of buffer)])
-    (or (not t) (%terminal-status t)
-        (let* ([p (%terminal-process t)] [group (processes:foreground-group p)] [pid (processes:pid p)])
-          (or (not group) (not pid) (= group pid)
-              (ask:y-or-n? (format "~a runs a job; kill it and the job? " (buffers:name buffer))))))))
+    (cond
+      [(or (not t) (%terminal-status t)) #t]
+      ;; Whether the program runs a job cannot be told until it is
+      ;; attached.
+      [(not (%terminal-process t)) (%warn-unattached) #f]
+      [else
+       (let* ([p (%terminal-process t)] [group (processes:foreground-group p)] [pid (processes:pid p)])
+         (or (not group) (not pid) (= group pid)
+             (ask:y-or-n? (format "~a runs a job; kill it and the job? " (buffers:name buffer)))))])))
 
 (modes:define-minor-mode semi-char-mode?
   "Whether the current terminal is in semi-char mode."
@@ -1404,11 +1415,15 @@
 (define (%warn-ended)
   (raise-continuable (condition (make-warning) (make-message-condition "the program has ended"))))
 
+(define (%warn-unattached)
+  (raise-continuable (condition (make-warning) (make-message-condition "the program is not attached yet"))))
+
 ;; Sending brings point back to the program's cursor in the view that
 ;; sent, so the reply shows where the user typed.
 (define (%send-bytes! t bytes)
   (cond
-    [(or (%terminal-status t) (processes:status (%terminal-process t))) (%warn-ended)]
+    [(%ended? t) (%warn-ended)]
+    [(not (%terminal-process t)) (%warn-unattached)]
     [else
      (%note-input! t)
      (processes:send! (%terminal-process t) bytes)
@@ -1454,7 +1469,8 @@
 
 (define (%paste-text! t text)
   (cond
-    [(or (%terminal-status t) (processes:status (%terminal-process t))) (%warn-ended)]
+    [(%ended? t) (%warn-ended)]
+    [(not (%terminal-process t)) (%warn-unattached)]
     [else
      (%note-input! t)
      (when (eq? (%terminal-input-mode t) 'copy) (%leave-copy-mode! t))
@@ -1637,7 +1653,7 @@
 
 (define (%resize-to-fit! t)
   (let ([client (%terminal-client t)])
-    (when (and client (memq client (web:clients)) (not (%terminal-status t)))
+    (when (and client (memq client (web:clients)) (%terminal-process t) (not (%terminal-status t)))
       (let ([measured (map (lambda (v) (call-with-values (lambda () (views:body-size v client)) cons))
                            (views:showing (%terminal-buffer t)))])
         (unless (equal? measured (%terminal-sizes t))
@@ -1654,7 +1670,7 @@
 (define (%report-focus! t)
   (let* ([selected (layout:selected-view)]
          [focused? (and (memq selected (views:showing (%terminal-buffer t))) #t)])
-    (unless (eq? focused? (%terminal-focused? t))
+    (unless (or (not (%terminal-process t)) (eq? focused? (%terminal-focused? t)))
       (%terminal-focused?-set! t focused?)
       (when (and (not (%terminal-status t)) (ghostty:terminal-mode-enabled? (%terminal-emulator t) 'focus-event))
         (processes:send! (%terminal-process t) (ghostty:focus-encode (if focused? 'gained 'lost)))))))
@@ -1764,13 +1780,20 @@
 ;; program's output has somewhere to go.
 (define (%attach! t id from)
   (let ([p (processes:reattach id (%on-output t) (%on-exit t) from)])
-    (and p
-         (begin
-           (%terminal-process-set! t p)
-           (%terminal-replayed-to-set! t (or (processes:seen p) 0))
-           (processes:set-buffer! p (%terminal-buffer t))
-           (%refresh! t (%following-views t))
-           #t))))
+    (cond
+      [(not p) #f]
+      ;; The buffer may have been killed while the reattach paused, and
+      ;; nothing would end its program then.
+      [(not (buffers:live? (%terminal-buffer t)))
+       (%terminal-process-set! t p)
+       (processes:stop! p)
+       #t]
+      [else
+       (%terminal-process-set! t p)
+       (%terminal-replayed-to-set! t (or (processes:seen p) 0))
+       (processes:set-buffer! p (%terminal-buffer t))
+       (%refresh! t (%following-views t))
+       #t])))
 
 (define (%give-up! t)
   (%terminal-status-set! t -1)

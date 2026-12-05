@@ -117,3 +117,22 @@
 
 (define (fresh-difference s)
   (first-difference s (highlighted (%session-grammar s) (text s) (%session-files s) (%session-excluded s))))
+
+(define (random-edits! s seed count)
+  (let ([pieces '("(" ")" "\"\"\"" "'" "#" "\n" "x" " " ":" "[" "f\"{" "}" "\"\"\"\n" "    ")])
+    (define (random-edit!)
+      (let* ([n (string-length (text s))] [start (random (+ n 1))])
+        (if (and (> n 0) (= 0 (random 3)))
+            (replace! s start (min n (+ start 1 (random 8))) "")
+            (replace! s start start (list-ref pieces (random (length pieces)))))))
+    (random-seed seed)
+    (let loop ([k 0] [failures '()])
+      (if (= k count)
+          (reverse failures)
+          (begin
+            (random-edit!)
+            (when (= 0 (random 2)) (random-edit!))
+            (settle! s)
+            (loop (+ k 1)
+                  (let ([d (fresh-difference s)])
+                    (if d (cons (cons k d) failures) failures))))))))

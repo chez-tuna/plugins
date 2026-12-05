@@ -34,16 +34,16 @@
 (define (running name)
   (test-runner:wait-until
     (lambda () (let ([b (buffers:find name)]) (and b (terminal:terminal? b) (terminal:process b))))
-    (lambda () (map buffers:name (buffers:all))))
+    (lambda ()
+      (let ([b (buffers:find name)])
+        (list (map buffers:name (buffers:all)) (and b (terminal:terminal? b) (terminal:process b))))))
   (buffers:find name))
 
 ;; A program's output reaches the screen on the main thread as processes
 ;; delivers it, so a check waits for the text it expects.
 (define (wait-for t part)
-  (guard (c [(and (who-condition? c) (eq? (condition-who c) 'test-runner:wait-until))
-             (errorf 'terminal-test:wait-for "~s never showed ~s; its screen is ~s" (buffers:name t) part
-                     (terminal:screen-text t))])
-    (test-runner:wait-until (lambda () (screen-has? t part)))))
+  (test-runner:wait-until (lambda () (screen-has? t part))
+    (lambda () (list (buffers:name t) part (terminal:screen-text t)))))
 
 (define (screen-lines t)
   (let loop ([ls (reverse (lines (terminal:screen-text t)))])

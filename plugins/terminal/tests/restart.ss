@@ -96,6 +96,16 @@
 (test "a terminal's screen is saved while it changes, not only at exit"
   (passes "restart/saving.ss" (string-append (getenv "HOME") "/saving")))
 
+(test "input to a restored terminal before its program is reattached is refused, and the terminal kept"
+  (let ([home (made-home "attaching" "restart/attaching-init.ss")])
+    (passes "restart/attaching-first.ss" home)
+    (passes "restart/attaching.ss" home)))
+
+(test "a restored terminal killed before its program is reattached ends the program"
+  (let ([home (made-home "attaching-killed" "restart/attaching-init.ss")])
+    (passes "restart/attaching-first.ss" home)
+    (passes "restart/attaching-killed.ss" home)))
+
 (test "after a restart terminal:open finds the shells in their order of use"
   (let ([home (made-home "open" "restart/init.ss")])
     (passes "restart/open-first.ss" home)

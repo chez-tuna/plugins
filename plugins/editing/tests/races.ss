@@ -10,12 +10,16 @@
 
 ;; A user's C-g reaches Tuna on the server's thread while keys run, so a
 ;; quit lands inside whatever key's command is running then, which ends
-;; unreported. How many land in a given time depends on the machine's
+;; unreported, or in the work after a batch, which reports it; both count
+;; as landed. How many land in a given time depends on the machine's
 ;; load, so the storm goes on until enough? of the quits counted says
 ;; enough have.
 (define (storm! quit! enough? commands thunk)
   (let* ([quitting #t] [stopped #f] [quits 0] [others '()]
-         [note-report (lambda (next c) (set! others (cons (editing-test/scene:condition-text c) others)))]
+         [note-report (lambda (next c)
+                        (if (cancelled? c)
+                            (set! quits (+ quits 1))
+                            (set! others (cons (editing-test/scene:condition-text c) others))))]
          [count-quits (lambda (next . args)
                         (with-exception-handler
                           (lambda (c)
@@ -94,7 +98,7 @@
       (options:set-local! editing:delete-active-region #f))
     (let ([requests 0])
       (check-equal? '()
-        (remp (lambda (m) (equal? m "Stale click: what was clicked is gone"))
+        (remp (lambda (m) (or (member m refusals) (equal? m "Stale click: what was clicked is gone")))
               (storm! (let ([test-task (current-task)]) (lambda () (when (request-quit! test-task) (set! requests (+ requests 1)))))
                       (lambda (quits) (> requests 30))
                       '()

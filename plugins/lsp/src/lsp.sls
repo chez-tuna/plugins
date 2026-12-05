@@ -896,12 +896,15 @@
              (define (pair-of position)
                (let* ([line (or (%ref position "line") 0)] [text (cdr (or (assv line texts) (cons line "")))])
                  (cons (fx+ line 1) (%character-column text (or (%ref position "character") 0) (%conn-encoding conn)))))
-             (diagnostics:report! (%conn-source conn) path
-               (map (lambda (item)
-                      (let ([start (pair-of (%ref item "range" "start"))] [end (pair-of (%ref item "range" "end"))])
-                        (diagnostics:make-diagnostic start (if (equal? start end) #f end) (%severity (%ref item "severity"))
-                          (%message item) (%details conn item))))
-                    items)))))])))
+             ;; The server may have exited while the file was read, and its
+             ;; exit has cleared its diagnostics.
+             (when (%live? conn)
+               (diagnostics:report! (%conn-source conn) path
+                 (map (lambda (item)
+                        (let ([start (pair-of (%ref item "range" "start"))] [end (pair-of (%ref item "range" "end"))])
+                          (diagnostics:make-diagnostic start (if (equal? start end) #f end) (%severity (%ref item "severity"))
+                            (%message item) (%details conn item))))
+                      items))))))])))
 
 (define (%on-publish conn params)
   (let ([uri (%ref params "uri")])

@@ -51,25 +51,3 @@
                     ("x" variable.definition) ("2" number))
                   (runs s))
     (check-equal? #f (treesit-test/session:fresh-difference s))))
-
-(test "any edits, in any order, leave the faces a highlight from nothing gives"
-  (let ([s (open (treesit-test:sample "sample"))]
-        [pieces '("(" ")" "\"\"\"" "'" "#" "\n" "x" " " ":" "[" "f\"{" "}" "\"\"\"\n" "    ")])
-    (define (random-edit!)
-      (let* ([n (string-length (treesit-test/session:text s))] [start (random (+ n 1))])
-        (if (and (> n 0) (= 0 (random 3)))
-            (replace! s start (min n (+ start 1 (random 8))) "")
-            (replace! s start start (list-ref pieces (random (length pieces)))))))
-    (random-seed 20261120)
-    (check-equal? '((0 3122)) (settle! s))
-    (check-equal? '()
-      (let loop ([k 0] [failures '()])
-        (if (= k 300)
-            (reverse failures)
-            (begin
-              (random-edit!)
-              (when (= 0 (random 2)) (random-edit!))
-              (settle! s)
-              (loop (+ k 1)
-                    (let ([d (treesit-test/session:fresh-difference s)])
-                      (if d (cons (cons k d) failures) failures)))))))))

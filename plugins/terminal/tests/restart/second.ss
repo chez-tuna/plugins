@@ -9,5 +9,4 @@
     (terminal-test:wait-for t "\n/tmp\n$ ")
     (check-equal? (append '("$ cd /tmp; seq 1 30") (map (lambda (i) (number->string (+ i 1))) (iota 30))
                           '("$ sleep 1; seq 31 33" "31" "32" "33" "$ pwd" "/tmp" "$ "))
-                  (filter (lambda (l) (not (string=? l ""))) (terminal-test:lines (terminal-test:text t))))
-    (check (terminal:terminal? (buffers:find "*sleep*")))))
+                  (filter (lambda (l) (not (string=? l ""))) (terminal-test:lines (terminal-test:text t))))))

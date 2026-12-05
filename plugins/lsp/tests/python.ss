@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (buffers) (document) (views) (layout)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout)
         (files) (xref) (completion) (completion-list) (layout-float) (completion-popup) (diagnostics) (python) (lsp) (lsp-test servers)
         (lsp-test installed))
 
@@ -23,10 +23,11 @@
   (map (lambda (d) (list (diagnostics:diagnostic-origin d) (diagnostics:diagnostic-code d) (diagnostics:diagnostic-message d)))
        (diagnostics:in b)))
 
-(define (mentions-os? s)
-  (exists (lambda (i) (string=? "\"os\"" (substring s i (+ i 4)))) (iota (max 0 (- (string-length s) 3)))))
+(define (mentions? s part)
+  (let ([n (string-length part)])
+    (exists (lambda (i) (string=? part (substring s i (+ i n)))) (iota (max 0 (- (string-length s) n -1))))))
 
-(define (basedpyright-unused? m) (and (equal? (car m) "basedpyright") (mentions-os? (caddr m))))
+(define (basedpyright-unused? m) (and (equal? (car m) "basedpyright") (mentions? (caddr m) "\"os\"")))
 
 (define (ruff-unused? m) (and (equal? (car m) "Ruff") (equal? (cadr m) "F401")))
 
@@ -81,7 +82,10 @@
 
 (test "ruff with diagnostics, hover and formatting ignored is still offered formatting and still announces hover and formatting, and gives no diagnostic"
   (tables:set! lsp:servers lsp:ruff (lsp:server '("ruff" "server") (ignored-capabilities (lsp:capabilities diagnostics hover formatting))))
-  (lsp:reconnect (ruff-of cart))
+  (let ([old (ruff-of cart)])
+    (lsp:reconnect old)
+    ;; The old connection's diagnostics are shown until it has exited.
+    (test-runner:wait-until (lambda () (not (memq old (lsp:connections))))))
   (test-runner:wait-until (lambda () (let ([c (ruff-of cart)]) (and c (lsp:connection-capability c "textDocumentSync")))))
   (let ([c (ruff-of cart)])
     (check-equal? '(#t #t #t)
@@ -89,9 +93,10 @@
                         (and (lsp:connection-capability c "hoverProvider") #t)
                         (and (lsp:connection-capability c "documentFormattingProvider") #t))))
   (buffers:replace! cart 1 1 "import sys\n")
-  ;; The claim is that ruff reports nothing, so the check waits for the
-  ;; servers to have checked the edit.
-  (timers:sleep 3)
+  ;; Both servers get the edit at once, so once basedpyright has reported
+  ;; on it, ruff has had it too.
+  (test-runner:wait-until (lambda () (exists (lambda (m) (and (equal? (car m) "basedpyright") (mentions? (caddr m) "\"sys\""))) (messages cart)))
+    (lambda () (messages cart)))
   (check-equal? '(#f #t) (list (exists ruff-unused? (messages cart)) (and (exists basedpyright-unused? (messages cart)) #t)))
   (lsp:shutdown-all)
   (check-equal? '() (lsp:connections)))

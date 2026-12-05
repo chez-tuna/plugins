@@ -131,6 +131,12 @@
   (list-sort (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cdr a) (cdr b)))))
     (apply append (map views:drawn-ranges (views:showing buffer)))))
 
+;; tree-sitter counts bytes in 32 bits.
+(define (parsable-size? bytes)
+  (unless (and (integer? bytes) (exact? bytes) (>= bytes 0))
+    (assertion-violation 'treesit:parsable-size? "not a count of bytes" bytes))
+  (<= bytes #xFFFFFFFF))
+
 (define (%text-bytes buffer)
   (let ([doc (buffers:document buffer)])
     (document:offset doc (document:length doc) (document:unit bytes))))
@@ -153,8 +159,7 @@
          (tell-once! (list 'missing (grammar-file grammar))
                      (format "No tree-sitter grammar for ~a at ~a" (languages:grammar-name grammar) (grammar-file grammar))))
        #f]
-      ;; tree-sitter counts bytes in 32 bits.
-      [(> (%text-bytes buffer) #xFFFFFFFF)
+      [(not (parsable-size? (%text-bytes buffer)))
        (tell-once-for! buffer
          (format "Tree-sitter cannot parse ~a: its text is more than 4 GiB" (buffers:name buffer)))
        #f]

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (rename (only (chezscheme) sleep) (sleep chez:sleep))
+(import (tuna) (test) (test-runner)
         (buffers) (search) (search-test))
 
 (define forward search-test:forward)
@@ -81,21 +81,21 @@
                        '("needle" "^w\\d+3 " "\\bx-y\\b" "(?<=-)y" "z needle\\n")))))
 
 (test "a quit between pieces stops a long find"
-  (let* ([slow (text-buffer "slow" (make-string 20000000 #\x))]
-         [finder (spawn-task (lambda (restore) (search:find slow (rx "\\b\\w+-\\w+\\b") 0 forward)))]
+  (let* ([matches 1000000] [asked 0] [finder #f]
+         [slow (text-buffer "slow" (apply string-append (make-list matches "a-b ")))]
+         ;; The quit comes once the find is under way, as a filter it calls
+         ;; sees: a quit timed from outside can come after a find that
+         ;; takes 20 ms on a fast machine has ended.
+         [refuse (lambda (b start end)
+                   (set! asked (+ asked 1))
+                   (when (= asked 1) (cancel-task finder))
+                   #f)]
+         [query (search:make-query "\\b\\w+-\\w+\\b" search:regexp (search:case smart) (search:spaces literal) refuse)]
          [reports (test-runner:reports-during
                     (lambda ()
-                      (fork-task
-                        (lambda (restore)
-                          (let wait ([n 0])
-                            (unless (or (eq? (task-state finder) 'running) (= n 30000))
-                              (chez:sleep (make-time 'time-duration 1000000 0))
-                              (wait (+ n 1))))
-                          ;; The whole find ended within 20 ms on an Apple
-                          ;; silicon runner.
-                          (chez:sleep (make-time 'time-duration 1000000 0))
-                          (cancel-task finder)))
+                      (set! finder (spawn-task (lambda (restore) (search:find slow query 0 forward))))
                       (check-raises cancelled? (test-runner:join finder))))])
+    (check (< asked matches))
     (check (for-all cancelled? reports))))
 
 (test "find checks its arguments"

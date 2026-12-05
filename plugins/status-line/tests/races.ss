@@ -32,9 +32,8 @@
 ;; landing between two guards would end the test. Quits land at least a
 ;; thousand calls apart, so none lands in the handler before it enters
 ;; the guard again.
-(define (stress! seconds)
-  (let ([until (+ (real-time) (* 1000 seconds))] [longest (+ (real-time) (* 10000 seconds))]
-        [quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
+(define (stress! landed-elsewhere)
+  (let ([quits 0] [rounds 0] [quitting #t] [stopped #f] [forked #f])
     (let again ()
       (guard (c [(cancelled? c) (set! quits (+ quits 1)) (again)])
         (unless forked
@@ -49,15 +48,12 @@
                       (loop))
                     (set! stopped #t))))))
         (let loop ([k 0])
-          ;; A slower machine lands fewer quits in the time, so the
-          ;; stress goes on until over a hundred have landed, up to ten times
-          ;; as long.
-          (when (or (< (real-time) until) (and (<= quits 100) (< (real-time) longest)))
+          (when (or (<= (+ quits (landed-elsewhere)) 100) (<= rounds 1000))
             (step! k)
             (set! rounds (+ rounds 1))
             (loop (+ k 1))))
         (set! quitting #f)
-        (let spin () (unless (or stopped (> (real-time) (+ until 30000))) (spin)))
+        (let spin () (unless stopped (spin)))
         (let settle ([n 0]) (when (< n 100000) (settle (+ n 1))))))
     (values quits rounds)))
 
@@ -68,7 +64,7 @@
 (test "quits landing in drawing status lines, changing the segments, window commands and clicks leave every status line drawing as before"
   (let* ([elsewhere 0] [quiet (lambda (next c) (when (cancelled? c) (set! elsewhere (+ elsewhere 1))))])
     (advice-add! report quiet)
-    (let-values ([(quits rounds) (stress! 2)])
+    (let-values ([(quits rounds) (stress! (lambda () elsewhere))])
       (check (> (+ quits elsewhere) 100))
       (check (> rounds 1000)))
     (test-user:settle)

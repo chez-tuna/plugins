@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (buffers) (document) (views)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (jobs) (processes) (buffers) (document) (views)
         (layout) (files) (minibuffer) (completion) (completion-list) (diagnostics) (docs-at-point) (lsp) (lsp-test servers) (minibuffer-test screen) (completion-test picking))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -135,3 +135,32 @@
     (let ([before (sources)])
       (reconnect-all!)
       (check-equal? before (sources)))))
+
+;; The file is a FIFO, so the read of its lines waits until the test
+;; writes to it, after the server has exited.
+(test "a report about a file no buffer visits whose lines are read after its server has exited is dropped, so no diagnostic outlives its server"
+  (let ([c (find (lambda (c) (eq? (lsp:connection-server c) types)) (lsp:connections))]
+        [fifo (string-append lsp-test/servers:project "/held.fk")] [reading #f] [read #f])
+    (let-values ([(status out err) (processes:run "mkfifo" (list fifo))]) (check-equal? 0 status))
+    (let ([note (lambda (start worker input on-result . on-end)
+                  (if (and (pair? input) (pair? (car input)) (equal? fifo (caar input)))
+                      (begin
+                        (set! reading #t)
+                        (apply start worker input on-result
+                          (map (lambda (end) (lambda (ended) (end ended) (set! read #t))) on-end)))
+                      (apply start worker input on-result on-end)))])
+      (advice-add! jobs:start note)
+      (publish! c (lsp:path->uri fifo) #f (diagnostic 0 0 1 "late"))
+      (test-runner:wait-until (lambda () reading))
+      (lsp:shutdown c)
+      (test-runner:wait-until (lambda () (not (memq c (lsp:connections)))))
+      (fork-task
+        (lambda (restore)
+          (call-with-port (open-file-output-port fifo (file-options no-create no-truncate))
+            (lambda (p) (put-bytevector p (string->utf8 "x\n"))))))
+      (test-runner:wait-until (lambda () read))
+      (test-runner:wait-for-batch)
+      (advice-remove! jobs:start note))
+    (check-equal? '() (map diagnostics:diagnostic-message
+                           (filter (lambda (d) (equal? (diagnostics:diagnostic-path d) fifo))
+                                   (diagnostics:under lsp-test/servers:project))))))

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (buffers) (views) (web) (layout) (layout-split) (modes)
-        (languages) (treesit) (python) (views-test page) (treesit-test) (treesit-test grammar) (treesit-test session))
+        (languages) (syntax-highlighting) (treesit) (python) (views-test page) (treesit-test) (treesit-test grammar) (treesit-test session))
 
 (define python python:python)
 (treesit-test/grammar:build-python! (languages:grammar-commit python) (treesit:grammar-file python))
@@ -28,17 +28,24 @@
 (define first-runs #f)
 (define first-ranges #f)
 (define watched #f)
+(define watched-version #f)
 
+;; Pieces the job coloured before an edit may still arrive after it,
+;; moved through the edit, so only an answer made at the version watched
+;; or later is the first answer.
 (advice-add! buffers:set-spans!
   (lambda (set layer start end spans . version)
     (let ([result (apply set layer start end spans version)])
-      (when (and watched (not first-runs) (buffers:live? watched) (pair? (views:drawn-ranges v)))
+      (when (and result watched (not first-runs) (buffers:live? watched)
+                 (eq? layer (buffers:layer watched syntax-highlighting:faces))
+                 (pair? version) (>= (car version) watched-version) (pair? (views:drawn-ranges v)))
         (set! first-ranges (views:drawn-ranges v))
         (set! first-runs (drawn-runs watched)))
       result)))
 
 (define (watch! b)
   (set! watched b)
+  (set! watched-version (buffers:version b))
   (set! first-runs #f)
   (treesit-test:sets b))
 
@@ -74,8 +81,8 @@
   (check-equal? '() (treesit-test:sets b)))
 
 (test "right after an edit that changes the structure, the job's first answer colours the whole drawn range, its margins included"
-  (watch! b)
   (buffers:insert! b (treesit-test:line-start b 1300) "\"\"\"")
+  (watch! b)
   (test-runner:wait-until (lambda () first-runs))
   (check-equal? (fresh-in-first-ranges b) first-runs)
   (treesit-test:runs-become b (fresh-runs b))

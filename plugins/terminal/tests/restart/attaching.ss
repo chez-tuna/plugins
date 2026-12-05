@@ -1,0 +1,28 @@
+(import (tuna) (test) (test-runner) (test-user) (buffers) (commands) (kill-ring) (terminal) (terminal-test))
+
+(define (release!)
+  (let ([resume (getprop 'terminal-test 'release #f)])
+    (remprop 'terminal-test 'release)
+    (resume void)))
+
+(define (messages thunk)
+  (map condition-message (test-runner:reports-during thunk)))
+
+(test "a restored terminal refuses keys, paste, yank, sending and a kill until its program is reattached, saying so"
+  (test-runner:wait-until (lambda () (getprop 'terminal-test 'release #f)))
+  (let ([t (buffers:find "*terminal*")])
+    (check (terminal:terminal? t))
+    (check-equal? #f (terminal:process t))
+    (terminal-test:show! t)
+    (check-equal? '("the program is not attached yet") (messages (lambda () (test-user:press! "x"))))
+    (check-equal? '("the program is not attached yet")
+                  (messages (lambda () (terminal-test:in-view (lambda () (commands:run terminal:paste "x"))))))
+    (kill-ring:push! (list "k1"))
+    (check-equal? '("the program is not attached yet") (messages (lambda () (test-user:press! "C-y"))))
+    (check-raises (test-runner:raised-with 'terminal:send! "the program is not attached yet") (terminal:send! t "x"))
+    (check-equal? '("the program is not attached yet") (messages (lambda () (test-user:press! "C-x 4 0"))))
+    (check (buffers:live? t))
+    (release!)
+    (check (eq? t (terminal-test:running "*terminal*")))
+    (terminal:send! t "echo attached\r")
+    (terminal-test:wait-for t "\nattached\n$ ")))
