@@ -36,8 +36,7 @@
 
 (define (%apply! plan)
   (let ([changes (plugins:plan-changes plan)]
-        [left (append (map (lambda (name) (format "~a is pinned" name)) (plugins:plan-pinned plan))
-                      (map (lambda (name) (format "~a needs a newer Tuna: run install.sh" name)) (plugins:plan-held plan)))])
+        [left (map (lambda (name) (format "~a is pinned" name)) (plugins:plan-pinned plan))])
     (if (null? changes)
         (ask:message (format "Nothing to change~{; ~a~}" left))
         (when (or (null? (plugins:plan-switches plan))

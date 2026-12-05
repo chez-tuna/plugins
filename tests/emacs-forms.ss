@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (plugins) (plugins-test) (plugins-test remotes))
+(import (tuna) (test) (test-runner) (plugins) (plugins-test))
 
 (define stubs
   '((auto-mode ((auto-mode) (import (tables)) (tables:define-table file-names)))
@@ -54,13 +54,16 @@
   stubs)
 (plugins-test:write-lib-module! '(gui-presentation) '((import (fill) (options)) (define (start!) (options:set! fill:column 100) 'presenting)))
 
+(plugins-test:commit! "vertico"
+  (list (cons "src/vertico.sls" (plugins-test:module-text '((import (options)) (options:define-option count 10 fixnum?))))))
+
 (define reports
   (test-runner:reports-during
     (lambda ()
       (plugins-test:load-configuration!
         `((import (hooks) (options) (tables) (saved))
           (import (tuna))
-          (use-plugin vertico (git ,(plugins-test/remotes:url "vertico")))
+          (use-plugin vertico (git ,(plugins-test:remote-url "vertico")))
           ,@(map (lambda (stub) `(use-plugin ,(car stub) (local ,(string-append "~/src/" (symbol->string (car stub)))))) stubs)
           (options:set! gptel/org:branching-context #t)
           (options:set! compile-angel:verbose #f)
